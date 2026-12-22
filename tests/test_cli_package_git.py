@@ -4,6 +4,7 @@ import copy
 import json
 import shutil
 import subprocess
+import tempfile
 import types
 import uuid
 from pathlib import Path
@@ -409,12 +410,8 @@ def test_a_package_with_no_sync_file_uses_coop_info_then_gets_the_file(
     tmp_path, coop, monkeypatch
 ):
     first = "2026-12-05T10:00:00+00:00"
-    package_path = tmp_path / "survey.ep"
-    survey = Survey.example()
-    survey.git.save(package_path)
-    survey.git._write_coop_info_and_commit(
-        {"uuid": str(uuid.uuid4()), "owner_username": "tester", "last_updated_ts": first},
-        message="link",
+    package_path = _linked_package(
+        tmp_path, Survey.example(), "survey.ep", last_updated_ts=first
     )
     head = _package_head(package_path)
     downloads = _coop_serves(monkeypatch, coop, Survey, Survey.example(), first)
@@ -465,7 +462,7 @@ def test_the_sync_file_survives_save_copy_and_reopen_untracked_and_clean(
     assert "coop_sync" not in tracked
 
 
-def test_save_compares_what_is_committed_and_keeps_unsaved_edits(
+def test_save_decides_on_what_is_committed_and_takes_coops_object_as_main(
     tmp_path, coop, git_host, monkeypatch
 ):
     package_path, _, _ = _pushed_package(tmp_path, coop, git_host)
@@ -475,20 +472,18 @@ def test_save_compares_what_is_committed_and_keeps_unsaved_edits(
     time = "2026-12-05T10:00:00+00:00"
     _coop_serves(monkeypatch, coop, Survey, Survey.example(), time)
 
-    info = survey.git.save(message="my edit")
+    survey.git.save(message="my edit")
 
-    # Coop equals the commit, not the edited object in memory: no sync commit,
-    # and the edit is kept and saved.
-    assert survey.name == "not saved yet"
-    worktree = _unpacked(package_path)
-    assert gitpkg.git(worktree, "rev-parse", "HEAD~1", capture=True).strip() == head
-    assert info["commit"] == gitpkg.head_commit(worktree)
-    assert Survey.git.load(package_path, sync_coop=False).name == "not saved yet"
+    # Coop equals the commit (not the edited object in memory), so there is no
+    # sync commit. As on main, the object in memory becomes Coop's.
+    assert survey.name is None
+    assert _package_head(package_path) == head
     assert _sync_record(package_path) == {"last_updated_ts": time}
 
 
+@pytest.mark.parametrize("before_push", ["nothing", "a comment", "a git push"])
 def test_a_stale_copy_sharing_the_checkout_is_refreshed_before_a_push(
-    tmp_path, coop, git_host, monkeypatch
+    tmp_path, coop, git_host, monkeypatch, before_push
 ):
     package_path, editor_path, _ = _package_and_editor(tmp_path, coop, git_host)
     stale = Survey.git.load(package_path)
@@ -496,22 +491,29 @@ def test_a_stale_copy_sharing_the_checkout_is_refreshed_before_a_push(
     edited = _editor_saves(editor_path, "the collaborator's edit")
     _coop_serves(monkeypatch, coop, Survey, edited, "2026-12-05T10:00:00+00:00")
     other.git.pull(remote=gitpkg.REMOTE_NAME)  # moves the checkout, not ``stale``
+    if before_push == "a comment":
+        stale.git.comments.add(body="Reviewed")
+    elif before_push == "a git push":
+        stale.git.push(remote=gitpkg.REMOTE_NAME)
 
     stale.git.coop_push()
 
-    # ``stale`` missed the pull, so it is refreshed from Coop as on main and
-    # the collaborator's edit is what goes back to Coop.
+    # ``stale`` is refreshed from Coop as on main, so the collaborator's edit
+    # is what goes back to Coop.
     assert coop["patched"][-1].name == "the collaborator's edit"
     assert Survey.git.load(package_path, sync_coop=False).name == "the collaborator's edit"
 
 
-def _linked_package(tmp_path, obj, name):
+def _linked_package(tmp_path, obj, name, record_uuid=True, **coop_info):
     """A saved package of any type with a committed coop_info.json."""
     package_path = tmp_path / name
     obj.git.save(package_path)
-    obj.git._write_coop_info_and_commit(
-        {"uuid": str(uuid.uuid4()), "owner_username": "tester"}, message="link"
+    obj.git._write_coop_info(
+        {"uuid": str(uuid.uuid4()), "owner_username": "tester", **coop_info}
     )
+    if record_uuid:
+        gitpkg.record_object_uuid(obj.git.worktree_path)
+    obj.git._commit_package_changes("link")
     return package_path
 
 
@@ -730,3 +732,297 @@ def test_a_failed_comparison_falls_back_to_a_commit(
     assert code == 0, out
     assert _package_head(package_path) != head
     assert _sync_record(package_path) is None
+
+
+# --- "Same" is what git would stage if Coop's object were written over HEAD --
+
+
+def _commit_into(package_path: Path, change) -> None:
+    """Commit a change to the package's files, as some earlier save did."""
+    worktree = _unpacked(package_path)
+    change(worktree)
+    gitpkg.git(worktree, "add", "-A", "-f", "--", ".")
+    if gitpkg.has_staged_changes(worktree):
+        gitpkg.git(
+            worktree, "-c", "user.name=T", "-c", "user.email=t@example.invalid",
+            "commit", "-m", "an earlier save",
+        )
+    gitpkg.pack_package_archive(worktree, package_path, package_suffix=".ep")
+
+
+def _load_makes_no_commit(monkeypatch, coop, package_path, coop_object):
+    head = _package_head(package_path)
+    time = "2026-12-07T10:00:00+00:00"
+    _coop_serves(monkeypatch, coop, Survey, coop_object, time)
+
+    Survey.git.load(package_path)
+
+    assert _package_head(package_path) == head
+    assert _sync_record(package_path) == {"last_updated_ts": time}
+
+
+def _load_commits(monkeypatch, coop, package_path, coop_object):
+    head = _package_head(package_path)
+    _coop_serves(monkeypatch, coop, Survey, coop_object, "2026-12-07T10:00:00+00:00")
+
+    loaded = Survey.git.load(package_path)
+
+    worktree = _unpacked(package_path)
+    assert gitpkg.git(worktree, "rev-parse", "HEAD~1", capture=True).strip() == head
+    assert not (worktree / SYNC_FILE).exists()
+    return loaded
+
+
+def _pydantic_survey(model) -> Survey:
+    from edsl.questions import QuestionPydantic
+
+    return Survey(
+        [QuestionPydantic(question_name="p", question_text="Who?", pydantic_model=model)]
+    )
+
+
+def test_a_question_that_reading_the_package_reorders_still_counts_as_the_same(
+    tmp_path, coop, monkeypatch
+):
+    from pydantic import BaseModel
+
+    class Person(BaseModel):
+        name: str
+        age: int
+
+    # Reading the package back gives ``required`` as [age, name]; the files and
+    # Coop both hold [name, age]. Only the files are compared.
+    package_path = _linked_package(tmp_path, _pydantic_survey(Person), "survey.ep")
+    reread = Survey.git.load(package_path, sync_coop=False)
+    assert reread.to_dict() != _pydantic_survey(Person).to_dict()
+
+    _load_makes_no_commit(monkeypatch, coop, package_path, _pydantic_survey(Person))
+
+
+def test_a_coop_change_that_reading_the_package_would_hide_is_copied_in(
+    tmp_path, coop, git_host, monkeypatch
+):
+    from typing import Literal
+
+    from pydantic import BaseModel
+
+    def model(annotation):  # the same model name on both sides
+        return type("Choice", (BaseModel,), {"__annotations__": {"choice": annotation}})
+
+    Strict, Loose = model(Literal["yes", "no"]), model(str)
+    package_path = tmp_path / "survey.ep"
+    strict = _pydantic_survey(Strict)
+    strict.git.save(package_path)
+    strict.git.coop_push()
+    question_file = "questions/000001.json"
+    assert "enum" in (_unpacked(package_path) / question_file).read_text()
+    # Reading the commit drops the enum, so the object read from HEAD looks
+    # like Coop's new one; the committed file does not.
+    _coop_serves(
+        monkeypatch, coop, Survey, _pydantic_survey(Loose), "2026-12-05T10:00:00+00:00"
+    )
+
+    code, out = _ep("pull", package_path)
+
+    assert code == 0, out
+    assert out["data"]["operation"] == "updated"
+    assert "enum" not in (_unpacked(package_path) / question_file).read_text()
+
+    code, out = _ep("push", package_path)
+
+    assert code == 0, out
+    assert "enum" not in json.dumps(coop["patched"][-1].to_dict())
+    assert "enum" not in (_unpacked(package_path) / question_file).read_text()
+
+
+def _git_folder(worktree: Path) -> dict:
+    """Every file in the package's git folder, with its bytes."""
+    git_dir = worktree / ".git"
+    return {
+        file.relative_to(git_dir).as_posix(): file.read_bytes()
+        for file in git_dir.rglob("*")
+        if file.is_file()
+    }
+
+
+def test_the_comparison_changes_nothing_in_the_package(tmp_path, coop, monkeypatch):
+    package_path = _linked_package(tmp_path, Survey.example(), "survey.ep")
+    survey = Survey.git.load(package_path, sync_coop=False)
+    worktree = survey.git.worktree_path
+    files = {f.name: f.read_bytes() for f in worktree.rglob("*.json")}
+    before = _git_folder(worktree)
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    changed = Survey.example()
+    changed.name = "changed on coop"
+
+    assert survey.git._coop_object_changes_nothing(Survey.example()) is True
+    assert survey.git._coop_object_changes_nothing(changed) is False
+
+    # Index, HEAD, refs and objects are byte for byte as they were.
+    assert _git_folder(worktree) == before
+
+    def fails_midway(path):  # after Coop's object is written to the scratch
+        raise OSError("disk full")
+
+    monkeypatch.setattr(gitpkg, "record_object_uuid", fails_midway)
+
+    assert survey.git._coop_object_changes_nothing(Survey.example()) is False
+
+    # The same after a failure midway; the checkout is as it was and no
+    # scratch folder is left behind.
+    assert _git_folder(worktree) == before
+    assert {f.name: f.read_bytes() for f in worktree.rglob("*.json")} == files
+    assert gitpkg.status_lines(worktree) == []
+    assert list(tmp_path.glob("edsl-coop-sync-*")) == []
+
+
+@pytest.mark.parametrize("mode", ["120000", "160000"])
+def test_a_committed_symlink_or_submodule_is_never_written_out(
+    tmp_path, coop, monkeypatch, mode
+):
+    from edsl.surveys import survey_git
+
+    package_path = _linked_package(tmp_path, Survey.example(), "survey.ep")
+    outside = tmp_path / "outside.json"
+    outside.write_text("mine")
+
+    def add_entry(worktree):
+        blob = subprocess.run(
+            ["git", "-C", str(worktree), "hash-object", "-w", "--stdin"],
+            input=str(outside), text=True, capture_output=True, check=True,
+        ).stdout.strip()
+        sha = blob if mode == "120000" else gitpkg.head_commit(worktree)
+        gitpkg.git(
+            worktree, "update-index", "--add", "--cacheinfo", f"{mode},{sha},metadata/name.json"
+        )
+        subprocess.run(
+            ["git", "-C", str(worktree), "-c", "user.name=T",
+             "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "hostile entry"],
+            check=True,
+        )
+
+    worktree = _unpacked(package_path)
+    add_entry(worktree)
+    gitpkg.pack_package_archive(worktree, package_path, package_suffix=".ep")
+    writes = []
+    monkeypatch.setattr(
+        survey_git, "_write_survey", lambda path, obj, **kwargs: writes.append(path) or {}
+    )
+    survey = Survey.example()  # its accessor is made after the writer is replaced
+    survey.git.path = package_path
+    survey.git._worktree = Survey.git._open_worktree(package_path)
+    named = Survey.example()
+    named.name = "a name"  # its writer would write metadata/name.json
+
+    assert survey.git._coop_object_changes_nothing(named) is False
+
+    assert writes == []
+    assert outside.read_text() == "mine"
+
+
+def _exec_bit(worktree):
+    (worktree / "questions" / "000001.json").chmod(0o755)
+
+
+def _binary_and_odd_names(worktree):
+    for name in ("donn\u00e9es \t \u00fcn\u00ef.bin", "-rf.bin", '"quoted".bin', "sub dir/\u65e5\u672c.dat"):
+        (worktree / name).parent.mkdir(exist_ok=True)
+        (worktree / name).write_bytes(bytes(range(256)) * 4)
+
+
+def _attributes(worktree):
+    (worktree / ".gitattributes").write_text(
+        "* text eol=crlf\n*.json filter=nosuch\nquestions/* export-ignore\n*.bin binary\n"
+    )
+
+
+def _nothing(worktree):
+    pass
+
+
+@pytest.mark.parametrize(
+    "committed, git_config, ignore",
+    [
+        (_exec_bit, "", ""),
+        (_binary_and_odd_names, "", ""),
+        (_attributes, "", ""),
+        (_nothing, "[core]\n\tautocrlf = true\n", ""),
+        (_nothing, "[core]\n\tautocrlf = input\n", ""),
+        (_nothing, "", "*\n"),
+    ],
+    ids=["exec-bit", "binary-and-odd-names", "gitattributes", "autocrlf-true",
+         "autocrlf-input", "gitignore-everything"],
+)
+def test_the_same_content_is_the_same_whatever_git_is_told(
+    tmp_path, coop, monkeypatch, committed, git_config, ignore
+):
+    package_path = _linked_package(tmp_path, Survey.example(), "survey.ep")
+    _commit_into(package_path, committed)
+    (tmp_path / "ignore").write_text(ignore)
+    (tmp_path / "gitconfig").write_text(
+        git_config + f"[core]\n\texcludesFile = {tmp_path / 'ignore'}\n"
+    )
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
+
+    _load_makes_no_commit(monkeypatch, coop, package_path, Survey.example())
+
+
+def test_a_scratch_folder_inside_another_checkout_leaves_that_checkout_alone(
+    tmp_path, coop, monkeypatch
+):
+    package_path = _linked_package(tmp_path, Survey.example(), "survey.ep")
+    outer = tmp_path / "outer"
+    (outer / "tmp").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(outer)], check=True)
+    outer_git = _git_folder(outer)
+    monkeypatch.setattr(tempfile, "tempdir", str(outer / "tmp"))
+
+    _load_makes_no_commit(monkeypatch, coop, package_path, Survey.example())
+
+    assert _git_folder(outer) == outer_git
+
+
+def test_a_file_the_writer_deletes_counts_as_a_change(tmp_path, coop, monkeypatch):
+    from edsl.questions import QuestionFreeText
+
+    first = QuestionFreeText(question_name="first", question_text="First?")
+    second = QuestionFreeText(question_name="second", question_text="Second?")
+    package_path = _linked_package(tmp_path, Survey([first, second]), "survey.ep")
+
+    loaded = _load_commits(monkeypatch, coop, package_path, Survey([first]))
+
+    assert loaded.question_names == ["first"]
+    assert not (_unpacked(package_path) / "questions" / "000002.json").exists()
+
+
+def test_a_hidden_tracked_file_that_differs_counts_as_a_change(
+    tmp_path, coop, monkeypatch
+):
+    package_path = _linked_package(tmp_path, Survey.example(), "survey.ep")
+    _commit_into(
+        package_path,
+        lambda worktree: (worktree / ".gitattributes").write_text(
+            "questions/* export-ignore\n"
+        ),
+    )
+    changed = Survey.example()
+    changed.questions[0].question_text = "A different question?"
+    (tmp_path / "ignore").write_text("questions/\n*.json\n")
+    (tmp_path / "gitconfig").write_text(
+        f"[core]\n\texcludesFile = {tmp_path / 'ignore'}\n"
+    )
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
+
+    _load_commits(monkeypatch, coop, package_path, changed)
+
+
+def test_a_manifest_without_its_object_uuid_gets_it_committed_as_on_main(
+    tmp_path, coop, monkeypatch
+):
+    package_path = _linked_package(
+        tmp_path, Survey.example(), "survey.ep", record_uuid=False
+    )
+
+    _load_commits(monkeypatch, coop, package_path, Survey.example())
+
+    assert gitpkg.read_manifest_file(_unpacked(package_path))["object_uuid"]

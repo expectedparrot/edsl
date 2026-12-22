@@ -50,9 +50,10 @@ class GitObjectSpec:
 # it travels inside the ``.ep``.
 COOP_SYNC_FILE = Path(".git") / "edsl" / "coop_sync.json"
 
-# Types whose package files hold everything Coop holds for the object, so equal
-# files mean equal objects. Others (a Results package is written without its
-# cache) always take the committing path.
+# Types whose package files hold everything Coop holds for the object, and
+# whose writer only writes files, so it can run in a scratch folder. Others (a
+# Results package is written without its cache; a ResearchAgentSession writer
+# runs git in its target folder) always take the committing path.
 _TYPES_WHOLE_IN_PACKAGE = frozenset(
     {"Survey", "AgentList", "ScenarioList", "ModelList", "Jobs"}
 )
@@ -728,10 +729,10 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
     ) -> dict | None:
         """Bring in Coop's version when its time differs from the recorded one.
 
-        When the object committed at HEAD already equals Coop's (a git pull
-        brought the edit), no commit is made: a commit holding only the new
-        time would make the next git pull diverge. The time goes in
-        ``COOP_SYNC_FILE`` instead, one record per package.
+        When writing Coop's object over what is committed at HEAD would change
+        nothing (a git pull brought the edit), no commit is made: a commit
+        holding only the new time would make the next git pull diverge. The
+        time goes in ``COOP_SYNC_FILE`` instead, one record per package.
         """
         coop_info = self._read_coop_info()
         if coop_info is None:
@@ -757,15 +758,12 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
                 key in remote_info and remote_info[key] != local_info.get(key)
                 for key in _COOP_KEYS_A_PERSON_SETS
             )
-            # An object that missed a change to the shared checkout (another
-            # copy pulled) must be refreshed from Coop, as on main.
-            and self.commit
-            == gitpkg.head_commit(
-                self._bound_worktree_path(), error_cls=self._spec.error_cls
-            )
-            and self._committed_object_equals(loaded)
+            and self._coop_object_changes_nothing(loaded)
             and self._record_coop_sync_time(remote_updated)
         ):
+            # As on main, the object in memory becomes Coop's; only the
+            # commit is left out.
+            self._spec.refresh(self._instance, loaded)
             worktree_path = self._bound_worktree_path()
             return {
                 "status": "unchanged",
@@ -813,33 +811,64 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             return False
         return True
 
-    def _committed_object_equals(self, coop_object) -> bool:
-        """Whether the object committed at HEAD is the one Coop returned.
+    def _coop_object_changes_nothing(self, coop_object) -> bool:
+        """Whether main's sync commit would hold nothing but the new time.
 
-        Both are written by this EDSL into scratch directories of the same
-        name (a package may write its directory name into a file) and the
-        files are compared, so an ``edsl_version`` left by whoever wrote the
-        commit does not count. The checkout and the in-memory object are not
-        touched. Any failure counts as "not equal".
+        The files committed at HEAD are put in a scratch folder, Coop's
+        object is written over them as the sync writes into the checkout, and
+        git says what staging that would change. Git runs with its work tree,
+        index and new objects all in the scratch folder, so the package's
+        checkout, index, HEAD and refs are not touched. Not counted as a
+        change: the generated ``README.md`` and ``edsl_version`` in a
+        ``manifest.json``. ``coop_info.json`` is not written here; the caller
+        checks its person-set keys. Any failure counts as a change.
         """
         if self._spec.object_type not in _TYPES_WHOLE_IN_PACKAGE:
             return False
         try:
-            committed = self._spec.read(self._bound_worktree_path(), "HEAD")
+            worktree_path = self._bound_worktree_path()
+            git_dir = (worktree_path / ".git").resolve()
             with tempfile.TemporaryDirectory(prefix="edsl-coop-sync-") as scratch:
-                written = []
-                for side, obj in (("committed", committed), ("coop", coop_object)):
-                    package = Path(scratch) / side / "package"
-                    package.mkdir(parents=True)
-                    self._spec.write(package, obj)
-                    written.append(
-                        {
-                            file.relative_to(package).as_posix(): file.read_bytes()
-                            for file in package.rglob("*")
-                            if file.is_file()
-                        }
-                    )
-            return written[0] == written[1]
+                # The package's own directory name: a writer may record it.
+                package = Path(scratch).resolve() / "package" / worktree_path.name
+                objects = Path(scratch).resolve() / "objects"
+                package.mkdir(parents=True)
+                objects.mkdir()
+                env = {
+                    "GIT_DIR": str(git_dir),
+                    "GIT_WORK_TREE": str(package),
+                    "GIT_INDEX_FILE": str(Path(scratch).resolve() / "index"),
+                    "GIT_OBJECT_DIRECTORY": str(objects),
+                    "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(git_dir / "objects"),
+                }
+
+                def git(*args: str) -> str:
+                    return gitpkg.git(package, *args, capture=True, env=env)
+
+                # A committed symlink or submodule entry is never written out.
+                for entry in git("ls-tree", "-r", "-z", "--full-tree", "HEAD").split(
+                    "\0"
+                ):
+                    if entry and entry.split(" ", 1)[0] not in ("100644", "100755"):
+                        return False
+                git("read-tree", "HEAD")
+                git("checkout-index", "-a")
+                self._spec.write(package, coop_object)
+                gitpkg.record_object_uuid(package)
+                git("add", "-A", "-f", "--", ".")
+                changed = git("diff-index", "--cached", "--name-only", "-z", "HEAD")
+                for name in filter(None, changed.split("\0")):
+                    if name == "README.md":
+                        continue
+                    if name.rpartition("/")[2] == "manifest.json":
+                        before = json.loads(git("cat-file", "blob", f"HEAD:{name}"))
+                        after = json.loads((package / name).read_text(encoding="utf-8"))
+                        before.pop("edsl_version", None)
+                        after.pop("edsl_version", None)
+                        if before == after:
+                            continue
+                    return False
+                return True
         except Exception:
             return False
 
