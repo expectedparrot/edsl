@@ -1068,10 +1068,13 @@ def status_lines(
     *,
     error_cls: Type[Exception] = GitPackageError,
     untracked_all: bool = False,
+    ignored: bool = False,
 ) -> list[str]:
     # ``untracked_all`` lists untracked files whatever the user's
-    # status.showUntrackedFiles says.
+    # status.showUntrackedFiles says; ``ignored`` also lists ignored files.
     extra = ("--untracked-files=all",) if untracked_all else ()
+    if ignored:
+        extra += ("--ignored",)
     text = git(
         path, "status", "--porcelain", *extra, capture=True, error_cls=error_cls
     )

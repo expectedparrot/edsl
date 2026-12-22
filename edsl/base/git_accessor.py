@@ -70,6 +70,11 @@ _COOP_IDENTITY_KEYS = (
     "visibility",
 )
 
+# What binds coop_info.json to one Coop object and its tracked time: the names
+# the object is fetched by (``url`` and ``alias_url`` hold the server) and the
+# time. The sync record counts only for the values it was recorded against.
+_COOP_BINDING_KEYS = ("uuid", "url", "alias_url", "last_updated_ts")
+
 
 class GitPushError(RuntimeError):
     """Coop has the object, but the git push after it failed. ``result`` is what
@@ -797,12 +802,16 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         the .ep, which may mark an altered file assume-unchanged or
         skip-worktree, so the files must also equal HEAD by the fresh-index
         check ``ep validate`` uses. Untracked files are listed whatever the
-        user's ``status.showUntrackedFiles`` says: a sync commit removes one
-        the writer does not write. Any failure answers False."""
+        user's ``status.showUntrackedFiles`` says, and so are ignored ones (as
+        by ``.git/info/exclude``): a sync commit removes one the writer does
+        not write. Any failure answers False."""
         try:
             worktree_path = self._bound_worktree_path()
             return not gitpkg.status_lines(
-                worktree_path, error_cls=self._spec.error_cls, untracked_all=True
+                worktree_path,
+                error_cls=self._spec.error_cls,
+                untracked_all=True,
+                ignored=True,
             ) and not gitpkg.archived_content_changes(
                 worktree_path, gitpkg.head_commit(worktree_path)
             )
@@ -900,13 +909,19 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             return False
 
     def _coop_info_sha256(self) -> str:
-        """SHA-256 of coop_info.json's values: of its canonical JSON text, so
-        reformatting the file changes nothing; of its bytes if it is not JSON."""
+        """SHA-256 of what binds coop_info.json to a Coop object and its
+        tracked time (``_COOP_BINDING_KEYS``), as canonical JSON text: neither
+        reformatting the file nor changing another field (``git_remote_url``)
+        changes it. Of the file's bytes if it is not a JSON object."""
         data = self._coop_info_path().read_bytes()
         try:
-            data = json.dumps(
-                json.loads(data), sort_keys=True, separators=(",", ":")
-            ).encode("utf-8")
+            info = json.loads(data)
+            if isinstance(info, dict):
+                data = json.dumps(
+                    {key: info[key] for key in _COOP_BINDING_KEYS if key in info},
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode("utf-8")
         except ValueError:
             pass
         return hashlib.sha256(data).hexdigest()
