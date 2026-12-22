@@ -102,5 +102,6 @@ def session_git():
             refresh=_refresh,
             accessor_key="_session_git_accessor",
             default_commit_message="Capture Research Agent session",
+            writer_runs_git=True,  # _write stages its files with git add -f
         )
     )

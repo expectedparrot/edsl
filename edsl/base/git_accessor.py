@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
+import tempfile
 import weakref
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Type
+from urllib.parse import urlsplit
 
 from edsl.base import git_package as gitpkg
 
@@ -28,6 +31,12 @@ class GitObjectSpec:
     accessor_key: str
     default_commit_message: str
     clone_return: Callable[[Any], Any] | None = None
+    # False when the package files leave out part of what Coop holds (Results
+    # are written without their cache): equal files then prove nothing.
+    files_hold_object: bool = True
+    # True when the writer runs git commands of its own in the folder it writes
+    # to, so it must only ever write into the package's own checkout.
+    writer_runs_git: bool = False
 
     def normalize_path(self, path, *, for_load: bool = False) -> Path:
         return gitpkg.normalize_package_path(
@@ -42,6 +51,78 @@ class GitObjectSpec:
         if name.endswith(self.package_suffix):
             return name[: -len(self.package_suffix)]
         return path.stem
+
+
+# Where a package keeps Coop's time after a sync that needed no commit. It is
+# inside the git folder: never tracked, pushed, pulled or cloned, but packed
+# into the .ep. One record per package, whatever branch is checked out.
+_COOP_SYNC_FILE = Path(".git") / "edsl" / "coop_sync.json"
+
+# Coop metadata a person sets or that names the object. A change in one of
+# these is committed to coop_info.json even when the content is the same.
+_COOP_IDENTITY_KEYS = (
+    "uuid",
+    "alias",
+    "alias_url",
+    "url",
+    "owner_username",
+    "object_type",
+    "description",
+    "visibility",
+)
+
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _url_server_and_path(value: Any) -> tuple[Any, str | None]:
+    """The server a URL points at, ``[scheme, host, port]`` with the host
+    lower-cased and a default port left out, and its path without trailing
+    slashes. A value with no host is its stripped text, with no path."""
+    text = str(value).strip()
+    try:
+        parts = urlsplit(text)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        return text, None
+    if not host:
+        return text, None
+    scheme = parts.scheme.lower()
+    if port == _DEFAULT_PORTS.get(scheme):
+        port = None
+    return [scheme, host.rstrip("."), port], parts.path.rstrip("/")
+
+
+def _coop_binding(info: Mapping[str, Any]) -> dict:
+    """What coop_info.json's binding fields mean, however they are spelled.
+
+    The ``uuid`` and ``last_updated_ts`` as they are; of ``url`` and
+    ``alias_url``, only the set of distinct servers they name, whichever key
+    names them: a second URL on a server already named adds nothing, and
+    removing it takes nothing away. The uuid names the object, so a URL's path
+    counts only when it is what the object is fetched by
+    (``_coop_identifier``): ``url``'s when there is no uuid, ``alias_url``'s
+    when there is neither. A null time is an absent one; a uuid or URL that is
+    null or empty is an absent one, as it is to ``_coop_identifier``.
+    """
+    binding: dict = {}
+    if info.get("last_updated_ts") is not None:
+        binding["last_updated_ts"] = info["last_updated_ts"]
+    if info.get("uuid"):
+        binding["uuid"] = info["uuid"]
+    fetched_by_path = "uuid" not in binding
+    servers: dict[str, Any] = {}
+    for key in ("url", "alias_url"):
+        if not info.get(key):
+            continue
+        server, path = _url_server_and_path(info[key])
+        servers[json.dumps(server)] = server
+        if fetched_by_path:
+            if path is not None:
+                binding["path"] = {key: path}
+            fetched_by_path = False
+    if servers:
+        binding["servers"] = [servers[text] for text in sorted(servers)]
+    return binding
 
 
 class GitPushError(RuntimeError):
@@ -120,8 +201,9 @@ class GitBackedClassAccessor:
 
     def load(self, path, ref: str = "HEAD", sync_coop: bool = True):
         """Load a package at ``ref``. At HEAD with ``sync_coop``, a newer Coop
-        version is fetched and committed; git pull and clone must load without
-        that commit, or the local history would no longer fast-forward."""
+        version is fetched, and committed only when its content differs from
+        the committed one; git pull and clone must load without that commit,
+        or the local history would no longer fast-forward."""
         path = self._spec.normalize_path(path, for_load=True)
         gitpkg.ensure_git_available()
         worktree = self._open_worktree(path)
@@ -217,6 +299,8 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         self._worktree: Optional[_TemporaryWorktree] = None
         self.commit: Optional[str] = None
         self.current_branch: Optional[str] = None
+        # Whether the last sync inside ``save`` took the no-commit path.
+        self._coop_sync_left_out_commit = False
 
     @property
     def worktree_path(self) -> Optional[Path]:
@@ -232,13 +316,16 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         if self.worktree_path is None or self.path != path:
             self._worktree = self._open_worktree(path, create=True)
         worktree_path = self._bound_worktree_path()
+        synced_without_commit = False
         if (worktree_path / ".git").exists():
             gitpkg.ensure_clean(worktree_path, "save", error_cls=self._spec.error_cls)
             self.path = path
+            self._coop_sync_left_out_commit = False
             if sync_coop:
                 self._coop_pull_if_remote_updated(
                     message=f"Coop sync {self._spec.object_type}"
                 )
+            synced_without_commit = self._coop_sync_left_out_commit
         gitpkg.init_package(worktree_path, error_cls=self._spec.error_cls)
 
         extra_info = self._spec.write(worktree_path, self._instance, **kwargs)
@@ -248,6 +335,19 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         gitpkg.git(
             worktree_path, "add", "-A", "--", ".", error_cls=self._spec.error_cls
         )
+        if (
+            synced_without_commit
+            and not kwargs
+            and gitpkg.has_staged_changes(worktree_path)
+            and self._committed_object_equals(self._instance)
+        ):
+            # The sync just above made no commit and put Coop's object in
+            # memory. What is staged is only what that comparison leaves out
+            # (another EDSL version's edsl_version): as on main, where the sync
+            # commit carried it, nothing is committed under the user's message.
+            gitpkg.git(
+                worktree_path, "reset", "--hard", "HEAD", error_cls=self._spec.error_cls
+            )
         if not gitpkg.has_staged_changes(worktree_path):
             commit = gitpkg.head_commit(worktree_path, error_cls=self._spec.error_cls)
             self.path = path
@@ -656,7 +756,21 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         return json.loads(info_path.read_text(encoding="utf-8"))
 
     def _write_coop_info(self, coop_info: Mapping[str, Any]) -> None:
-        self._coop_info_path().write_text(
+        """Every EDSL write of coop_info.json goes through here, and each one
+        drops the recorded sync time: the new file carries the time that
+        counts. The record's SHA-256 would not notice a rewrite that comes out
+        byte for byte the same."""
+        info_path = self._coop_info_path()
+        sync_file = self._bound_worktree_path() / _COOP_SYNC_FILE
+        # Only a file can be a record (a directory there is never read as one).
+        if sync_file.is_symlink() or sync_file.is_file():
+            try:
+                sync_file.unlink()
+            except OSError:
+                # Not removable: a record that holds no time does not count.
+                # If this fails too, coop_info.json is not written.
+                sync_file.write_text("{}\n", encoding="utf-8")
+        info_path.write_text(
             json.dumps(dict(coop_info), indent=2, sort_keys=True) + "\n",
             encoding="utf-8",
         )
@@ -698,6 +812,14 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         expected_parrot_url: Optional[str] = None,
         message: str = "",
     ) -> dict | None:
+        """Copy in and commit Coop's object when Coop's time has moved.
+
+        When the object committed at HEAD already equals Coop's (git brought
+        the edit), no commit is made: Coop's time goes in ``_COOP_SYNC_FILE``
+        and the checkout is left alone. A commit that held only the new time
+        would stop the next pull from fast-forwarding. The in-memory object is
+        replaced with Coop's either way.
+        """
         coop_info = self._read_coop_info()
         if coop_info is None:
             return None
@@ -705,19 +827,219 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             expected_parrot_url=expected_parrot_url,
             coop_info=coop_info,
         )
-        if not self._coop_remote_is_newer(remote_info, coop_info):
+        # One last-synced time, as on main: the recorded one when it counts,
+        # which replaces the older time in coop_info.json; else that time.
+        synced = self._read_coop_sync_time()
+        last_synced = coop_info if synced is None else {"last_updated_ts": synced}
+        if not self._coop_remote_is_newer(remote_info, last_synced):
             return None
-        coop_info.update(remote_info)
-        identifier = self._coop_identifier(coop_info)
+        remote_updated = remote_info.get("last_updated_ts")
+        merged_info = {**coop_info, **remote_info}
+        identifier = self._coop_identifier(merged_info)
         loaded = type(self._instance).pull(
             identifier, expected_parrot_url=expected_parrot_url
         )
+        if (
+            isinstance(remote_updated, str)
+            and not any(
+                key in remote_info and remote_info[key] != coop_info.get(key)
+                for key in _COOP_IDENTITY_KEYS
+            )
+            and self._checkout_is_clean()
+            and self._committed_object_equals(loaded, merged_info)
+            and self._record_coop_sync_time(remote_updated)
+        ):
+            # As on main, the in-memory object becomes Coop's: it may be a
+            # stale copy that shares this checkout. Only the commit is left out.
+            self._spec.refresh(self._instance, loaded)
+            self._coop_sync_left_out_commit = True
+            return None
         self._spec.refresh(self._instance, loaded)
+        # This commit carries the time; writing coop_info.json drops the record.
         return self._save_overwriting_package(
             self.path,
             message=message or f"Coop sync {self._spec.object_type}",
-            coop_info=coop_info,
+            coop_info=merged_info,
         )
+
+    def _checkout_is_clean(self) -> bool:
+        """Whether the real checkout has nothing to commit, as ``ensure_clean``
+        asks it. A sync commit stages whatever the checkout holds, so it leaves
+        a dirty one clean (a file committed as executable loses that bit when
+        the .ep is unzipped); the comparison never looks at the real checkout,
+        so a dirty one takes the commit. Status trusts the index that came in
+        the .ep, which may mark an altered file assume-unchanged or
+        skip-worktree, so the files must also equal HEAD by the fresh-index
+        check ``ep validate`` uses. Untracked files are listed whatever the
+        user's ``status.showUntrackedFiles`` says, and so are ignored ones (as
+        by ``.git/info/exclude``): a sync commit removes one the writer does
+        not write. Any failure answers False."""
+        try:
+            worktree_path = self._bound_worktree_path()
+            return not gitpkg.status_lines(
+                worktree_path,
+                error_cls=self._spec.error_cls,
+                untracked_all=True,
+                ignored=True,
+            ) and not gitpkg.archived_content_changes(
+                worktree_path, gitpkg.head_commit(worktree_path)
+            )
+        except Exception:
+            return False
+
+    def _committed_object_equals(
+        self, other, coop_info: Optional[Mapping[str, Any]] = None
+    ) -> bool:
+        """Whether a sync commit of ``other`` would hold nothing but the time.
+
+        Git answers, so staging applies line endings and attributes as it would
+        for that commit. The files committed at HEAD are checked out, through a
+        temporary index, into a scratch folder with the package's directory
+        name (a writer may put that name in a file); ``other`` is written over
+        them as a sync writes it into the checkout, then ``coop_info`` (the
+        package's info merged with Coop's) and, from it, the manifest's
+        ``object_uuid``, which a sync repairs; everything is staged in the
+        temporary index, which is compared with HEAD. ``coop_info.json``, a
+        generated ``README.md`` (it names the checkout's directory, new on
+        every unpack) and the manifest's ``edsl_version``, when both manifests
+        have one, do not count.
+
+        The package is only read: its index, checkout, HEAD and refs are not
+        touched, and new objects go to the scratch folder. Every git command
+        names the package's git folder, so none looks for an enclosing
+        repository. Any failure answers False.
+        """
+        if not self._spec.files_hold_object or self._spec.writer_runs_git:
+            return False
+        try:
+            worktree_path = self._bound_worktree_path()
+            git_dir = (worktree_path / ".git").resolve(strict=True)
+            with tempfile.TemporaryDirectory(prefix="edsl-coop-compare-") as scratch:
+                scratch_path = Path(scratch).resolve()
+                package = scratch_path / "package" / worktree_path.name
+                package.mkdir(parents=True)
+                (scratch_path / "objects").mkdir()
+                env = {
+                    "GIT_DIR": str(git_dir),
+                    "GIT_WORK_TREE": str(package),
+                    "GIT_INDEX_FILE": str(scratch_path / "index"),
+                    "GIT_OBJECT_DIRECTORY": str(scratch_path / "objects"),
+                    "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(git_dir / "objects"),
+                }
+
+                def git(*args: str) -> str:
+                    return gitpkg.run_git(
+                        ["git", "-C", str(package), *args],
+                        error_cls=self._spec.error_cls,
+                        env=env,
+                    ).stdout
+
+                # Only regular files: a committed symlink must never be written
+                # through, and a submodule entry is not a file at all.
+                for entry in git("ls-tree", "-r", "-z", "HEAD").split("\0"):
+                    if entry and entry.split(" ", 1)[0] not in ("100644", "100755"):
+                        return False
+                git("read-tree", "HEAD")
+                git("checkout-index", "-a")
+                self._spec.write(package, other)
+                # As the sync commit does next: a manifest object_uuid that
+                # disagrees with Coop's uuid is repaired, and so is a difference.
+                if coop_info is not None:
+                    (package / "coop_info.json").write_text(
+                        json.dumps(dict(coop_info), indent=2, sort_keys=True) + "\n",
+                        encoding="utf-8",
+                    )
+                gitpkg.record_object_uuid(package)
+                git("add", "-A", "-f", "--", ".")
+                changed = git(
+                    "diff-index", "--cached", "--no-renames", "--name-only", "-z", "HEAD"
+                )
+                for path in changed.split("\0"):
+                    if path in ("", "coop_info.json", "README.md"):
+                        continue
+                    if path == "manifest.json":
+                        committed, written = (
+                            json.loads(git("show", f"{ref}:manifest.json"))
+                            for ref in ("HEAD", "")
+                        )
+                        # A manifest that lacks the field is repaired by a
+                        # sync commit, so only two values are left out.
+                        if "edsl_version" in committed and "edsl_version" in written:
+                            del committed["edsl_version"], written["edsl_version"]
+                        # Compared as JSON text: Python's == would call
+                        # true and 1 the same.
+                        if json.dumps(committed, sort_keys=True) == json.dumps(
+                            written, sort_keys=True
+                        ):
+                            continue
+                    return False
+                return True
+        except Exception:
+            return False
+
+    def _coop_info_sha256(self) -> str:
+        """SHA-256 of what binds coop_info.json to a Coop object and its
+        tracked time (``_coop_binding``), as canonical JSON text: neither
+        reformatting the file, nor changing another field (``git_remote_url``),
+        nor spelling a URL another way (a trailing slash) changes it. A key
+        that is null is a key that is absent: Coop gives ``"alias_url": null``
+        for an object with no alias. Of the file's bytes if it is not a JSON
+        object."""
+        data = self._coop_info_path().read_bytes()
+        try:
+            info = json.loads(data)
+            if isinstance(info, dict):
+                data = json.dumps(
+                    _coop_binding(info),
+                    sort_keys=True,
+                    separators=(",", ":"),
+                ).encode("utf-8")
+        except ValueError:
+            pass
+        return hashlib.sha256(data).hexdigest()
+
+    def _read_coop_sync_time(self) -> str | None:
+        """Coop's time at the last sync that needed no commit, if recorded
+        against exactly the coop_info.json now in the checkout. The file comes
+        with the package, so it is only ever compared for equality."""
+        try:
+            record = json.loads(
+                (self._bound_worktree_path() / _COOP_SYNC_FILE).read_text(
+                    encoding="utf-8"
+                )
+            )
+            value = record["last_updated_ts"]
+            if (
+                isinstance(value, str)
+                and isinstance(record["coop_info_sha256"], str)
+                and record["coop_info_sha256"] == self._coop_info_sha256()
+            ):
+                return value
+        except Exception:
+            pass
+        return None
+
+    def _record_coop_sync_time(self, last_updated_ts: str) -> bool:
+        """Store Coop's time, exactly as Coop returned it, beside the SHA-256
+        of the checkout's coop_info.json, and repack the archive. False when
+        it could not be stored."""
+        try:
+            sync_file = self._bound_worktree_path() / _COOP_SYNC_FILE
+            sync_file.parent.mkdir(parents=True, exist_ok=True)
+            sync_file.write_text(
+                json.dumps(
+                    {
+                        "last_updated_ts": last_updated_ts,
+                        "coop_info_sha256": self._coop_info_sha256(),
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            self._pack_archive()
+        except Exception:
+            return False
+        return True
 
     def _write_coop_info_and_commit(
         self, coop_info: Mapping[str, Any], *, message: str

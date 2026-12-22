@@ -1064,9 +1064,20 @@ def archived_content_changes(worktree: Path, commit: str) -> list[str]:
 
 
 def status_lines(
-    path: Path, *, error_cls: Type[Exception] = GitPackageError
+    path: Path,
+    *,
+    error_cls: Type[Exception] = GitPackageError,
+    untracked_all: bool = False,
+    ignored: bool = False,
 ) -> list[str]:
-    text = git(path, "status", "--porcelain", capture=True, error_cls=error_cls)
+    # ``untracked_all`` lists untracked files whatever the user's
+    # status.showUntrackedFiles says; ``ignored`` also lists ignored files.
+    extra = ("--untracked-files=all",) if untracked_all else ()
+    if ignored:
+        extra += ("--ignored",)
+    text = git(
+        path, "status", "--porcelain", *extra, capture=True, error_cls=error_cls
+    )
     return [line.strip() for line in text.splitlines() if line.strip()]
 
 
