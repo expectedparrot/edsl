@@ -237,19 +237,19 @@ The installer sets up EDSL once for use across your projects. [Setup options](ha
 
 Ask your coding agent to make a coffee survey, then tell it to skip the brew question for people who don’t drink coffee. The updated questionnaire shows exactly where a “No” answer leads.
 
-![Pi builds a three-question coffee survey and previews the skip rule beside the No answer and the brew question.](videos/gifs/build-and-edit.gif)
+![Claude Code loads the expectedparrot skill, builds a three-question coffee survey with ep, then adds a skip rule so a No answer jumps past the brew question.](videos/gifs/build-and-edit.gif)
 
 ## Run with LLM-Simulated Personas
 
 One Expected Parrot E[🦜] API key gives you access to models from OpenAI, Anthropic, and Google through hosted inference. Here, each model answers the same survey as a night-shift nurse, a barista, and a tea drinker. Compare all nine interviews in one results table.
 
-![Pi creates three fictional personas and compares their coffee survey answers across three model providers.](videos/gifs/simulated-personas.gif)
+![Claude Code creates three fictional personas, runs the coffee survey on one OpenAI, one Anthropic and one Google model, and shows the nine interviews in one table.](videos/gifs/simulated-personas.gif)
 
 ## Collect Responses from Real People
 
 Send the same survey to people by link or email invitation. This demo follows one test response from the browser form to the answers saved in EDSL Results.
 
-![Pi creates a respondent link, a browser submits the coffee survey, and Pi retrieves the three answers.](videos/gifs/human-responses.gif)
+![Claude Code publishes the survey as a respondent link, a browser submits one response, and Claude Code pulls the answers into a table.](videos/gifs/human-responses.gif)
 
 ## Key features
 
