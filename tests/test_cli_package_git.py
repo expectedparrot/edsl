@@ -306,7 +306,10 @@ def _sync_record(worktree: Path):
     record = json.loads(path.read_text())
     assert set(record) == {"last_updated_ts", "coop_info_sha256"}
     info = worktree / "coop_info.json"
-    if not info.exists() or record["coop_info_sha256"] != hashlib.sha256(info.read_bytes()).hexdigest():
+    if not info.exists():
+        return None
+    canonical = json.dumps(json.loads(info.read_bytes()), sort_keys=True, separators=(",", ":"))
+    if record["coop_info_sha256"] != hashlib.sha256(canonical.encode()).hexdigest():
         return None
     return {"last_updated_ts": record["last_updated_ts"]}
 
@@ -805,6 +808,72 @@ def test_sync_repairs_a_manifest_object_uuid_that_differs_from_coops(
     assert gitpkg.read_json_at_ref(worktree, "manifest.json", "HEAD")["object_uuid"] == object_uuid
     assert _committed_coop_info(worktree)["last_updated_ts"] == "T2"
     assert _sync_record(worktree) is None and gitpkg.status_lines(worktree) == []
+
+
+def test_the_recorded_time_still_counts_once_coop_info_is_reformatted(
+    tmp_path, coop, git_host, monkeypatch
+):
+    survey, downloads, _ = _synced_object(tmp_path, coop, git_host, monkeypatch)
+    worktree = survey.git.worktree_path
+    assert survey.git._coop_pull_if_remote_updated() is None
+    assert len(downloads) == 1 and survey.git._read_coop_sync_time() == "T1"
+
+    # Someone reformats the file and commits: same values, other bytes.
+    info_file = worktree / "coop_info.json"
+    before = info_file.read_bytes()
+    values = json.loads(before)
+    info_file.write_text(json.dumps(dict(reversed(list(values.items()))), indent=8))
+    assert info_file.read_bytes() != before and json.loads(info_file.read_bytes()) == values
+    gitpkg.git(worktree, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-am", "reformat")
+    head = gitpkg.head_commit(worktree)
+
+    # Coop's time has not moved: nothing is downloaded.
+    assert survey.git._coop_pull_if_remote_updated() is None
+    assert len(downloads) == 1 and gitpkg.head_commit(worktree) == head
+    assert _sync_record(worktree) == {"last_updated_ts": "T1"}
+
+
+def test_sync_restores_an_edsl_version_the_committed_manifest_lacks(
+    tmp_path, coop, git_host, monkeypatch
+):
+    survey, downloads, _ = _synced_object(tmp_path, coop, git_host, monkeypatch)
+    worktree = survey.git.worktree_path
+    manifest = json.loads((worktree / "manifest.json").read_text())
+    assert manifest.pop("edsl_version")
+    (worktree / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    gitpkg.git(worktree, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-am", "no version")
+    count = _commit_count(worktree)
+
+    info = survey.git._coop_pull_if_remote_updated()
+
+    # main's path: one commit, which holds the field and the time.
+    assert len(downloads) == 1 and info["status"] == "ok"
+    assert _commit_count(worktree) == count + 1
+    assert gitpkg.read_json_at_ref(worktree, "manifest.json", "HEAD")["edsl_version"]
+    assert _committed_coop_info(worktree)["last_updated_ts"] == "T1"
+    assert _sync_record(worktree) is None and gitpkg.status_lines(worktree) == []
+
+
+def test_sync_removes_an_untracked_file_that_the_users_git_status_hides(
+    tmp_path, coop, git_host, monkeypatch
+):
+    survey, downloads, _ = _synced_object(tmp_path, coop, git_host, monkeypatch)
+    worktree = survey.git.worktree_path
+    _global_git_config(tmp_path, monkeypatch, "[status]\n\tshowUntrackedFiles = no\n")
+    extra = worktree / "questions" / "backup.json"
+    extra.write_bytes((worktree / "questions" / "000001.json").read_bytes())
+    assert gitpkg.status_lines(worktree) == []  # the user's git status calls it clean
+    count = _commit_count(worktree)
+
+    info = survey.git._coop_pull_if_remote_updated()
+
+    # main's path, though Coop's object is the committed one: the writer
+    # removes the file, and the time is in coop_info.json.
+    assert len(downloads) == 1 and info["status"] == "ok"
+    assert not extra.exists()
+    assert _commit_count(worktree) == count + 1
+    assert _committed_coop_info(worktree)["last_updated_ts"] == "T1"
+    assert _sync_record(worktree) is None
 
 
 def test_sync_commits_when_the_checkout_is_dirty_so_the_next_save_works(

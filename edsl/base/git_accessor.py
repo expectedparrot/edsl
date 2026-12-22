@@ -796,11 +796,13 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         so a dirty one takes the commit. Status trusts the index that came in
         the .ep, which may mark an altered file assume-unchanged or
         skip-worktree, so the files must also equal HEAD by the fresh-index
-        check ``ep validate`` uses. Any failure answers False."""
+        check ``ep validate`` uses. Untracked files are listed whatever the
+        user's ``status.showUntrackedFiles`` says: a sync commit removes one
+        the writer does not write. Any failure answers False."""
         try:
             worktree_path = self._bound_worktree_path()
             return not gitpkg.status_lines(
-                worktree_path, error_cls=self._spec.error_cls
+                worktree_path, error_cls=self._spec.error_cls, untracked_all=True
             ) and not gitpkg.archived_content_changes(
                 worktree_path, gitpkg.head_commit(worktree_path)
             )
@@ -821,7 +823,8 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         ``object_uuid``, which a sync repairs; everything is staged in the
         temporary index, which is compared with HEAD. ``coop_info.json``, a
         generated ``README.md`` (it names the checkout's directory, new on
-        every unpack) and the manifest's ``edsl_version`` do not count.
+        every unpack) and the manifest's ``edsl_version``, when both manifests
+        have one, do not count.
 
         The package is only read: its index, checkout, HEAD and refs are not
         touched, and new objects go to the scratch folder. Every git command
@@ -881,8 +884,10 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
                             json.loads(git("show", f"{ref}:manifest.json"))
                             for ref in ("HEAD", "")
                         )
-                        committed.pop("edsl_version", None)
-                        written.pop("edsl_version", None)
+                        # A manifest that lacks the field is repaired by a
+                        # sync commit, so only two values are left out.
+                        if "edsl_version" in committed and "edsl_version" in written:
+                            del committed["edsl_version"], written["edsl_version"]
                         # Compared as JSON text: Python's == would call
                         # true and 1 the same.
                         if json.dumps(committed, sort_keys=True) == json.dumps(
@@ -895,7 +900,16 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             return False
 
     def _coop_info_sha256(self) -> str:
-        return hashlib.sha256(self._coop_info_path().read_bytes()).hexdigest()
+        """SHA-256 of coop_info.json's values: of its canonical JSON text, so
+        reformatting the file changes nothing; of its bytes if it is not JSON."""
+        data = self._coop_info_path().read_bytes()
+        try:
+            data = json.dumps(
+                json.loads(data), sort_keys=True, separators=(",", ":")
+            ).encode("utf-8")
+        except ValueError:
+            pass
+        return hashlib.sha256(data).hexdigest()
 
     def _read_coop_sync_time(self) -> str | None:
         """Coop's time at the last sync that needed no commit, if recorded
