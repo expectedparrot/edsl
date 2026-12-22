@@ -4218,7 +4218,8 @@ class Survey(Base):
         a separate interviewer_model. Without an extraction model, supply
         explicit proposals to each process_utterance call.
         The window bounds extraction lookahead. Verbatim question names require
-        a separate turn with the original wording.
+        a separate turn with the original wording. QuestionInterview pauses
+        extraction and collects one transcript using its own guide and turn limit.
         """
         from .conversational_session import ConversationalSession
 

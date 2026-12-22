@@ -232,9 +232,9 @@ def test_limits_refuse_unsupported_survey_features():
     with pytest.raises(ValueError, match="window_size"):
         employment_survey().conversational_session(window_size=0)
     with pytest.raises(ValueError, match="Unsupported"):
-        from edsl import QuestionInterview
+        from edsl import QuestionMatrix
 
-        Survey([QuestionInterview.example()]).conversational_session()
+        Survey([QuestionMatrix.example()]).conversational_session()
 
 
 def test_groups_can_invite_an_account_but_never_leak_across_routing():
