@@ -65,6 +65,7 @@ def _git_spec() -> GitObjectSpec:
         refresh=_refresh_instance_from_loaded,
         accessor_key="_results_git_accessor",
         default_commit_message="Save Results",
+        files_hold_object=False,  # the package is written without the cache
     )
 
 

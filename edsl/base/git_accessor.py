@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import tempfile
 import weakref
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +29,9 @@ class GitObjectSpec:
     accessor_key: str
     default_commit_message: str
     clone_return: Callable[[Any], Any] | None = None
+    # False when the package files leave out part of what Coop holds (Results
+    # are written without their cache): equal files then prove nothing.
+    files_hold_object: bool = True
 
     def normalize_path(self, path, *, for_load: bool = False) -> Path:
         return gitpkg.normalize_package_path(
@@ -42,6 +46,25 @@ class GitObjectSpec:
         if name.endswith(self.package_suffix):
             return name[: -len(self.package_suffix)]
         return path.stem
+
+
+# Where a package keeps Coop's time after a sync that needed no commit. It is
+# inside the git folder: never tracked, pushed, pulled or cloned, but packed
+# into the .ep. One record per package, whatever branch is checked out.
+_COOP_SYNC_FILE = Path(".git") / "edsl" / "coop_sync.json"
+
+# Coop metadata a person sets or that names the object. A change in one of
+# these is committed to coop_info.json even when the content is the same.
+_COOP_IDENTITY_KEYS = (
+    "uuid",
+    "alias",
+    "alias_url",
+    "url",
+    "owner_username",
+    "object_type",
+    "description",
+    "visibility",
+)
 
 
 class GitPushError(RuntimeError):
@@ -698,6 +721,13 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         expected_parrot_url: Optional[str] = None,
         message: str = "",
     ) -> dict | None:
+        """Copy in and commit Coop's object when Coop's time has moved.
+
+        When the object committed at HEAD already equals Coop's (git brought
+        the edit), no commit is made: Coop's time goes in ``_COOP_SYNC_FILE``
+        and the checkout and the in-memory object are left alone. A commit that
+        held only the new time would stop the next pull from fast-forwarding.
+        """
         coop_info = self._read_coop_info()
         if coop_info is None:
             return None
@@ -707,17 +737,89 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         )
         if not self._coop_remote_is_newer(remote_info, coop_info):
             return None
-        coop_info.update(remote_info)
-        identifier = self._coop_identifier(coop_info)
+        remote_updated = remote_info.get("last_updated_ts")
+        if remote_updated == self._read_coop_sync_time():
+            return None
+        merged_info = {**coop_info, **remote_info}
+        identifier = self._coop_identifier(merged_info)
         loaded = type(self._instance).pull(
             identifier, expected_parrot_url=expected_parrot_url
         )
+        if (
+            isinstance(remote_updated, str)
+            and not any(
+                key in remote_info and remote_info[key] != coop_info.get(key)
+                for key in _COOP_IDENTITY_KEYS
+            )
+            and self._committed_object_equals(loaded)
+            and self._record_coop_sync_time(remote_updated)
+        ):
+            return None
         self._spec.refresh(self._instance, loaded)
         return self._save_overwriting_package(
             self.path,
             message=message or f"Coop sync {self._spec.object_type}",
-            coop_info=coop_info,
+            coop_info=merged_info,
         )
+
+    def _committed_object_equals(self, other) -> bool:
+        """Whether the object committed at HEAD is the same as ``other``.
+
+        Both are written by this EDSL into empty scratch packages with the same
+        directory name (a writer may put that name in a file), and the files
+        are compared. So neither the EDSL version that wrote HEAD nor unsaved
+        edits in memory count. Any failure answers False.
+        """
+        if not self._spec.files_hold_object:
+            return False
+        try:
+            worktree_path = self._bound_worktree_path()
+            committed = self._spec.read(worktree_path, "HEAD")
+            with tempfile.TemporaryDirectory(prefix="edsl-coop-compare-") as scratch:
+                written = []
+                for side, obj in (("committed", committed), ("coop", other)):
+                    package = Path(scratch) / side / worktree_path.name
+                    package.mkdir(parents=True)
+                    self._spec.write(package, obj)
+                    written.append(
+                        {
+                            file.relative_to(package).as_posix(): file.read_bytes()
+                            for file in package.rglob("*")
+                            if file.is_file()
+                        }
+                    )
+                return written[0] == written[1]
+        except Exception:
+            return False
+
+    def _read_coop_sync_time(self) -> str | None:
+        """Coop's time at the last sync that needed no commit, if recorded. The
+        file comes with the package, so it is only ever compared for equality."""
+        try:
+            record = json.loads(
+                (self._bound_worktree_path() / _COOP_SYNC_FILE).read_text(
+                    encoding="utf-8"
+                )
+            )
+        except Exception:
+            return None
+        value = record.get("last_updated_ts") if isinstance(record, dict) else None
+        return value if isinstance(value, str) else None
+
+    def _record_coop_sync_time(self, last_updated_ts: str) -> bool:
+        """Store Coop's time, exactly as Coop returned it, and repack the
+        archive. False when it could not be stored."""
+        try:
+            sync_file = self._bound_worktree_path() / _COOP_SYNC_FILE
+            sync_file.parent.mkdir(parents=True, exist_ok=True)
+            sync_file.write_text(
+                json.dumps({"last_updated_ts": last_updated_ts}) + "\n",
+                encoding="utf-8",
+            )
+            self._pack_archive()
+        except Exception:
+            return False
+        return True
 
     def _write_coop_info_and_commit(
         self, coop_info: Mapping[str, Any], *, message: str
