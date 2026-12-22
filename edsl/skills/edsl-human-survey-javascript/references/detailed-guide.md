@@ -53,7 +53,11 @@ On a live survey, use `ep humanize schema set` to change or clear a script; see 
 CLI examples above.
 
 Every question type supports `javascript`, including survey messages, except
-`compute` and `image_generation`, which never appear on the page.
+`compute`, `detect_ai`, `image_generation` and `random`, which run automatically.
+
+To chart live results, use `edsl:edsl-shared-state` to render an aggregate table in
+a survey message. Read the displayed values from that table. A question hook
+cannot query shared state directly. Keep the table usable without the script.
 
 ## 3. Write the hook
 

@@ -170,6 +170,8 @@ handler.activate_schedule(schedule["schedule_uuid"])
 
 ## Event callbacks
 
+See [answer alerts and webhooks](webhooks.md) for typed comparisons, signature verification, delivery retries and testing.
+
 Callbacks use the configured subject and delivery template; defaults use invitation framing.
 
 Two respondent event types are supported:

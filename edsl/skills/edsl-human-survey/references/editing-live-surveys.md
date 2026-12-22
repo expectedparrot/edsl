@@ -6,6 +6,8 @@ onto the existing survey or needs a new deployment. Patching keeps the same
 UUID, links, and collected responses. Redeploying creates a separate survey
 with new links, and responses stay split between the two.
 
+For surveys using shared state, keep time limits off and check page grouping before editing. Incompatible edits can prevent the survey from opening, even when the patch succeeds. Revert the incompatible setting if this happens. Changing state steps, quota limits or groups requires a new deployment with fresh state. See `edsl:edsl-shared-state`.
+
 ### Patch in place
 
 These settings live outside the survey structure and can change on the live

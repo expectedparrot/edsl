@@ -8,6 +8,8 @@ tags: [edsl, surveys, offline, html, fieldwork, results]
 
 ## Check the survey runs offline
 
+Quotas, balanced assignment and live results that depend on shared state require an online survey. Neither offline format can coordinate responses across devices.
+
 Both the fieldworker link and the standalone export refuse a survey that can't run entirely offline. Check before deploying a survey meant for offline interviews.
 
 Supported questions: free text, edit, survey message, email, URL, list, numerical, numerical range, date, date/time, yes/no, multiple choice and checkbox (with or without "other"), dropdown, Likert, linear scale, rank, top-k, matrix, checkbox matrix, budget, demand, distribution and dictionary. Other types, such as side by side, drawing, file upload and interview questions, need an online respondent link. Options and matrix rows must be fixed text or numbers. Wording can pipe in one earlier answer such as `{{ age.answer }}`. Each skip or stop rule must be a single comparison or membership test against an earlier answer, such as `{{ age.answer }} < 18` or `{{ region.answer }} in ['North', 'East']`. Option shuffles and question shuffles within a block work, but not together with branching. Pinned options, question sampling, grouped pages, agent lists, scenario lists and survey memory don't. For a fieldworker link, any Humanize setting changed from its default also blocks the link, and the survey must be active.

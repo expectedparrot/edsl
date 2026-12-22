@@ -24,7 +24,11 @@ sampling. Inspect `assignments` for the successful mappings and `diagnostics`
 for unsupported settings. Unconfigured balanced allocation, mixed layouts, multiple sampling
 pools, and unsafe dependencies still require review. Rehearse imported native
 policies locally and inspect `randomization.planned_question_order` and
-`randomization.exposure_order`; do not assume hosted execution supports them.
+`randomization.exposure_order`. Check [execution support and exposure](randomization.md) before fielding.
+
+Check for choices that must be selected alone and matrices with optional rows.
+For human respondents, review `exclusive_options` and `optional` in the Humanize
+schema before accepting the migration. These settings have no effect on model runs.
 
 For a supported balanced one-of-N block randomizer, explicitly opt into
 the EDSL reservation-count policy with `--allocation-scope STUDY_ID`. Supply

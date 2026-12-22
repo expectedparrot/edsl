@@ -51,6 +51,8 @@ Both inputs map question names to values. Use `--expect-rejection QUESTION` for 
 
 ## Randomization and inspection
 
+Use the [design and Results field guide](randomization.md) to check execution support and denominators.
+
 When a researcher asks for randomization, identify what varies and who shares the draw. Use `questions_to_randomize` for answer order, `option_sample_size` for a subset of choices, and `randomize_items` / `items_to_pin` for matrix rows. For matched model comparisons, `sample_questions`, `randomize_question_order`, and `randomize_scale_direction` share draws by agent/scenario/iteration. For a probabilistic path, route on a named `QuestionRandom` answer. For exact arm counts or a stable treatment per respondent, assign a precomputed schedule with `Jobs.set_treatment_assignment`. Verify the displayed choices, planned order, omitted questions, or treatment exposure in Results according to the design. See the [survey randomization recipes](https://docs.expectedparrot.com/en/latest/guides/survey_randomization).
 
 For model surveys that branch on answers from shuffled questions, declare the named block with `survey.randomize_question_order("filters", ["natural", "rating"])`, then call `survey.add_block_exit_rule("filters", expression, next_question)`. The expression sees both named answers after either presentation order. Use an ordinary rule on an earlier question to bypass the entire block. Check the join with `ep surveys check-paths` and an `expected_path` such as `[{"any_order":["natural","rating"]},"followup","closing"]`. For actual presentation order, inspect `randomization.exposure_order` alongside the saved answers.
