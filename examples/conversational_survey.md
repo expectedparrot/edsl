@@ -51,6 +51,43 @@ for _ in range(20):
 
 Use a verbatim question name from your survey. Its text must include any response options that need to be spoken. For an external interviewer, read `next_instructions()` after each turn and pass the actual wording back as `interviewer_text`. The caller is responsible for stopping on withdrawal and handling incomplete sessions.
 
+## Include a qualitative interview
+
+A `QuestionInterview` can sit between ordinary questions. The same interviewer follows its guide, then returns to the structured survey. EDSL handles skip rules before starting the interview. Lookahead stops at its boundary, and the extractor stays idle during its turns. The completed transcript is one answer in Results. The next guide omits the previous interview exchange and the extractor excludes the transcript from recent corrections. Explicit piping in survey templates still applies.
+
+Here is an offline example using an external interviewer. The question text is a research goal. The host supplies the exact words heard by the respondent.
+
+```python
+from edsl import QuestionInterview, QuestionYesNo, Survey
+
+survey = Survey([
+    QuestionInterview(
+        question_name="journey",
+        question_text="Understand the commute.",
+        interview_guide="Explore travel choices and constraints.",
+        max_turns=3,
+    ),
+    QuestionYesNo(question_name="again", question_text="Will you ride tomorrow?"),
+])
+session = survey.conversational_session()
+assert session.active_interview.question_name == "journey"
+session.process_utterance("I took the train.", interviewer_text="How did you get here?")
+assert len(session.interview_transcript) == 2
+session.process_utterance(
+    "Parking was too expensive.",
+    interviewer_text="What led you to choose it?",
+    end_interview=True,
+)
+assert session.next_question() == "Will you ride tomorrow?"
+assert len(session.answers["journey"]) == 4
+```
+
+For generated wording, use the usual `next_question()` and `process_utterance(reply)` loop. The interviewer returns a JSON decision with `done` and `question`. After a reply, EDSL requests and caches the next decision unless the turn cap was reached or you passed `end_interview=True`. Reading the cached question costs no additional call. A failed decision leaves the exchange uncommitted.
+
+For an external interview, use `active_interview`, `interview_transcript` and `next_instructions()` and supply `interviewer_text` directly without first calling `next_question()`. Set `end_interview=True` on the final exchange if finishing before the cap. A host can pause between turns by retaining the session. No partial transcript enters the answers.
+
+If the respondent corrects a prior structured answer during the interview, ask for confirmation. Use `session.correct_during_interview(name, value, interviewer_text=confirmation, text=reply, quote=evidence)` for a confirmed replacement to a recent editable field. EDSL rechecks the evidence and route, discards the unfinished interview and retains the exchanges in the audit history. If the interview is still eligible, it starts fresh.
+
 ## How answers move through the survey
 
 - The interviewer sees the active item, the previous exchange and any related questions in the same EDSL group up to a routing boundary. A verbatim item gets a separate turn.
@@ -59,7 +96,7 @@ Use a verbatim question name from your survey. Its text must include any respons
 - A correction clears the old answer and the following answers. EDSL walks the revised route. If the correction opens a previously skipped branch, the extractor can look for answers in the same utterance. The interviewer may have to ask some downstream questions again. Corrections outside the recent window and revisions to protected items need separate handling.
 - `to_results()` returns one complete response, with evidence quotes in the comments and the conversation in the result metadata. Skipped items have empty answers. Partial sessions remain available through `answers`, `evidence` and `transcript`.
 
-This experiment supports fixed-order multiple choice, yes/no, checkbox, numerical, linear scale, five-point Likert and free text questions. It supports deterministic branching and simple piping of prior answers. Resolve scenario values before starting. Randomized surveys, shared state, standalone instructions, permissive questions and background model questions are outside this prototype.
+This experiment supports fixed-order multiple choice, yes/no, checkbox, numerical, linear scale, five-point Likert and free text questions, plus embedded text interviews. It supports deterministic branching and simple piping of prior answers. Resolve scenario values before starting. Randomized surveys, shared state, standalone instructions, permissive questions and background model questions are outside this prototype.
 
 ## Stress tests
 
