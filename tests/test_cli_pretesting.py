@@ -306,3 +306,25 @@ def test_legacy_scale_metadata_and_optional_dependency(tmp_path, monkeypatch):
     assert "DECLARED_REVISION" in {w["code"] for w in warnings}
     definition["missing"] = "impute"
     invoke("results", "scale", path, "--definition", json.dumps(definition), code=5)
+
+
+def test_option_counts_for_dropdown_and_numeric_string_scales():
+    from types import SimpleNamespace
+    from edsl.cli_commands.results_pretest import _item
+
+    dropdown = SimpleNamespace(
+        question_type="dropdown", question_options=["A", "B", "C"]
+    )
+    rows = [{"q": ["A", "B"]}, {"q": ["A"]}]
+    item = _item("q", rows, None, dropdown)
+    assert [entry["count"] for entry in item["option_counts"]] == [2, 1, 0]
+    assert item["distinct"] == 2
+
+    scale = SimpleNamespace(
+        question_type="linear_scale", question_options=["8", "9", "10"]
+    )
+    item = _item("q", [{"q": 8}, {"q": "10"}, {"q": 10}], None, scale)
+    assert [entry["count"] for entry in item["option_counts"]] == [1, 0, 2]
+    assert item["floor_rate"] == 1 / 3
+    assert item["ceiling_rate"] == 2 / 3
+    assert item["outside_bounds"] == 0

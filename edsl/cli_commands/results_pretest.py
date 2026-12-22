@@ -146,16 +146,31 @@ def _item(name, rows, results, question):
                 "median_seconds": statistics.median(seconds),
             }
     options = getattr(question, "question_options", None)
-    if isinstance(options, list) and getattr(question, "question_type", None) in (
+    kind = getattr(question, "question_type", None)
+    if isinstance(options, list) and kind in (
         "linear_scale",
         "multiple_choice",
         "yes_no",
         "dropdown",
         "likert_five",
     ):
+
+        def option_key(value):
+            if kind == "linear_scale" and number(value) is not None:
+                return number(value)
+            if getattr(question, "use_code", False):
+                return str(value)
+            return json.dumps(value, sort_keys=True)
+
+        # Count a selection once per interview. Entropy above uses whole answers.
+        selections = Counter()
+        for value in values:
+            choices = (
+                value if kind == "dropdown" and isinstance(value, list) else [value]
+            )
+            selections.update({option_key(choice) for choice in choices})
         item["option_counts"] = [
-            {"option": v, "count": counts[json.dumps(v, sort_keys=True)]}
-            for v in options
+            {"option": v, "count": selections[option_key(v)]} for v in options
         ]
     numeric = list(map(number, values))
     if n and None not in numeric:
@@ -166,12 +181,10 @@ def _item(name, rows, results, question):
         low, high = number(getattr(question, "min_value", None)), number(
             getattr(question, "max_value", None)
         )
-        if (
-            getattr(question, "question_type", None) == "linear_scale"
-            and isinstance(options, list)
-            and options
-        ):
-            low, high = min(options), max(options)
+        if kind == "linear_scale" and isinstance(options, list) and options:
+            endpoints = list(map(number, options))
+            if None not in endpoints:
+                low, high = min(endpoints), max(endpoints)
         if low is not None or high is not None:
             item.update(
                 floor_rate=numeric.count(low) / n if low is not None else None,
