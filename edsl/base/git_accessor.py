@@ -585,6 +585,7 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             self.path,
             message=message or f"Coop pull {self._spec.object_type}",
             coop_info=coop_info,
+            coop_sync=True,
         )
 
     def pull(
@@ -717,6 +718,7 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             self.path,
             message=message or f"Coop sync {self._spec.object_type}",
             coop_info=coop_info,
+            coop_sync=True,
         )
 
     def _write_coop_info_and_commit(
@@ -731,12 +733,31 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         *,
         message: str,
         coop_info: Optional[Mapping[str, Any]] = None,
+        coop_sync: bool = False,
     ) -> dict:
+        """``coop_sync``: the object was just replaced by Coop's version, so the
+        commit holds nothing of the package owner's (a pull may leave it behind;
+        see ``gitpkg.coop_sync_commit_message``), unless the worktree had
+        uncommitted changes."""
         path = self._spec.normalize_path(path)
         gitpkg.ensure_git_available()
         if self.worktree_path is None or self.path != path:
             self._worktree = self._open_worktree(path, create=True)
         worktree_path = self._bound_worktree_path()
+        # The commit takes everything in the worktree (git add -A). If something
+        # sits there uncommitted (a package may carry a file beside the object),
+        # the commit is not only Coop's version, so it is not marked as one.
+        # Untracked files are asked for by name: a person's git config can hide
+        # them from a plain status.
+        if coop_sync and (worktree_path / ".git").exists():
+            coop_sync = not gitpkg.git(
+                worktree_path,
+                "status",
+                "--porcelain",
+                "--untracked-files=all",
+                capture=True,
+                error_cls=self._spec.error_cls,
+            ).strip()
         gitpkg.init_package(worktree_path, error_cls=self._spec.error_cls)
         extra_info = self._spec.write(worktree_path, self._instance)
         self.path = path
@@ -746,9 +767,14 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         for key, value in extra_info.items():
             if key.isidentifier():
                 setattr(self, key, value)
-        return {**self._commit_package_changes(message), **extra_info}
+        return {
+            **self._commit_package_changes(message, coop_sync=coop_sync),
+            **extra_info,
+        }
 
-    def _commit_package_changes(self, message: str) -> dict:
+    def _commit_package_changes(
+        self, message: str, *, coop_sync: bool = False
+    ) -> dict:
         if self.path is None:
             raise ValueError(
                 f"This {self._spec.object_type} is not bound to a git package path."
@@ -780,7 +806,7 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             "user.email=edsl@example.invalid",
             "commit",
             "-m",
-            message,
+            gitpkg.coop_sync_commit_message(message) if coop_sync else message,
             error_cls=self._spec.error_cls,
         )
         commit = gitpkg.head_commit(worktree_path, error_cls=self._spec.error_cls)
