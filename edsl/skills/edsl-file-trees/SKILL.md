@@ -1,6 +1,6 @@
 ---
 name: edsl-file-trees
-description: Use EDSL FileTree to capture Git-backed directories and agent skills, export illustrated Markdown, or pass text and image attachments to a vision model through a Scenario.
+description: Use EDSL FileTree to capture Git-backed directories and agent skills, prepare blog posts with thumbnails for collection embeds, export illustrated Markdown, or pass text and image attachments to a vision model through a Scenario.
 ---
 
 # Capture and restore a directory
@@ -12,6 +12,26 @@ ep file-trees materialize post.ep --ref HEAD -o preview/post
 ```
 
 Save outside the source directory. Repeat capture to the same package for another revision. Materialize into a new or empty directory. Text is stored in Git and binary assets are bundled by SHA-256. Repeat `--blob runs/job.json` on each capture to keep selected text opaque. The owner’s remote clone includes history. Other readers receive one commit.
+
+## Prepare a post for a collection
+
+Put each post in its own directory. Keep the original Markdown and image files separate. Before capture, add `drafts/post/filetree.json` alongside `article.md` to control the card on Expected Parrot.
+
+```json
+{
+  "entry": "article.md",
+  "title": "How the study worked",
+  "summary": "What we learned from asking the same question twice.",
+  "author": "Alex Rivera",
+  "published": "2026-09-29",
+  "thumbnail": "images/card.webp",
+  "cover": "images/cover.webp"
+}
+```
+
+Use root-relative file paths without a leading slash and a YYYY-MM-DD publication date. Omit fields you do not have. The card prefers the thumbnail, then the cover, then the first local image in the article. A complete title, summary and thumbnail let a blog carousel skip downloading the article.
+
+Capture and materialize as above. Check the entry and images in the restored directory before publishing. Review the whole tree for files you do not want to share. The `hidden` list only changes presentation. Use `edsl:edsl-collections` to set the collection layout and add published post UUIDs in order.
 
 ## Export Markdown with figures
 
