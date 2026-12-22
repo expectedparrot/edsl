@@ -1,5 +1,6 @@
 """ep push/clone/pull/log/delete with a package's obj-<uuid> git repo."""
 
+import copy
 import json
 import shutil
 import subprocess
@@ -45,7 +46,7 @@ def coop(monkeypatch, git_host):
     once set; ``calls`` records what it was asked."""
     calls = {
         "push": [], "requests": [], "deleted": [], "make_repo": True,
-        "last_updated_ts": None, "metadata": {},
+        "last_updated_ts": None, "metadata": {}, "patched": [],
     }
     repos = []
 
@@ -77,6 +78,7 @@ def coop(monkeypatch, git_host):
             return Survey.example()
 
         def patch(self, url_or_uuid, **kwargs):
+            calls["patched"].append(kwargs.get("value"))
             return {"uuid": str(url_or_uuid), **remote(url_or_uuid)}
 
         def delete(self, url_or_uuid):
@@ -483,6 +485,24 @@ def test_save_compares_what_is_committed_and_keeps_unsaved_edits(
     assert info["commit"] == gitpkg.head_commit(worktree)
     assert Survey.git.load(package_path, sync_coop=False).name == "not saved yet"
     assert _sync_record(package_path) == {"last_updated_ts": time}
+
+
+def test_a_stale_copy_sharing_the_checkout_is_refreshed_before_a_push(
+    tmp_path, coop, git_host, monkeypatch
+):
+    package_path, editor_path, _ = _package_and_editor(tmp_path, coop, git_host)
+    stale = Survey.git.load(package_path)
+    other = copy.deepcopy(stale)  # shares the checkout
+    edited = _editor_saves(editor_path, "the collaborator's edit")
+    _coop_serves(monkeypatch, coop, Survey, edited, "2026-12-05T10:00:00+00:00")
+    other.git.pull(remote=gitpkg.REMOTE_NAME)  # moves the checkout, not ``stale``
+
+    stale.git.coop_push()
+
+    # ``stale`` missed the pull, so it is refreshed from Coop as on main and
+    # the collaborator's edit is what goes back to Coop.
+    assert coop["patched"][-1].name == "the collaborator's edit"
+    assert Survey.git.load(package_path, sync_coop=False).name == "the collaborator's edit"
 
 
 def _linked_package(tmp_path, obj, name):

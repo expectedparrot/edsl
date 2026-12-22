@@ -757,6 +757,12 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
                 key in remote_info and remote_info[key] != local_info.get(key)
                 for key in _COOP_KEYS_A_PERSON_SETS
             )
+            # An object that missed a change to the shared checkout (another
+            # copy pulled) must be refreshed from Coop, as on main.
+            and self.commit
+            == gitpkg.head_commit(
+                self._bound_worktree_path(), error_cls=self._spec.error_cls
+            )
             and self._committed_object_equals(loaded)
             and self._record_coop_sync_time(remote_updated)
         ):
