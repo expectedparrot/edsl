@@ -558,7 +558,7 @@ objects that have no package format, such as prompts. Other regular files
                         message=f"Pull {source_path.name} from Expected Parrot"
                     )
                     binding = obj.git._read_coop_info()
-                changed = info is not None or obj.git.commit != before
+                changed = obj.git.commit != before
             output(
                 {
                     "object_type": type(obj).__name__,
