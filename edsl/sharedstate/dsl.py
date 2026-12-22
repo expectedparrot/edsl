@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import asdict, dataclass, field as dc_field, fields
+import hashlib
 import json
+import threading
 from typing import Any
 
 from edsl._data_contracts import check_arity, symbolic_bool, validate_data
@@ -521,17 +524,28 @@ class Machine:
         return cls.from_dict(data)
 
     def validate(self) -> None:
+        """Check the definition and cache successful checks within this process.
+
+        A survey stores a copy of its machine with every state step, and loading
+        it rebuilds each copy. Machines with the same values and runtime
+        types can share a successful check while it remains cached.
+        """
         from .exceptions import MachineValidationError
 
         from .resources import check_machine_tree
 
         try:
             check_machine_tree(self)
+            key = _definition_key(self)
+            if key is not None and _validated_definitions.seen(key):
+                return
             self._validate()
         except MachineValidationError:
             raise
         except (ValueError, TypeError, KeyError) as exc:
             raise MachineValidationError(self.name, "$", str(exc)) from exc
+        if key is not None:
+            _validated_definitions.add(key)
 
     def _validate(self) -> None:
         from .validation import validate_references, walk_paths
@@ -759,6 +773,73 @@ class Machine:
             self.to_json()
         except (TypeError, ValueError) as exc:
             raise ValueError(f"{self.name} contains a non-serializable value") from exc
+
+
+class _ValidatedDefinitions:
+    """A bounded, thread-safe record of definitions that passed validation."""
+
+    def __init__(self, limit: int = 256) -> None:
+        self._keys: OrderedDict[str, None] = OrderedDict()
+        self._limit = limit
+        self._lock = threading.Lock()
+
+    def seen(self, key: str) -> bool:
+        with self._lock:
+            if key not in self._keys:
+                return False
+            self._keys.move_to_end(key)
+            return True
+
+    def add(self, key: str) -> None:
+        with self._lock:
+            self._keys[key] = None
+            self._keys.move_to_end(key)
+            while len(self._keys) > self._limit:
+                self._keys.popitem(last=False)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._keys.clear()
+
+
+_validated_definitions = _ValidatedDefinitions()
+
+
+def _validation_data(value: Any) -> Any:
+    """Preserve distinctions lost by Machine.to_dict() when building a cache key.
+
+    Every sequence and DSL node gets a type tag, so literal data cannot mimic a
+    node. Keep mapping order because initializers can read earlier fields.
+    """
+    kind = type(value)
+    if value is None or kind in (str, bool, int, float):
+        return value
+    if kind is dict:
+        if any(type(key) is not str for key in value):
+            raise TypeError("expected string map keys")
+        return {key: _validation_data(item) for key, item in value.items()}
+    if kind in (list, tuple):
+        return kind.__name__, [_validation_data(item) for item in value]
+    if kind in (Machine, Command, StateField, Effect, Expr):
+        return kind.__name__, [
+            _validation_data(getattr(value, member.name)) for member in fields(value)
+        ]
+    raise TypeError("unsupported value for validation cache")
+
+
+def _definition_key(machine: Machine) -> str | None:
+    """Skip caching when the runtime definition cannot be encoded losslessly."""
+    try:
+        encoded = json.dumps(
+            _validation_data(machine),
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
+        )
+    except (TypeError, ValueError):
+        return None
+    # Keep surrogate code points distinct from a single non-BMP character.
+    return hashlib.sha256(encoded.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def _validate_type_expression(type_expr: Expr) -> None:

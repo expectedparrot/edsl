@@ -1269,7 +1269,11 @@ class Survey(Base):
 
         def register_step(step):
             previous = state_definitions.setdefault(step.state_id, step.definition)
-            if previous.to_dict() != step.definition.to_dict():
+            # Steps usually share one definition object (authored once, or decoded
+            # once by SharedState.from_dict); only distinct objects need comparing.
+            if previous is not step.definition and (
+                previous.to_dict() != step.definition.to_dict()
+            ):
                 raise SharedStateAuthoringError(
                     f"state_id {step.state_id!r} is used with conflicting definitions"
                 )
@@ -1757,22 +1761,24 @@ class Survey(Base):
         if state_data:
             from ..sharedstate.model import step_from_dict
 
+            # One survey's steps share each definition they repeat; nothing wider.
+            definitions = {}
             rebuilt = []
             for question in questions:
                 question_name = getattr(question, "question_name", "")
                 rebuilt.extend(
-                    step_from_dict(item)
+                    step_from_dict(item, definitions)
                     for item in state_data.get("before_writes", {}).get(
                         question_name, []
                     )
                 )
                 rebuilt.extend(
-                    step_from_dict(item)
+                    step_from_dict(item, definitions)
                     for item in state_data.get("reads", {}).get(question_name, [])
                 )
                 rebuilt.append(question)
                 rebuilt.extend(
-                    step_from_dict(item)
+                    step_from_dict(item, definitions)
                     for item in state_data.get("writes", {}).get(question_name, [])
                 )
             questions = rebuilt

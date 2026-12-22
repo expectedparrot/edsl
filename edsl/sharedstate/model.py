@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import hashlib
+import json
 from typing import Any, Mapping
 from uuid import uuid4
 
@@ -72,6 +73,7 @@ class SharedState:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "SharedState":
+        """Decode a definition. Every call returns a new, independent object."""
         if data.get("type") != "shared_state_definition" or data.get("version") != 1:
             raise SharedStateAuthoringError("unsupported SharedState serialization")
         return cls(
@@ -80,6 +82,25 @@ class SharedState:
                 for name, machine in data["machines"].items()
             }
         )
+
+
+def _serialized_key(data: Any) -> str | None:
+    """A key for plain JSON data, or None (no caching) for anything else.
+
+    The round trip rejects data that JSON would change, such as integer map keys
+    or tuples, so two different inputs can never share a key.
+    """
+    try:
+        # Check the input before encoding repeated subtrees and preserve field order.
+        from .resources import Budget, ExecutionLimits
+
+        Budget(ExecutionLimits()).tree(data, ast=True)
+        encoded = json.dumps(data, separators=(",", ":"), allow_nan=False)
+        if json.loads(encoded) != data:
+            return None
+    except (TypeError, ValueError):
+        return None
+    return hashlib.sha256(encoded.encode()).hexdigest()
 
 
 def _stable_id(payload: Mapping[str, Any]) -> str:
@@ -433,10 +454,30 @@ def _decode_ref(value: Any) -> Any:
     return value
 
 
-def step_from_dict(data: Mapping[str, Any]) -> StateStep:
+def step_from_dict(
+    data: Mapping[str, Any],
+    definitions: dict[str, SharedState] | None = None,
+) -> StateStep:
+    """Decode one state step.
+
+    A serialized survey repeats its definition in every step. Pass the same
+    ``definitions`` dict for all the steps of one survey and identical serialized
+    definitions are decoded once and shared by those steps, as they are in a
+    survey authored in Python. The dict belongs to the caller and must not
+    outlive that one load: a SharedState holds ordinary dicts, so an object
+    shared more widely could be changed in place under its other holders.
+    """
+    definition = None
+    key = None if definitions is None else _serialized_key(data["definition"])
+    if key is not None:
+        definition = definitions.get(key)
+    if definition is None:
+        definition = SharedState.from_dict(data["definition"])
+        if key is not None:
+            definitions[key] = definition
     common = dict(
         state_id=data["state_id"],
-        definition=SharedState.from_dict(data["definition"]),
+        definition=definition,
         scope=_decode_ref(data["scope"]),
         target=data["target"],
         step_id=data["step_id"],
