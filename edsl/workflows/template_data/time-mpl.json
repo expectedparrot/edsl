@@ -1,0 +1,1704 @@
+{
+  "type": "workflow_experiment_template",
+  "version": 1,
+  "name": "time-mpl",
+  "description": "Time multiple-price list",
+  "family": "Individual choice",
+  "parameters": {
+    "groups": {
+      "type": "integer",
+      "default": 1,
+      "minimum": 1,
+      "maximum": 20
+    },
+    "rounds": {
+      "type": "integer",
+      "default": 1,
+      "minimum": 1,
+      "maximum": 20
+    },
+    "seed": {
+      "type": "string",
+      "default": "time-mpl-demo",
+      "description": "Replay seed. Use a fresh private seed for fieldwork; the demo seed is public."
+    },
+    "require_monotone": {
+      "type": "boolean",
+      "default": false,
+      "description": "If true, allow A then B only; default preserves multiple switching as observed data."
+    },
+    "row_count": {
+      "type": "integer",
+      "default": 10,
+      "minimum": 2,
+      "maximum": 20
+    },
+    "sooner_amount": {
+      "type": "integer",
+      "default": 100,
+      "minimum": 0,
+      "maximum": 10000
+    },
+    "later_start": {
+      "type": "integer",
+      "default": 105,
+      "minimum": 0,
+      "maximum": 10000
+    },
+    "later_increment": {
+      "type": "integer",
+      "default": 5,
+      "minimum": 1,
+      "maximum": 1000
+    },
+    "sooner_days": {
+      "type": "integer",
+      "default": 0,
+      "minimum": 0,
+      "maximum": 3650
+    },
+    "later_days": {
+      "type": "integer",
+      "default": 30,
+      "minimum": 1,
+      "maximum": 3650
+    }
+  },
+  "sources": [
+    "https://pmc.ncbi.nlm.nih.gov/articles/PMC10489299/"
+  ],
+  "information_policy": "Each group contains one independent decision maker. The full choice table is displayed together. Selected row and outcome are revealed only after submission. Only own prior choices and feedback are recalled in repeated rounds.",
+  "limitations": [
+    "Seeded pseudorandom replay, not a physical or cryptographically committed lottery; public demo seeds must be replaced with private study seeds for fieldwork. Tokens are not money disbursements. One independently selected row is settled per round. No estimated preference parameter is inferred automatically.",
+    "Configurable sooner/later monetary-choice schedule, not a full replication of any named study. There is no calendar, payment-provider integration, or consumption-based discount-rate estimate."
+  ],
+  "experiment": {
+    "type": "workflow_experiment",
+    "version": 1,
+    "workflow": {
+      "type": "human_workflow",
+      "version": 4,
+      "name": "Time multiple-price list",
+      "steps": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "name": "g${g}-r${r}-choose",
+                    "survey": {
+                      "questions": [
+                        {
+                          "question_name": "choices",
+                          "question_text": "Choose A or B in every row. A is the sooner amount and B is the later amount displayed in that row. After you submit all choices, one row is selected uniformly for this round and the selected amount and delay are recorded. Every round is settled separately. This is a token payment schedule: no money is sent and no transfer is scheduled by this template. Delays are measured from the end of this round. All amounts and delays are certain; only the selected row is random. {% if ${require_monotone} %}This treatment requires choices ordered A then B, with at most one switch and no return to A.{% else %}You may choose either option in every row; multiple switches are allowed.{% endif %}",
+                          "question_items": [
+                            {
+                              "$for": {
+                                "var": "i",
+                                "range": [
+                                  1,
+                                  {
+                                    "$param": "row_count"
+                                  }
+                                ]
+                              },
+                              "body": {
+                                "$let": {
+                                  "later_amount": {
+                                    "$eval": {
+                                      "op": "add",
+                                      "args": [
+                                        {
+                                          "op": "ref",
+                                          "args": [],
+                                          "kwargs": {
+                                            "namespace": "input",
+                                            "name": "later_start"
+                                          }
+                                        },
+                                        {
+                                          "op": "multiply",
+                                          "args": [
+                                            {
+                                              "op": "subtract",
+                                              "args": [
+                                                {
+                                                  "op": "ref",
+                                                  "args": [],
+                                                  "kwargs": {
+                                                    "namespace": "input",
+                                                    "name": "i"
+                                                  }
+                                                },
+                                                1
+                                              ],
+                                              "kwargs": {}
+                                            },
+                                            {
+                                              "op": "ref",
+                                              "args": [],
+                                              "kwargs": {
+                                                "namespace": "input",
+                                                "name": "later_increment"
+                                              }
+                                            }
+                                          ],
+                                          "kwargs": {}
+                                        }
+                                      ],
+                                      "kwargs": {}
+                                    }
+                                  }
+                                },
+                                "body": [
+                                  "Row ${i}: A = ${sooner_amount} tokens in ${sooner_days} days; B = ${later_amount} tokens in ${later_days} days"
+                                ]
+                              }
+                            }
+                          ],
+                          "question_options": [
+                            "A",
+                            "B"
+                          ],
+                          "option_labels": {},
+                          "include_comment": false,
+                          "question_type": "matrix",
+                          "edsl_version": "1.0.8.dev1",
+                          "edsl_class_name": "QuestionBase"
+                        }
+                      ],
+                      "memory_plan": {
+                        "survey_question_names": [
+                          "choices"
+                        ],
+                        "survey_question_texts": [
+                          "Choose A or B in every row. A is the sooner amount and B is the later amount displayed in that row. After you submit all choices, one row is selected uniformly for this round and the selected amount and delay are recorded. Every round is settled separately. This is a token payment schedule: no money is sent and no transfer is scheduled by this template. Delays are measured from the end of this round. All amounts and delays are certain; only the selected row is random. {% if ${require_monotone} %}This treatment requires choices ordered A then B, with at most one switch and no return to A.{% else %}You may choose either option in every row; multiple switches are allowed.{% endif %}"
+                        ],
+                        "data": {}
+                      },
+                      "rule_collection": {
+                        "question_name_to_index": {
+                          "choices": 0
+                        },
+                        "rules": [
+                          {
+                            "current_q": 0,
+                            "expression": "True",
+                            "next_q": 1,
+                            "priority": -1,
+                            "before_rule": false,
+                            "question_name_to_index": {}
+                          }
+                        ],
+                        "num_questions": 1
+                      },
+                      "question_groups": {},
+                      "edsl_version": "1.0.8.dev1",
+                      "edsl_class_name": "Survey"
+                    },
+                    "assignee": {
+                      "traits": {
+                        "group": "group-${g}",
+                        "role": "player"
+                      }
+                    },
+                    "after": {
+                      "$if": {
+                        "$eval": {
+                          "op": "greater_than",
+                          "args": [
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "input",
+                                "name": "r"
+                              }
+                            },
+                            1
+                          ],
+                          "kwargs": {}
+                        }
+                      },
+                      "then": [
+                        "g${g}-r${previous}-feedback"
+                      ],
+                      "else": []
+                    },
+                    "output_visibility": [
+                      {
+                        "traits": {
+                          "group": "group-${g}"
+                        }
+                      }
+                    ],
+                    "participant_history": {
+                      "$if": {
+                        "$eval": {
+                          "op": "greater_than",
+                          "args": [
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "input",
+                                "name": "r"
+                              }
+                            },
+                            1
+                          ],
+                          "kwargs": {}
+                        }
+                      },
+                      "then": [
+                        {
+                          "source_step": "g${g}-r${previous}-choose",
+                          "questions": [
+                            "choices"
+                          ]
+                        },
+                        {
+                          "source_step": "g${g}-r${previous}-feedback",
+                          "questions": [
+                            "acknowledge"
+                          ]
+                        }
+                      ],
+                      "else": []
+                    },
+                    "metadata": {
+                      "response_contracts": [
+                        {
+                          "type": "choice_table",
+                          "question_name": "choices",
+                          "question_text": "Choose A or B in every row. A is the sooner amount and B is the later amount displayed in that row. After you submit all choices, one row is selected uniformly for this round and the selected amount and delay are recorded. Every round is settled separately. This is a token payment schedule: no money is sent and no transfer is scheduled by this template. Delays are measured from the end of this round. All amounts and delays are certain; only the selected row is random. {% if ${require_monotone} %}This treatment requires choices ordered A then B, with at most one switch and no return to A.{% else %}You may choose either option in every row; multiple switches are allowed.{% endif %}",
+                          "rows": [
+                            {
+                              "$for": {
+                                "var": "i",
+                                "range": [
+                                  1,
+                                  {
+                                    "$param": "row_count"
+                                  }
+                                ]
+                              },
+                              "body": {
+                                "$let": {
+                                  "later_amount": {
+                                    "$eval": {
+                                      "op": "add",
+                                      "args": [
+                                        {
+                                          "op": "ref",
+                                          "args": [],
+                                          "kwargs": {
+                                            "namespace": "input",
+                                            "name": "later_start"
+                                          }
+                                        },
+                                        {
+                                          "op": "multiply",
+                                          "args": [
+                                            {
+                                              "op": "subtract",
+                                              "args": [
+                                                {
+                                                  "op": "ref",
+                                                  "args": [],
+                                                  "kwargs": {
+                                                    "namespace": "input",
+                                                    "name": "i"
+                                                  }
+                                                },
+                                                1
+                                              ],
+                                              "kwargs": {}
+                                            },
+                                            {
+                                              "op": "ref",
+                                              "args": [],
+                                              "kwargs": {
+                                                "namespace": "input",
+                                                "name": "later_increment"
+                                              }
+                                            }
+                                          ],
+                                          "kwargs": {}
+                                        }
+                                      ],
+                                      "kwargs": {}
+                                    }
+                                  }
+                                },
+                                "body": [
+                                  "Row ${i}: A = ${sooner_amount} tokens in ${sooner_days} days; B = ${later_amount} tokens in ${later_days} days"
+                                ]
+                              }
+                            }
+                          ],
+                          "options": [
+                            "A",
+                            "B"
+                          ],
+                          "require_monotone": {
+                            "$param": "require_monotone"
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "name": "g${g}-r${r}-feedback",
+                    "survey": {
+                      "questions": [
+                        {
+                          "question_name": "acknowledge",
+                          "question_text": "Round ${r} results. Selected row: {{ workflow.derived['g${g}-r${r}-outcome']['selected_row'] }}. Your selection: {{ workflow.derived['g${g}-r${r}-outcome']['selected_choice'] }}. Your payoff is {{ workflow.derived['g${g}-r${r}-outcome']['player'] }} tokens, due in {{ workflow.derived['g${g}-r${r}-outcome']['due_in_days'] }} days from the end of this round. This is a record only; no payment has been scheduled. Continue when ready.",
+                          "question_options": [
+                            "Continue"
+                          ],
+                          "include_comment": false,
+                          "question_type": "multiple_choice",
+                          "edsl_version": "1.0.8.dev1",
+                          "edsl_class_name": "QuestionBase"
+                        }
+                      ],
+                      "memory_plan": {
+                        "survey_question_names": [
+                          "acknowledge"
+                        ],
+                        "survey_question_texts": [
+                          "Round ${r} results. Selected row: {{ workflow.derived['g${g}-r${r}-outcome']['selected_row'] }}. Your selection: {{ workflow.derived['g${g}-r${r}-outcome']['selected_choice'] }}. Your payoff is {{ workflow.derived['g${g}-r${r}-outcome']['player'] }} tokens, due in {{ workflow.derived['g${g}-r${r}-outcome']['due_in_days'] }} days from the end of this round. This is a record only; no payment has been scheduled. Continue when ready."
+                        ],
+                        "data": {}
+                      },
+                      "rule_collection": {
+                        "question_name_to_index": {
+                          "acknowledge": 0
+                        },
+                        "rules": [
+                          {
+                            "current_q": 0,
+                            "expression": "True",
+                            "next_q": 1,
+                            "priority": -1,
+                            "before_rule": false,
+                            "question_name_to_index": {}
+                          }
+                        ],
+                        "num_questions": 1
+                      },
+                      "question_groups": {},
+                      "edsl_version": "1.0.8.dev1",
+                      "edsl_class_name": "Survey"
+                    },
+                    "assignee": {
+                      "traits": {
+                        "group": "group-${g}"
+                      }
+                    },
+                    "after": [
+                      "g${g}-r${r}-choose"
+                    ],
+                    "output_visibility": [
+                      {
+                        "traits": {
+                          "group": "group-${g}"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "derived_values": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "name": "g${g}-r${r}-outcome",
+                    "fields": {
+                      "selected_row": {
+                        "type": "workflow_expression",
+                        "op": "seeded_integer",
+                        "args": [
+                          1,
+                          {
+                            "$param": "row_count"
+                          }
+                        ],
+                        "options": {
+                          "key": "g${g}-r${r}-payment-row",
+                          "dependencies": [
+                            "g${g}-r${r}-choose"
+                          ]
+                        }
+                      },
+                      "selected_choice": {
+                        "type": "workflow_expression",
+                        "op": "get_item",
+                        "args": [
+                          {
+                            "type": "workflow_expression",
+                            "op": "step_answer",
+                            "args": [],
+                            "options": {
+                              "step_name": "g${g}-r${r}-choose",
+                              "question_name": "choices"
+                            }
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "get_item",
+                            "args": [
+                              {
+                                "type": "workflow_expression",
+                                "op": "literal",
+                                "args": [
+                                  [
+                                    {
+                                      "$for": {
+                                        "var": "i",
+                                        "range": [
+                                          1,
+                                          {
+                                            "$param": "row_count"
+                                          }
+                                        ]
+                                      },
+                                      "body": {
+                                        "$let": {
+                                          "later_amount": {
+                                            "$eval": {
+                                              "op": "add",
+                                              "args": [
+                                                {
+                                                  "op": "ref",
+                                                  "args": [],
+                                                  "kwargs": {
+                                                    "namespace": "input",
+                                                    "name": "later_start"
+                                                  }
+                                                },
+                                                {
+                                                  "op": "multiply",
+                                                  "args": [
+                                                    {
+                                                      "op": "subtract",
+                                                      "args": [
+                                                        {
+                                                          "op": "ref",
+                                                          "args": [],
+                                                          "kwargs": {
+                                                            "namespace": "input",
+                                                            "name": "i"
+                                                          }
+                                                        },
+                                                        1
+                                                      ],
+                                                      "kwargs": {}
+                                                    },
+                                                    {
+                                                      "op": "ref",
+                                                      "args": [],
+                                                      "kwargs": {
+                                                        "namespace": "input",
+                                                        "name": "later_increment"
+                                                      }
+                                                    }
+                                                  ],
+                                                  "kwargs": {}
+                                                }
+                                              ],
+                                              "kwargs": {}
+                                            }
+                                          }
+                                        },
+                                        "body": [
+                                          "Row ${i}: A = ${sooner_amount} tokens in ${sooner_days} days; B = ${later_amount} tokens in ${later_days} days"
+                                        ]
+                                      }
+                                    }
+                                  ]
+                                ],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "subtract",
+                                "args": [
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "seeded_integer",
+                                    "args": [
+                                      1,
+                                      {
+                                        "$param": "row_count"
+                                      }
+                                    ],
+                                    "options": {
+                                      "key": "g${g}-r${r}-payment-row",
+                                      "dependencies": [
+                                        "g${g}-r${r}-choose"
+                                      ]
+                                    }
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "literal",
+                                    "args": [
+                                      1
+                                    ],
+                                    "options": {}
+                                  }
+                                ],
+                                "options": {}
+                              }
+                            ],
+                            "options": {}
+                          }
+                        ],
+                        "options": {}
+                      },
+                      "player": {
+                        "type": "workflow_expression",
+                        "op": "if_else",
+                        "args": [
+                          {
+                            "type": "workflow_expression",
+                            "op": "equals",
+                            "args": [
+                              {
+                                "type": "workflow_expression",
+                                "op": "get_item",
+                                "args": [
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "step_answer",
+                                    "args": [],
+                                    "options": {
+                                      "step_name": "g${g}-r${r}-choose",
+                                      "question_name": "choices"
+                                    }
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "get_item",
+                                    "args": [
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "literal",
+                                        "args": [
+                                          [
+                                            {
+                                              "$for": {
+                                                "var": "i",
+                                                "range": [
+                                                  1,
+                                                  {
+                                                    "$param": "row_count"
+                                                  }
+                                                ]
+                                              },
+                                              "body": {
+                                                "$let": {
+                                                  "later_amount": {
+                                                    "$eval": {
+                                                      "op": "add",
+                                                      "args": [
+                                                        {
+                                                          "op": "ref",
+                                                          "args": [],
+                                                          "kwargs": {
+                                                            "namespace": "input",
+                                                            "name": "later_start"
+                                                          }
+                                                        },
+                                                        {
+                                                          "op": "multiply",
+                                                          "args": [
+                                                            {
+                                                              "op": "subtract",
+                                                              "args": [
+                                                                {
+                                                                  "op": "ref",
+                                                                  "args": [],
+                                                                  "kwargs": {
+                                                                    "namespace": "input",
+                                                                    "name": "i"
+                                                                  }
+                                                                },
+                                                                1
+                                                              ],
+                                                              "kwargs": {}
+                                                            },
+                                                            {
+                                                              "op": "ref",
+                                                              "args": [],
+                                                              "kwargs": {
+                                                                "namespace": "input",
+                                                                "name": "later_increment"
+                                                              }
+                                                            }
+                                                          ],
+                                                          "kwargs": {}
+                                                        }
+                                                      ],
+                                                      "kwargs": {}
+                                                    }
+                                                  }
+                                                },
+                                                "body": [
+                                                  "Row ${i}: A = ${sooner_amount} tokens in ${sooner_days} days; B = ${later_amount} tokens in ${later_days} days"
+                                                ]
+                                              }
+                                            }
+                                          ]
+                                        ],
+                                        "options": {}
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "subtract",
+                                        "args": [
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "seeded_integer",
+                                            "args": [
+                                              1,
+                                              {
+                                                "$param": "row_count"
+                                              }
+                                            ],
+                                            "options": {
+                                              "key": "g${g}-r${r}-payment-row",
+                                              "dependencies": [
+                                                "g${g}-r${r}-choose"
+                                              ]
+                                            }
+                                          },
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "literal",
+                                            "args": [
+                                              1
+                                            ],
+                                            "options": {}
+                                          }
+                                        ],
+                                        "options": {}
+                                      }
+                                    ],
+                                    "options": {}
+                                  }
+                                ],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "literal",
+                                "args": [
+                                  "A"
+                                ],
+                                "options": {}
+                              }
+                            ],
+                            "options": {}
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "literal",
+                            "args": [
+                              {
+                                "$param": "sooner_amount"
+                              }
+                            ],
+                            "options": {}
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "add",
+                            "args": [
+                              {
+                                "type": "workflow_expression",
+                                "op": "literal",
+                                "args": [
+                                  {
+                                    "$param": "later_start"
+                                  }
+                                ],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "multiply",
+                                "args": [
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "subtract",
+                                    "args": [
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "seeded_integer",
+                                        "args": [
+                                          1,
+                                          {
+                                            "$param": "row_count"
+                                          }
+                                        ],
+                                        "options": {
+                                          "key": "g${g}-r${r}-payment-row",
+                                          "dependencies": [
+                                            "g${g}-r${r}-choose"
+                                          ]
+                                        }
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "literal",
+                                        "args": [
+                                          1
+                                        ],
+                                        "options": {}
+                                      }
+                                    ],
+                                    "options": {}
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "literal",
+                                    "args": [
+                                      {
+                                        "$param": "later_increment"
+                                      }
+                                    ],
+                                    "options": {}
+                                  }
+                                ],
+                                "options": {}
+                              }
+                            ],
+                            "options": {}
+                          }
+                        ],
+                        "options": {}
+                      },
+                      "due_in_days": {
+                        "type": "workflow_expression",
+                        "op": "if_else",
+                        "args": [
+                          {
+                            "type": "workflow_expression",
+                            "op": "equals",
+                            "args": [
+                              {
+                                "type": "workflow_expression",
+                                "op": "get_item",
+                                "args": [
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "step_answer",
+                                    "args": [],
+                                    "options": {
+                                      "step_name": "g${g}-r${r}-choose",
+                                      "question_name": "choices"
+                                    }
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "get_item",
+                                    "args": [
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "literal",
+                                        "args": [
+                                          [
+                                            {
+                                              "$for": {
+                                                "var": "i",
+                                                "range": [
+                                                  1,
+                                                  {
+                                                    "$param": "row_count"
+                                                  }
+                                                ]
+                                              },
+                                              "body": {
+                                                "$let": {
+                                                  "later_amount": {
+                                                    "$eval": {
+                                                      "op": "add",
+                                                      "args": [
+                                                        {
+                                                          "op": "ref",
+                                                          "args": [],
+                                                          "kwargs": {
+                                                            "namespace": "input",
+                                                            "name": "later_start"
+                                                          }
+                                                        },
+                                                        {
+                                                          "op": "multiply",
+                                                          "args": [
+                                                            {
+                                                              "op": "subtract",
+                                                              "args": [
+                                                                {
+                                                                  "op": "ref",
+                                                                  "args": [],
+                                                                  "kwargs": {
+                                                                    "namespace": "input",
+                                                                    "name": "i"
+                                                                  }
+                                                                },
+                                                                1
+                                                              ],
+                                                              "kwargs": {}
+                                                            },
+                                                            {
+                                                              "op": "ref",
+                                                              "args": [],
+                                                              "kwargs": {
+                                                                "namespace": "input",
+                                                                "name": "later_increment"
+                                                              }
+                                                            }
+                                                          ],
+                                                          "kwargs": {}
+                                                        }
+                                                      ],
+                                                      "kwargs": {}
+                                                    }
+                                                  }
+                                                },
+                                                "body": [
+                                                  "Row ${i}: A = ${sooner_amount} tokens in ${sooner_days} days; B = ${later_amount} tokens in ${later_days} days"
+                                                ]
+                                              }
+                                            }
+                                          ]
+                                        ],
+                                        "options": {}
+                                      },
+                                      {
+                                        "type": "workflow_expression",
+                                        "op": "subtract",
+                                        "args": [
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "seeded_integer",
+                                            "args": [
+                                              1,
+                                              {
+                                                "$param": "row_count"
+                                              }
+                                            ],
+                                            "options": {
+                                              "key": "g${g}-r${r}-payment-row",
+                                              "dependencies": [
+                                                "g${g}-r${r}-choose"
+                                              ]
+                                            }
+                                          },
+                                          {
+                                            "type": "workflow_expression",
+                                            "op": "literal",
+                                            "args": [
+                                              1
+                                            ],
+                                            "options": {}
+                                          }
+                                        ],
+                                        "options": {}
+                                      }
+                                    ],
+                                    "options": {}
+                                  }
+                                ],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "literal",
+                                "args": [
+                                  "A"
+                                ],
+                                "options": {}
+                              }
+                            ],
+                            "options": {}
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "literal",
+                            "args": [
+                              {
+                                "$param": "sooner_days"
+                              }
+                            ],
+                            "options": {}
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "literal",
+                            "args": [
+                              {
+                                "$param": "later_days"
+                              }
+                            ],
+                            "options": {}
+                          }
+                        ],
+                        "options": {}
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "states": [],
+    "agents": [
+      {
+        "$for": {
+          "var": "g",
+          "range": [
+            1,
+            {
+              "$param": "groups"
+            }
+          ]
+        },
+        "body": [
+          {
+            "traits": {
+              "group": "group-${g}",
+              "role": "player"
+            },
+            "name": "group-${g}-player",
+            "instruction": "Participate in the experiment using only the information provided.",
+            "edsl_version": "1.0.8.dev1",
+            "edsl_class_name": "Agent"
+          }
+        ]
+      }
+    ],
+    "execution_plan": {
+      "type": "workflow_execution_plan",
+      "version": 1,
+      "bindings": [
+        {
+          "selector": {
+            "traits": {}
+          },
+          "executor": {
+            "kind": "human",
+            "options": {}
+          }
+        }
+      ]
+    },
+    "metadata": {
+      "seed": {
+        "$param": "seed"
+      },
+      "payoff_unit": "tokens"
+    }
+  },
+  "rehearsals": [
+    {
+      "name": "all-sooner",
+      "parameters": {},
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "choices": {
+              "Row 1: A = 100 tokens in 0 days; B = 105 tokens in 30 days": "A",
+              "Row 2: A = 100 tokens in 0 days; B = 110 tokens in 30 days": "A",
+              "Row 3: A = 100 tokens in 0 days; B = 115 tokens in 30 days": "A",
+              "Row 4: A = 100 tokens in 0 days; B = 120 tokens in 30 days": "A",
+              "Row 5: A = 100 tokens in 0 days; B = 125 tokens in 30 days": "A",
+              "Row 6: A = 100 tokens in 0 days; B = 130 tokens in 30 days": "A",
+              "Row 7: A = 100 tokens in 0 days; B = 135 tokens in 30 days": "A",
+              "Row 8: A = 100 tokens in 0 days; B = 140 tokens in 30 days": "A",
+              "Row 9: A = 100 tokens in 0 days; B = 145 tokens in 30 days": "A",
+              "Row 10: A = 100 tokens in 0 days; B = 150 tokens in 30 days": "A"
+            }
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Choose A or B in every row."
+          ],
+          "excludes": [
+            "Selected row:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected row: 10.",
+            "Your selection: A.",
+            "Your payoff is 100 tokens"
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_row": 10,
+          "selected_choice": "A",
+          "player": 100,
+          "due_in_days": 0
+        }
+      },
+      "reject": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "choices": {
+              "Row 1: A = 100 tokens in 0 days; B = 105 tokens in 30 days": "A",
+              "Row 2: A = 100 tokens in 0 days; B = 110 tokens in 30 days": "A",
+              "Row 3: A = 100 tokens in 0 days; B = 115 tokens in 30 days": "A",
+              "Row 4: A = 100 tokens in 0 days; B = 120 tokens in 30 days": "A",
+              "Row 5: A = 100 tokens in 0 days; B = 125 tokens in 30 days": "A",
+              "Row 6: A = 100 tokens in 0 days; B = 130 tokens in 30 days": "A",
+              "Row 7: A = 100 tokens in 0 days; B = 135 tokens in 30 days": "A",
+              "Row 8: A = 100 tokens in 0 days; B = 140 tokens in 30 days": "A",
+              "Row 9: A = 100 tokens in 0 days; B = 145 tokens in 30 days": "A",
+              "Row 10: A = 100 tokens in 0 days; B = 150 tokens in 30 days": "A",
+              "extra": "A"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "all-later",
+      "parameters": {},
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "choices": {
+              "Row 1: A = 100 tokens in 0 days; B = 105 tokens in 30 days": "B",
+              "Row 2: A = 100 tokens in 0 days; B = 110 tokens in 30 days": "B",
+              "Row 3: A = 100 tokens in 0 days; B = 115 tokens in 30 days": "B",
+              "Row 4: A = 100 tokens in 0 days; B = 120 tokens in 30 days": "B",
+              "Row 5: A = 100 tokens in 0 days; B = 125 tokens in 30 days": "B",
+              "Row 6: A = 100 tokens in 0 days; B = 130 tokens in 30 days": "B",
+              "Row 7: A = 100 tokens in 0 days; B = 135 tokens in 30 days": "B",
+              "Row 8: A = 100 tokens in 0 days; B = 140 tokens in 30 days": "B",
+              "Row 9: A = 100 tokens in 0 days; B = 145 tokens in 30 days": "B",
+              "Row 10: A = 100 tokens in 0 days; B = 150 tokens in 30 days": "B"
+            }
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Choose A or B in every row."
+          ],
+          "excludes": [
+            "Selected row:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected row: 10.",
+            "Your selection: B.",
+            "Your payoff is 150 tokens"
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_row": 10,
+          "selected_choice": "B",
+          "player": 150,
+          "due_in_days": 30
+        }
+      }
+    },
+    {
+      "name": "single-switch",
+      "parameters": {
+        "require_monotone": true
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "choices": {
+              "Row 1: A = 100 tokens in 0 days; B = 105 tokens in 30 days": "A",
+              "Row 2: A = 100 tokens in 0 days; B = 110 tokens in 30 days": "A",
+              "Row 3: A = 100 tokens in 0 days; B = 115 tokens in 30 days": "A",
+              "Row 4: A = 100 tokens in 0 days; B = 120 tokens in 30 days": "A",
+              "Row 5: A = 100 tokens in 0 days; B = 125 tokens in 30 days": "B",
+              "Row 6: A = 100 tokens in 0 days; B = 130 tokens in 30 days": "B",
+              "Row 7: A = 100 tokens in 0 days; B = 135 tokens in 30 days": "B",
+              "Row 8: A = 100 tokens in 0 days; B = 140 tokens in 30 days": "B",
+              "Row 9: A = 100 tokens in 0 days; B = 145 tokens in 30 days": "B",
+              "Row 10: A = 100 tokens in 0 days; B = 150 tokens in 30 days": "B"
+            }
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Choose A or B in every row."
+          ],
+          "excludes": [
+            "Selected row:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected row: 10.",
+            "Your selection: B.",
+            "Your payoff is 150 tokens"
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_row": 10,
+          "selected_choice": "B",
+          "player": 150,
+          "due_in_days": 30
+        }
+      },
+      "reject": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "choices": {
+              "Row 1: A = 100 tokens in 0 days; B = 105 tokens in 30 days": "B",
+              "Row 2: A = 100 tokens in 0 days; B = 110 tokens in 30 days": "A",
+              "Row 3: A = 100 tokens in 0 days; B = 115 tokens in 30 days": "A",
+              "Row 4: A = 100 tokens in 0 days; B = 120 tokens in 30 days": "A",
+              "Row 5: A = 100 tokens in 0 days; B = 125 tokens in 30 days": "B",
+              "Row 6: A = 100 tokens in 0 days; B = 130 tokens in 30 days": "B",
+              "Row 7: A = 100 tokens in 0 days; B = 135 tokens in 30 days": "B",
+              "Row 8: A = 100 tokens in 0 days; B = 140 tokens in 30 days": "B",
+              "Row 9: A = 100 tokens in 0 days; B = 145 tokens in 30 days": "B",
+              "Row 10: A = 100 tokens in 0 days; B = 150 tokens in 30 days": "B"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "multiple-switches",
+      "parameters": {},
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "choices": {
+              "Row 1: A = 100 tokens in 0 days; B = 105 tokens in 30 days": "A",
+              "Row 2: A = 100 tokens in 0 days; B = 110 tokens in 30 days": "B",
+              "Row 3: A = 100 tokens in 0 days; B = 115 tokens in 30 days": "A",
+              "Row 4: A = 100 tokens in 0 days; B = 120 tokens in 30 days": "B",
+              "Row 5: A = 100 tokens in 0 days; B = 125 tokens in 30 days": "A",
+              "Row 6: A = 100 tokens in 0 days; B = 130 tokens in 30 days": "B",
+              "Row 7: A = 100 tokens in 0 days; B = 135 tokens in 30 days": "A",
+              "Row 8: A = 100 tokens in 0 days; B = 140 tokens in 30 days": "B",
+              "Row 9: A = 100 tokens in 0 days; B = 145 tokens in 30 days": "A",
+              "Row 10: A = 100 tokens in 0 days; B = 150 tokens in 30 days": "B"
+            }
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Choose A or B in every row."
+          ],
+          "excludes": [
+            "Selected row:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected row: 10.",
+            "Your selection: B.",
+            "Your payoff is 150 tokens"
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_row": 10,
+          "selected_choice": "B",
+          "player": 150,
+          "due_in_days": 30
+        }
+      }
+    },
+    {
+      "name": "front-end-delay",
+      "parameters": {
+        "sooner_days": 7,
+        "later_days": 37,
+        "groups": 2,
+        "rounds": 2
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "choices": {
+              "Row 1: A = 100 tokens in 7 days; B = 105 tokens in 37 days": "A",
+              "Row 2: A = 100 tokens in 7 days; B = 110 tokens in 37 days": "A",
+              "Row 3: A = 100 tokens in 7 days; B = 115 tokens in 37 days": "A",
+              "Row 4: A = 100 tokens in 7 days; B = 120 tokens in 37 days": "B",
+              "Row 5: A = 100 tokens in 7 days; B = 125 tokens in 37 days": "B",
+              "Row 6: A = 100 tokens in 7 days; B = 130 tokens in 37 days": "B",
+              "Row 7: A = 100 tokens in 7 days; B = 135 tokens in 37 days": "B",
+              "Row 8: A = 100 tokens in 7 days; B = 140 tokens in 37 days": "B",
+              "Row 9: A = 100 tokens in 7 days; B = 145 tokens in 37 days": "B",
+              "Row 10: A = 100 tokens in 7 days; B = 150 tokens in 37 days": "B"
+            }
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        },
+        {
+          "step": "g1-r2-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "choices": {
+              "Row 1: A = 100 tokens in 7 days; B = 105 tokens in 37 days": "A",
+              "Row 2: A = 100 tokens in 7 days; B = 110 tokens in 37 days": "A",
+              "Row 3: A = 100 tokens in 7 days; B = 115 tokens in 37 days": "A",
+              "Row 4: A = 100 tokens in 7 days; B = 120 tokens in 37 days": "B",
+              "Row 5: A = 100 tokens in 7 days; B = 125 tokens in 37 days": "B",
+              "Row 6: A = 100 tokens in 7 days; B = 130 tokens in 37 days": "B",
+              "Row 7: A = 100 tokens in 7 days; B = 135 tokens in 37 days": "B",
+              "Row 8: A = 100 tokens in 7 days; B = 140 tokens in 37 days": "B",
+              "Row 9: A = 100 tokens in 7 days; B = 145 tokens in 37 days": "B",
+              "Row 10: A = 100 tokens in 7 days; B = 150 tokens in 37 days": "B"
+            }
+          }
+        },
+        {
+          "step": "g1-r2-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        },
+        {
+          "step": "g2-r1-choose",
+          "participant": "group-2-player",
+          "answers": {
+            "choices": {
+              "Row 1: A = 100 tokens in 7 days; B = 105 tokens in 37 days": "A",
+              "Row 2: A = 100 tokens in 7 days; B = 110 tokens in 37 days": "A",
+              "Row 3: A = 100 tokens in 7 days; B = 115 tokens in 37 days": "A",
+              "Row 4: A = 100 tokens in 7 days; B = 120 tokens in 37 days": "B",
+              "Row 5: A = 100 tokens in 7 days; B = 125 tokens in 37 days": "B",
+              "Row 6: A = 100 tokens in 7 days; B = 130 tokens in 37 days": "B",
+              "Row 7: A = 100 tokens in 7 days; B = 135 tokens in 37 days": "B",
+              "Row 8: A = 100 tokens in 7 days; B = 140 tokens in 37 days": "B",
+              "Row 9: A = 100 tokens in 7 days; B = 145 tokens in 37 days": "B",
+              "Row 10: A = 100 tokens in 7 days; B = 150 tokens in 37 days": "B"
+            }
+          }
+        },
+        {
+          "step": "g2-r1-feedback",
+          "participant": "group-2-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        },
+        {
+          "step": "g2-r2-choose",
+          "participant": "group-2-player",
+          "answers": {
+            "choices": {
+              "Row 1: A = 100 tokens in 7 days; B = 105 tokens in 37 days": "A",
+              "Row 2: A = 100 tokens in 7 days; B = 110 tokens in 37 days": "A",
+              "Row 3: A = 100 tokens in 7 days; B = 115 tokens in 37 days": "A",
+              "Row 4: A = 100 tokens in 7 days; B = 120 tokens in 37 days": "B",
+              "Row 5: A = 100 tokens in 7 days; B = 125 tokens in 37 days": "B",
+              "Row 6: A = 100 tokens in 7 days; B = 130 tokens in 37 days": "B",
+              "Row 7: A = 100 tokens in 7 days; B = 135 tokens in 37 days": "B",
+              "Row 8: A = 100 tokens in 7 days; B = 140 tokens in 37 days": "B",
+              "Row 9: A = 100 tokens in 7 days; B = 145 tokens in 37 days": "B",
+              "Row 10: A = 100 tokens in 7 days; B = 150 tokens in 37 days": "B"
+            }
+          }
+        },
+        {
+          "step": "g2-r2-feedback",
+          "participant": "group-2-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Choose A or B in every row."
+          ],
+          "excludes": [
+            "Selected row:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected row: 10.",
+            "Your selection: B.",
+            "Your payoff is 150 tokens"
+          ]
+        },
+        {
+          "step": "g1-r2-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Choose A or B in every row."
+          ],
+          "excludes": []
+        },
+        {
+          "step": "g1-r2-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected row: 8.",
+            "Your selection: B.",
+            "Your payoff is 140 tokens"
+          ]
+        },
+        {
+          "step": "g2-r1-choose",
+          "participant": "group-2-player",
+          "contains": [
+            "Choose A or B in every row."
+          ],
+          "excludes": [
+            "Selected row:"
+          ]
+        },
+        {
+          "step": "g2-r1-feedback",
+          "participant": "group-2-player",
+          "contains": [
+            "Selected row: 6.",
+            "Your selection: B.",
+            "Your payoff is 130 tokens"
+          ]
+        },
+        {
+          "step": "g2-r2-choose",
+          "participant": "group-2-player",
+          "contains": [
+            "Choose A or B in every row."
+          ],
+          "excludes": []
+        },
+        {
+          "step": "g2-r2-feedback",
+          "participant": "group-2-player",
+          "contains": [
+            "Selected row: 9.",
+            "Your selection: B.",
+            "Your payoff is 145 tokens"
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_row": 10,
+          "selected_choice": "B",
+          "player": 150,
+          "due_in_days": 37
+        },
+        "g1-r2-outcome": {
+          "selected_row": 8,
+          "selected_choice": "B",
+          "player": 140,
+          "due_in_days": 37
+        },
+        "g2-r1-outcome": {
+          "selected_row": 6,
+          "selected_choice": "B",
+          "player": 130,
+          "due_in_days": 37
+        },
+        "g2-r2-outcome": {
+          "selected_row": 9,
+          "selected_choice": "B",
+          "player": 145,
+          "due_in_days": 37
+        }
+      }
+    },
+    {
+      "name": "custom-table",
+      "parameters": {
+        "row_count": 3,
+        "sooner_amount": 0,
+        "later_start": 0,
+        "later_increment": 20,
+        "sooner_days": 3,
+        "later_days": 365
+      },
+      "responses": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "answers": {
+            "choices": {
+              "Row 1: A = 0 tokens in 3 days; B = 0 tokens in 365 days": "B",
+              "Row 2: A = 0 tokens in 3 days; B = 20 tokens in 365 days": "B",
+              "Row 3: A = 0 tokens in 3 days; B = 40 tokens in 365 days": "B"
+            }
+          }
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "answers": {
+            "acknowledge": "Continue"
+          }
+        }
+      ],
+      "checks": [
+        {
+          "step": "g1-r1-choose",
+          "participant": "group-1-player",
+          "contains": [
+            "Choose A or B in every row."
+          ],
+          "excludes": [
+            "Selected row:"
+          ]
+        },
+        {
+          "step": "g1-r1-feedback",
+          "participant": "group-1-player",
+          "contains": [
+            "Selected row: 3.",
+            "Your selection: B.",
+            "Your payoff is 40 tokens"
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "selected_row": 3,
+          "selected_choice": "B",
+          "player": 40,
+          "due_in_days": 365
+        }
+      }
+    }
+  ],
+  "constraints": [
+    {
+      "condition": {
+        "$eval": {
+          "op": "greater_than",
+          "args": [
+            {
+              "op": "ref",
+              "args": [],
+              "kwargs": {
+                "namespace": "input",
+                "name": "later_days"
+              }
+            },
+            {
+              "op": "ref",
+              "args": [],
+              "kwargs": {
+                "namespace": "input",
+                "name": "sooner_days"
+              }
+            }
+          ],
+          "kwargs": {}
+        }
+      },
+      "message": "Later delay must be strictly greater than sooner delay."
+    },
+    {
+      "condition": {
+        "$eval": {
+          "op": "at_least",
+          "args": [
+            {
+              "op": "ref",
+              "args": [],
+              "kwargs": {
+                "namespace": "input",
+                "name": "later_start"
+              }
+            },
+            {
+              "op": "ref",
+              "args": [],
+              "kwargs": {
+                "namespace": "input",
+                "name": "sooner_amount"
+              }
+            }
+          ],
+          "kwargs": {}
+        }
+      },
+      "message": "Later amounts must start at or above the sooner amount."
+    }
+  ]
+}

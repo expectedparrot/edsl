@@ -16,6 +16,11 @@ Build expressions with the EDSL shared-state DSL (`field`, `arg`, `local`,
 and JSON-serializable. Python authoring helpers may construct these objects, but
 runtime behavior must be represented in the serialized definition.
 
+Initial expressions may refer to other fields. The runtime initializes these in
+dependency order, independent of JSON key order; forward references are allowed
+and cycles are rejected. A dotted field reference depends on its root field.
+This matters when reopening canonically sorted workflow definitions.
+
 Validate with `machine.validate()`. `Machine.to_json()` emits the versioned
 definition and `Machine.from_json()` reads it. `Runtime.initial_state`,
 `Runtime.execute`, `Runtime.render_view`, and `Runtime.complete` are useful for

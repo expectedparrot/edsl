@@ -14,7 +14,7 @@ The following are important but not yet first-class:
 * a typed provider-error protocol;
 * provider-side recall or invalidation of already delivered external work after
   quorum or branch supersession (local work items are canceled);
-* deadlines, reminders, priorities, and escalation schedules;
+* Humanize deadlines, pausable clocks, reminders, priorities, and escalation schedules;
 * explicit anonymous-panel and pseudonym policies;
 * general-purpose projection and declassification policies beyond the supported
   participant submission and own-derived-value views;
@@ -81,6 +81,7 @@ coordinator.launch(participants, instance_id=None)
 WorkflowCoordinator.restore(instance_id, store, state_backends=None)
 coordinator.recover(instance_id, max_attempts=1)
 coordinator.open(work_item_id)
+coordinator.advance_time(instance_id)  # periodic wall-clock expiry for custom hosts
 coordinator.submit(work_item_id, answers, idempotency_key=...)
 OutboxDispatcher(store, adapter).dispatch()
 WorkflowSimulation(coordinator, agents, answerer).run(

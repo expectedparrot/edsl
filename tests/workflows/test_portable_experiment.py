@@ -171,7 +171,8 @@ def small_experiment(*, resume_when=True):
 def test_json_roundtrip_pause_restore_resume_preserves_live_inventory(tmp_path):
     experiment = small_experiment()
     data = json.loads(json.dumps(experiment.to_dict()))
-    assert data["workflow"]["version"] == 3
+    assert data["workflow"]["version"] == 5
+    assert experiment.workflow.to_dict(inline=True)["version"] == 3
     loaded = WorkflowExperiment.from_dict(data)
     assert loaded.to_dict() == data
     first = loaded.run(tmp_path / "run", responses=[])
@@ -217,10 +218,15 @@ def test_invalid_pause_boundaries_and_missing_capabilities_fail_early():
         WorkflowExperiment.from_dict(experiment.to_dict(), runtime=runtime)
 
 
-def test_existing_workflow_serialization_stays_at_version_two():
+def test_stateful_workflow_compacts_definitions_and_can_export_version_two():
     experiment = small_experiment()
     workflow = HumanWorkflow(experiment.workflow.name, experiment.workflow.steps)
-    assert workflow.to_dict()["version"] == 2
+    assert workflow.to_dict()["version"] == 5
+    assert workflow.to_dict(inline=True)["version"] == 2
+    assert (
+        HumanWorkflow.from_dict(workflow.to_dict(inline=True)).to_dict()
+        == workflow.to_dict()
+    )
     assert "pause_rules" not in workflow.to_dict()
     assert HumanWorkflow.from_dict(workflow.to_dict()).to_dict() == workflow.to_dict()
 
@@ -314,6 +320,38 @@ def batch_experiment():
         .bind(role("exchange"), scripted(answers={"clear": "done"}))
     )
     return WorkflowExperiment(workflow.compile(), [states], agents, plan)
+
+
+def test_batch_preserves_literal_private_text_in_actual_model_prompts(
+    tmp_path, monkeypatch
+):
+    from edsl.jobs import Jobs
+
+    experiment = batch_experiment()
+    expected = {}
+    for agent in experiment.agents:
+        if agent.name in {"A", "B"}:
+            message = agent.name + "-secret {{ 7 * 7 }} {% if true %}literal{% endif %}"
+            agent.traits["private_token"] = message
+            expected[agent.name] = message
+    actual_run = Jobs.run
+    seen = {}
+
+    def capture(job, **kwargs):
+        results = actual_run(job, **kwargs)
+        for row in results:
+            seen[row.agent.name] = row.to_dict()["prompt"]["response_user_prompt"][
+                "text"
+            ]
+        return results
+
+    monkeypatch.setattr(Jobs, "run", capture)
+    assert experiment.run(tmp_path / "run")["status"] == "completed"
+    assert set(seen) == set(expected)
+    for name, text in expected.items():
+        assert text in seen[name]
+        assert "workflow_question_texts" not in seen[name]
+        assert "-secret 49" not in seen[name]
 
 
 def test_batch_is_one_job_with_private_surveys_and_unordered_results(

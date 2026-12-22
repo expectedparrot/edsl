@@ -4,7 +4,7 @@ from typing import Union, Literal, Optional, List, Any
 
 from ..utilities.jinja import safe_template as Template
 from jinja2.exceptions import SecurityError
-from pydantic import BaseModel, Field, StrictFloat, StrictInt
+from pydantic import BaseModel, Field, StrictFloat, StrictInt, field_validator
 
 from . import markdown_layout as md
 from .question_base import QuestionBase
@@ -133,6 +133,19 @@ def create_response_model(choices: List[str], permissive: bool = False):
             """
 
             answer: Literal[choice_tuple] = Field(description="Selected choice")  # type: ignore[valid-type]
+
+            @field_validator("answer", mode="before")
+            @classmethod
+            def distinguish_boolean_options(cls, value):
+                # Literal's Python equality otherwise aliases true/false to 1/0.
+                # This model is shared by human validation and decoded LLM replies.
+                if type(value) in (bool, int, float) and not any(
+                    value == option
+                    and isinstance(value, bool) == isinstance(option, bool)
+                    for option in choices
+                ):
+                    raise ValueError("Choose a listed value; booleans are not numbers")
+                return value
 
             model_config = {
                 "json_schema_extra": {"properties": {"answer": {"enum": choices}}}

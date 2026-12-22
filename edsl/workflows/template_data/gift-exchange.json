@@ -1,0 +1,1869 @@
+{
+  "type": "workflow_experiment_template",
+  "version": 1,
+  "name": "gift-exchange",
+  "description": "Gift exchange with induced effort costs",
+  "family": "Social preferences",
+  "parameters": {
+    "groups": {
+      "type": "integer",
+      "default": 1,
+      "minimum": 1,
+      "maximum": 20
+    },
+    "rounds": {
+      "type": "integer",
+      "default": 2,
+      "minimum": 1,
+      "maximum": 20
+    },
+    "minimum_wage": {
+      "type": "number",
+      "default": 20,
+      "minimum": 0,
+      "maximum": 10000
+    },
+    "maximum_wage": {
+      "type": "number",
+      "default": 120,
+      "minimum": 0,
+      "maximum": 10000
+    },
+    "productivity": {
+      "type": "number",
+      "default": 120,
+      "minimum": 0,
+      "maximum": 10000
+    },
+    "effort_costs": {
+      "type": "array",
+      "default": [
+        0,
+        1,
+        2,
+        4,
+        6,
+        8,
+        10,
+        12,
+        15,
+        18
+      ],
+      "items": {
+        "type": "number",
+        "minimum": 0
+      },
+      "minItems": 10,
+      "maxItems": 10
+    }
+  },
+  "sources": [
+    "https://crest.science/wp-content/uploads/2020/02/Fehr-and-Schmidt-Handbook.pdf"
+  ],
+  "information_policy": "Independent groups. Decision information is specified in question text. Feedback shows only the recipient payoff. Later rounds recall own completed feedback.",
+  "limitations": [
+    "Bilateral induced-cost effort, not real effort or a competitive labor market. Fixed roles. Tokens, not money disbursement."
+  ],
+  "experiment": {
+    "type": "workflow_experiment",
+    "version": 1,
+    "workflow": {
+      "type": "human_workflow",
+      "version": 4,
+      "name": "Gift exchange with induced effort costs",
+      "steps": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "name": "g${g}-r${r}-wage",
+                    "survey": {
+                      "questions": [
+                        {
+                          "question_name": "wage",
+                          "question_text": {
+                            "$eval": {
+                              "op": "concat",
+                              "args": [
+                                "Round ${r}. Employer offers a wage between ${minimum_wage} and ${maximum_wage}. The worker then chooses effort level 1 to 10 (effort = level / 10). Employer payoff = (${productivity} - wage) times effort. Worker payoff = wage minus effort cost. Effort costs for levels 1 through 10, in order: ",
+                                {
+                                  "$param": "effort_costs"
+                                },
+                                ". Wage payment is unconditional; effort is not enforceable. Worker losses are possible when cost exceeds wage."
+                              ],
+                              "kwargs": {}
+                            }
+                          },
+                          "min_value": {
+                            "$param": "minimum_wage"
+                          },
+                          "max_value": {
+                            "$param": "maximum_wage"
+                          },
+                          "include_comment": false,
+                          "question_type": "numerical",
+                          "edsl_version": "1.0.8.dev1",
+                          "edsl_class_name": "QuestionBase"
+                        }
+                      ],
+                      "memory_plan": {
+                        "survey_question_names": [
+                          "wage"
+                        ],
+                        "survey_question_texts": [
+                          {
+                            "$eval": {
+                              "op": "concat",
+                              "args": [
+                                "Round ${r}. Employer offers a wage between ${minimum_wage} and ${maximum_wage}. The worker then chooses effort level 1 to 10 (effort = level / 10). Employer payoff = (${productivity} - wage) times effort. Worker payoff = wage minus effort cost. Effort costs for levels 1 through 10, in order: ",
+                                {
+                                  "$param": "effort_costs"
+                                },
+                                ". Wage payment is unconditional; effort is not enforceable. Worker losses are possible when cost exceeds wage."
+                              ],
+                              "kwargs": {}
+                            }
+                          }
+                        ],
+                        "data": {}
+                      },
+                      "rule_collection": {
+                        "question_name_to_index": {
+                          "wage": 0
+                        },
+                        "rules": [
+                          {
+                            "current_q": 0,
+                            "expression": "True",
+                            "next_q": 1,
+                            "priority": -1,
+                            "before_rule": false,
+                            "question_name_to_index": {}
+                          }
+                        ],
+                        "num_questions": 1
+                      },
+                      "question_groups": {},
+                      "edsl_version": "1.0.8.dev1",
+                      "edsl_class_name": "Survey"
+                    },
+                    "assignee": {
+                      "traits": {
+                        "group": "group-${g}",
+                        "role": "employer"
+                      }
+                    },
+                    "after": {
+                      "$if": {
+                        "$eval": {
+                          "op": "greater_than",
+                          "args": [
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "input",
+                                "name": "r"
+                              }
+                            },
+                            1
+                          ],
+                          "kwargs": {}
+                        }
+                      },
+                      "then": [
+                        "g${g}-r${previous}-feedback"
+                      ],
+                      "else": []
+                    },
+                    "output_visibility": [
+                      {
+                        "traits": {
+                          "group": "group-${g}"
+                        }
+                      }
+                    ],
+                    "participant_history": {
+                      "$if": {
+                        "$eval": {
+                          "op": "greater_than",
+                          "args": [
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "input",
+                                "name": "r"
+                              }
+                            },
+                            1
+                          ],
+                          "kwargs": {}
+                        }
+                      },
+                      "then": [
+                        {
+                          "source_step": "g${g}-r${previous}-wage",
+                          "questions": [
+                            "wage"
+                          ]
+                        },
+                        {
+                          "source_step": "g${g}-r${previous}-feedback",
+                          "questions": [
+                            "acknowledge"
+                          ]
+                        }
+                      ],
+                      "else": []
+                    }
+                  },
+                  {
+                    "name": "g${g}-r${r}-effort",
+                    "survey": {
+                      "questions": [
+                        {
+                          "question_name": "effort",
+                          "question_text": {
+                            "$eval": {
+                              "op": "concat",
+                              "args": [
+                                "You were offered a wage of {{ workflow.answers['g${g}-r${r}-wage']['wage'] }} tokens. Choose effort level 1 to 10. Employer payoff = (${productivity} - wage) times level / 10. Your payoff = wage minus cost. Costs by level 1 through 10: ",
+                                {
+                                  "$param": "effort_costs"
+                                },
+                                "."
+                              ],
+                              "kwargs": {}
+                            }
+                          },
+                          "question_options": [
+                            1,
+                            2,
+                            3,
+                            4,
+                            5,
+                            6,
+                            7,
+                            8,
+                            9,
+                            10
+                          ],
+                          "include_comment": false,
+                          "question_type": "multiple_choice",
+                          "edsl_version": "1.0.8.dev1",
+                          "edsl_class_name": "QuestionBase"
+                        }
+                      ],
+                      "memory_plan": {
+                        "survey_question_names": [
+                          "effort"
+                        ],
+                        "survey_question_texts": [
+                          {
+                            "$eval": {
+                              "op": "concat",
+                              "args": [
+                                "You were offered a wage of {{ workflow.answers['g${g}-r${r}-wage']['wage'] }} tokens. Choose effort level 1 to 10. Employer payoff = (${productivity} - wage) times level / 10. Your payoff = wage minus cost. Costs by level 1 through 10: ",
+                                {
+                                  "$param": "effort_costs"
+                                },
+                                "."
+                              ],
+                              "kwargs": {}
+                            }
+                          }
+                        ],
+                        "data": {}
+                      },
+                      "rule_collection": {
+                        "question_name_to_index": {
+                          "effort": 0
+                        },
+                        "rules": [
+                          {
+                            "current_q": 0,
+                            "expression": "True",
+                            "next_q": 1,
+                            "priority": -1,
+                            "before_rule": false,
+                            "question_name_to_index": {}
+                          }
+                        ],
+                        "num_questions": 1
+                      },
+                      "question_groups": {},
+                      "edsl_version": "1.0.8.dev1",
+                      "edsl_class_name": "Survey"
+                    },
+                    "assignee": {
+                      "traits": {
+                        "group": "group-${g}",
+                        "role": "worker"
+                      }
+                    },
+                    "after": [
+                      "g${g}-r${r}-wage"
+                    ],
+                    "output_visibility": [
+                      {
+                        "traits": {
+                          "group": "group-${g}"
+                        }
+                      }
+                    ],
+                    "participant_history": {
+                      "$if": {
+                        "$eval": {
+                          "op": "greater_than",
+                          "args": [
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "input",
+                                "name": "r"
+                              }
+                            },
+                            1
+                          ],
+                          "kwargs": {}
+                        }
+                      },
+                      "then": [
+                        {
+                          "source_step": "g${g}-r${previous}-effort",
+                          "questions": [
+                            "effort"
+                          ]
+                        },
+                        {
+                          "source_step": "g${g}-r${previous}-feedback",
+                          "questions": [
+                            "acknowledge"
+                          ]
+                        }
+                      ],
+                      "else": []
+                    }
+                  },
+                  {
+                    "name": "g${g}-r${r}-feedback",
+                    "survey": {
+                      "questions": [
+                        {
+                          "question_name": "acknowledge",
+                          "question_text": "Round ${r} results. Your payoff is {{ workflow.derived['g${g}-r${r}-outcome'][participant.role] }} tokens. Continue when ready.",
+                          "question_options": [
+                            "Continue"
+                          ],
+                          "include_comment": false,
+                          "question_type": "multiple_choice",
+                          "edsl_version": "1.0.8.dev1",
+                          "edsl_class_name": "QuestionBase"
+                        }
+                      ],
+                      "memory_plan": {
+                        "survey_question_names": [
+                          "acknowledge"
+                        ],
+                        "survey_question_texts": [
+                          "Round ${r} results. Your payoff is {{ workflow.derived['g${g}-r${r}-outcome'][participant.role] }} tokens. Continue when ready."
+                        ],
+                        "data": {}
+                      },
+                      "rule_collection": {
+                        "question_name_to_index": {
+                          "acknowledge": 0
+                        },
+                        "rules": [
+                          {
+                            "current_q": 0,
+                            "expression": "True",
+                            "next_q": 1,
+                            "priority": -1,
+                            "before_rule": false,
+                            "question_name_to_index": {}
+                          }
+                        ],
+                        "num_questions": 1
+                      },
+                      "question_groups": {},
+                      "edsl_version": "1.0.8.dev1",
+                      "edsl_class_name": "Survey"
+                    },
+                    "assignee": {
+                      "traits": {
+                        "group": "group-${g}"
+                      }
+                    },
+                    "after": [
+                      "g${g}-r${r}-effort"
+                    ],
+                    "output_visibility": [
+                      {
+                        "traits": {
+                          "group": "group-${g}"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "derived_values": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "name": "g${g}-r${r}-outcome",
+                    "fields": {
+                      "employer": {
+                        "type": "workflow_expression",
+                        "op": "multiply",
+                        "args": [
+                          {
+                            "type": "workflow_expression",
+                            "op": "subtract",
+                            "args": [
+                              {
+                                "type": "workflow_expression",
+                                "op": "literal",
+                                "args": [
+                                  {
+                                    "$param": "productivity"
+                                  }
+                                ],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "step_answer",
+                                "args": [],
+                                "options": {
+                                  "step_name": "g${g}-r${r}-wage",
+                                  "question_name": "wage"
+                                }
+                              }
+                            ],
+                            "options": {}
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "divide",
+                            "args": [
+                              {
+                                "type": "workflow_expression",
+                                "op": "step_answer",
+                                "args": [],
+                                "options": {
+                                  "step_name": "g${g}-r${r}-effort",
+                                  "question_name": "effort"
+                                }
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "literal",
+                                "args": [
+                                  10
+                                ],
+                                "options": {}
+                              }
+                            ],
+                            "options": {}
+                          }
+                        ],
+                        "options": {}
+                      },
+                      "worker": {
+                        "type": "workflow_expression",
+                        "op": "subtract",
+                        "args": [
+                          {
+                            "type": "workflow_expression",
+                            "op": "step_answer",
+                            "args": [],
+                            "options": {
+                              "step_name": "g${g}-r${r}-wage",
+                              "question_name": "wage"
+                            }
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "get_item",
+                            "args": [
+                              {
+                                "type": "workflow_expression",
+                                "op": "literal",
+                                "args": [
+                                  {
+                                    "$param": "effort_costs"
+                                  }
+                                ],
+                                "options": {}
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "subtract",
+                                "args": [
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "step_answer",
+                                    "args": [],
+                                    "options": {
+                                      "step_name": "g${g}-r${r}-effort",
+                                      "question_name": "effort"
+                                    }
+                                  },
+                                  {
+                                    "type": "workflow_expression",
+                                    "op": "literal",
+                                    "args": [
+                                      1
+                                    ],
+                                    "options": {}
+                                  }
+                                ],
+                                "options": {}
+                              }
+                            ],
+                            "options": {}
+                          }
+                        ],
+                        "options": {}
+                      },
+                      "effort_cost": {
+                        "type": "workflow_expression",
+                        "op": "get_item",
+                        "args": [
+                          {
+                            "type": "workflow_expression",
+                            "op": "literal",
+                            "args": [
+                              {
+                                "$param": "effort_costs"
+                              }
+                            ],
+                            "options": {}
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "subtract",
+                            "args": [
+                              {
+                                "type": "workflow_expression",
+                                "op": "step_answer",
+                                "args": [],
+                                "options": {
+                                  "step_name": "g${g}-r${r}-effort",
+                                  "question_name": "effort"
+                                }
+                              },
+                              {
+                                "type": "workflow_expression",
+                                "op": "literal",
+                                "args": [
+                                  1
+                                ],
+                                "options": {}
+                              }
+                            ],
+                            "options": {}
+                          }
+                        ],
+                        "options": {}
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "states": [],
+    "agents": [
+      {
+        "$for": {
+          "var": "g",
+          "range": [
+            1,
+            {
+              "$param": "groups"
+            }
+          ]
+        },
+        "body": [
+          {
+            "traits": {
+              "group": "group-${g}",
+              "role": "employer"
+            },
+            "name": "group-${g}-employer",
+            "instruction": "Participate in the experiment using only the information provided.",
+            "edsl_version": "1.0.8.dev1",
+            "edsl_class_name": "Agent"
+          },
+          {
+            "traits": {
+              "group": "group-${g}",
+              "role": "worker"
+            },
+            "name": "group-${g}-worker",
+            "instruction": "Participate in the experiment using only the information provided.",
+            "edsl_version": "1.0.8.dev1",
+            "edsl_class_name": "Agent"
+          }
+        ]
+      }
+    ],
+    "execution_plan": {
+      "type": "workflow_execution_plan",
+      "version": 1,
+      "bindings": [
+        {
+          "selector": {
+            "traits": {}
+          },
+          "executor": {
+            "kind": "human",
+            "options": {}
+          }
+        }
+      ]
+    },
+    "metadata": {
+      "seed": "template-rehearsal",
+      "payoff_unit": "tokens"
+    }
+  },
+  "rehearsals": [
+    {
+      "name": "reciprocate",
+      "parameters": {},
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-wage",
+                    "participant": "group-${g}-employer",
+                    "answers": {
+                      "wage": 60
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-effort",
+                    "participant": "group-${g}-worker",
+                    "answers": {
+                      "effort": 10
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-employer",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-worker",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-employer",
+                    "contains": [
+                      "Your payoff is 60"
+                    ],
+                    "excludes": [
+                      "Your payoff is secret"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-worker",
+                    "contains": [
+                      "Your payoff is 42"
+                    ],
+                    "excludes": [
+                      "Your payoff is secret"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-effort",
+                    "participant": "group-${g}-worker",
+                    "contains": [
+                      "You were offered a wage of 60"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "employer": 60,
+          "worker": 42
+        },
+        "g1-r2-outcome": {
+          "employer": 60,
+          "worker": 42
+        }
+      },
+      "reject": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-wage",
+                    "participant": "group-${g}-employer",
+                    "answers": {
+                      "wage": 19
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-effort",
+                    "participant": "group-${g}-worker",
+                    "answers": {
+                      "effort": 1.5
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "minimum-effort",
+      "parameters": {},
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-wage",
+                    "participant": "group-${g}-employer",
+                    "answers": {
+                      "wage": 60
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-effort",
+                    "participant": "group-${g}-worker",
+                    "answers": {
+                      "effort": 1
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-employer",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-worker",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-employer",
+                    "contains": [
+                      "Your payoff is 6"
+                    ],
+                    "excludes": [
+                      "Your payoff is secret"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-worker",
+                    "contains": [
+                      "Your payoff is 60"
+                    ],
+                    "excludes": [
+                      "Your payoff is secret"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-effort",
+                    "participant": "group-${g}-worker",
+                    "contains": [
+                      "You were offered a wage of 60"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "employer": 6,
+          "worker": 60
+        },
+        "g1-r2-outcome": {
+          "employer": 6,
+          "worker": 60
+        }
+      }
+    },
+    {
+      "name": "costly-effort",
+      "parameters": {},
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-wage",
+                    "participant": "group-${g}-employer",
+                    "answers": {
+                      "wage": 20
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-effort",
+                    "participant": "group-${g}-worker",
+                    "answers": {
+                      "effort": 10
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-employer",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-worker",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-employer",
+                    "contains": [
+                      "Your payoff is 100"
+                    ],
+                    "excludes": [
+                      "Your payoff is secret"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-worker",
+                    "contains": [
+                      "Your payoff is 2"
+                    ],
+                    "excludes": [
+                      "Your payoff is secret"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-effort",
+                    "participant": "group-${g}-worker",
+                    "contains": [
+                      "You were offered a wage of 20"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "employer": 100,
+          "worker": 2
+        },
+        "g1-r2-outcome": {
+          "employer": 100,
+          "worker": 2
+        }
+      }
+    },
+    {
+      "name": "full-wage",
+      "parameters": {},
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-wage",
+                    "participant": "group-${g}-employer",
+                    "answers": {
+                      "wage": 120
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-effort",
+                    "participant": "group-${g}-worker",
+                    "answers": {
+                      "effort": 10
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-employer",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-worker",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-employer",
+                    "contains": [
+                      "Your payoff is 0"
+                    ],
+                    "excludes": [
+                      "Your payoff is secret"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-worker",
+                    "contains": [
+                      "Your payoff is 102"
+                    ],
+                    "excludes": [
+                      "Your payoff is secret"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-effort",
+                    "participant": "group-${g}-worker",
+                    "contains": [
+                      "You were offered a wage of 120"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "employer": 0,
+          "worker": 102
+        },
+        "g1-r2-outcome": {
+          "employer": 0,
+          "worker": 102
+        }
+      }
+    },
+    {
+      "name": "zero-wage-loss",
+      "parameters": {
+        "minimum_wage": 0
+      },
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-wage",
+                    "participant": "group-${g}-employer",
+                    "answers": {
+                      "wage": 0
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-effort",
+                    "participant": "group-${g}-worker",
+                    "answers": {
+                      "effort": 10
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-employer",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-worker",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-employer",
+                    "contains": [
+                      "Your payoff is 120"
+                    ],
+                    "excludes": [
+                      "Your payoff is secret"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-worker",
+                    "contains": [
+                      "Your payoff is -18"
+                    ],
+                    "excludes": [
+                      "Your payoff is secret"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-effort",
+                    "participant": "group-${g}-worker",
+                    "contains": [
+                      "You were offered a wage of 0"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "employer": 120,
+          "worker": -18
+        },
+        "g1-r2-outcome": {
+          "employer": 120,
+          "worker": -18
+        }
+      }
+    },
+    {
+      "name": "changed-costs",
+      "parameters": {
+        "effort_costs": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10
+        ],
+        "groups": 2
+      },
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-wage",
+                    "participant": "group-${g}-employer",
+                    "answers": {
+                      "wage": 40
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-effort",
+                    "participant": "group-${g}-worker",
+                    "answers": {
+                      "effort": 5
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-employer",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-worker",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-employer",
+                    "contains": [
+                      "Your payoff is 40"
+                    ],
+                    "excludes": [
+                      "Your payoff is secret"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-worker",
+                    "contains": [
+                      "Your payoff is 35"
+                    ],
+                    "excludes": [
+                      "Your payoff is secret"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-effort",
+                    "participant": "group-${g}-worker",
+                    "contains": [
+                      "You were offered a wage of 40"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "employer": 40,
+          "worker": 35
+        },
+        "g1-r2-outcome": {
+          "employer": 40,
+          "worker": 35
+        },
+        "g2-r1-outcome": {
+          "employer": 40,
+          "worker": 35
+        },
+        "g2-r2-outcome": {
+          "employer": 40,
+          "worker": 35
+        }
+      }
+    }
+  ],
+  "constraints": [
+    {
+      "condition": {
+        "$eval": {
+          "op": "at_most",
+          "args": [
+            {
+              "op": "ref",
+              "args": [],
+              "kwargs": {
+                "namespace": "input",
+                "name": "minimum_wage"
+              }
+            },
+            {
+              "op": "ref",
+              "args": [],
+              "kwargs": {
+                "namespace": "input",
+                "name": "maximum_wage"
+              }
+            }
+          ],
+          "kwargs": {}
+        }
+      },
+      "message": "Minimum wage must not exceed maximum wage."
+    },
+    {
+      "condition": {
+        "$eval": {
+          "op": "at_most",
+          "args": [
+            {
+              "op": "ref",
+              "args": [],
+              "kwargs": {
+                "namespace": "input",
+                "name": "maximum_wage"
+              }
+            },
+            {
+              "op": "ref",
+              "args": [],
+              "kwargs": {
+                "namespace": "input",
+                "name": "productivity"
+              }
+            }
+          ],
+          "kwargs": {}
+        }
+      },
+      "message": "Maximum wage must not exceed productivity in this payoff specification."
+    }
+  ]
+}
