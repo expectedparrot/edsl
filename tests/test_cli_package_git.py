@@ -44,7 +44,7 @@ def coop(monkeypatch, git_host):
     once set, and whatever is in ``metadata``; ``calls`` records what it was asked."""
     calls = {
         "push": [], "requests": [], "deleted": [], "make_repo": True,
-        "last_updated_ts": None, "metadata": {},
+        "last_updated_ts": None, "metadata": {}, "patch": [],
     }
     repos = []
 
@@ -75,6 +75,7 @@ def coop(monkeypatch, git_host):
             return Survey.example()
 
         def patch(self, url_or_uuid, **kwargs):
+            calls["patch"].append(kwargs)
             return {"uuid": str(url_or_uuid), **remote(url_or_uuid)}
 
         def delete(self, url_or_uuid):
@@ -626,3 +627,84 @@ def test_sync_commits_as_before_when_the_time_cannot_be_recorded(
     worktree = survey.git.worktree_path
     assert info is not None and gitpkg.head_commit(worktree) != head
     assert _committed_coop_info(worktree)["last_updated_ts"] == "T1"
+
+
+def _pydantic_survey(model, name=None):
+    from edsl.questions import QuestionPydantic
+
+    survey = Survey(
+        [QuestionPydantic(question_name="person", question_text="Who?", pydantic_model=model)]
+    )
+    if name:
+        survey.name = name
+    return survey
+
+
+def _pydantic_schema(survey) -> dict:
+    return survey.to_dict()["questions"][0]["pydantic_model_schema"]
+
+
+def test_pulls_add_no_commit_for_a_question_that_reading_head_would_rewrite(
+    tmp_path, coop, git_host, monkeypatch
+):
+    from pydantic import BaseModel
+
+    class Person(BaseModel):
+        name: str  # declared before age: the committed "required" is not alphabetical
+        age: int
+
+    package_path = tmp_path / "survey.ep"
+    _pydantic_survey(Person).git.save(package_path)
+    assert _ep("push", package_path)[0] == 0
+    repo = _repo(git_host, coop["push"][-1])
+    editor_path = tmp_path / "editor.ep"
+    assert _ep("clone", f"file://{repo}", "--path", editor_path)[0] == 0
+
+    for n in (1, 2, 3):
+        edited = _pydantic_survey(Person, name=f"edit {n}")
+        edited.git.save(editor_path, message=f"Editor save {n}", sync_coop=False)
+        edited.git.push(remote=gitpkg.REMOTE_NAME)
+        downloads = _coop_serves(monkeypatch, coop, Survey, edited, f"T{n}")
+
+        code, out = _ep("pull", package_path)
+
+        assert code == 0, out
+        worktree = _unpacked(package_path)
+        assert out["data"]["result"] is None and len(downloads) == 1
+        assert gitpkg.head_commit(worktree) == _head(repo)
+        question = gitpkg.read_json_at_ref(worktree, "questions/000001.json", "HEAD")
+        assert question["pydantic_model_schema"]["required"] == ["name", "age"]
+        assert _sync_record(worktree) == {"last_updated_ts": f"T{n}"}
+
+
+def test_sync_copies_in_a_change_that_reading_head_would_not_show(
+    tmp_path, coop, git_host, monkeypatch
+):
+    from typing import Literal
+
+    from pydantic import BaseModel
+
+    class Restricted(BaseModel):
+        choice: Literal["yes", "no"]
+
+    class Answer(BaseModel):
+        choice: str
+
+    Answer.__name__ = Restricted.__name__ = "Answer"
+    survey = _pydantic_survey(Restricted)
+    assert _pydantic_schema(survey)["properties"]["choice"]["enum"] == ["yes", "no"]
+    survey.git.save(tmp_path / "survey.ep")
+    survey.git.coop_push()
+    head = survey.git.commit
+    # A collaborator lifts the restriction on Coop; no git commit carries it.
+    _coop_serves(monkeypatch, coop, Survey, _pydantic_survey(Answer), "T1")
+
+    survey.git.coop_push()  # syncs with Coop first, then sends the object
+
+    worktree = survey.git.worktree_path
+    assert gitpkg.git(worktree, "log", "--format=%s", f"{head}..HEAD", capture=True).splitlines()[-1] == "Coop sync Survey"
+    assert _sync_record(worktree) is None
+    committed = gitpkg.read_json_at_ref(worktree, "questions/000001.json", "HEAD")
+    assert "enum" not in committed["pydantic_model_schema"]["properties"]["choice"]
+    sent = coop["patch"][-1]["value"]
+    assert "enum" not in _pydantic_schema(sent)["properties"]["choice"]

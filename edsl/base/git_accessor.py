@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
+import tarfile
 import tempfile
 import weakref
 from dataclasses import dataclass
@@ -763,32 +765,35 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         )
 
     def _committed_object_equals(self, other) -> bool:
-        """Whether the object committed at HEAD is the same as ``other``.
+        """Whether writing ``other`` over the files committed at HEAD would
+        change nothing, which is what the commit of a sync would hold.
 
-        Both are written by this EDSL into empty scratch packages with the same
-        directory name (a writer may put that name in a file), and the files
-        are compared. So neither the EDSL version that wrote HEAD nor unsaved
-        edits in memory count. Any failure answers False.
+        The committed files are taken from git into a scratch folder with the
+        package's directory name (a writer may put that name in a file), and
+        ``other`` is written over them as a sync writes it into the checkout.
+        Only ``coop_info.json`` and the manifest's ``edsl_version`` are left
+        out of the comparison. Any failure answers False.
         """
         if not self._spec.files_hold_object:
             return False
         try:
             worktree_path = self._bound_worktree_path()
-            committed = self._spec.read(worktree_path, "HEAD")
             with tempfile.TemporaryDirectory(prefix="edsl-coop-compare-") as scratch:
-                written = []
-                for side, obj in (("committed", committed), ("coop", other)):
-                    package = Path(scratch) / side / worktree_path.name
-                    package.mkdir(parents=True)
-                    self._spec.write(package, obj)
-                    written.append(
-                        {
-                            file.relative_to(package).as_posix(): file.read_bytes()
-                            for file in package.rglob("*")
-                            if file.is_file()
-                        }
-                    )
-                return written[0] == written[1]
+                tar_path = Path(scratch) / "head.tar"
+                gitpkg.run_git(
+                    ["git", "-C", str(worktree_path), "-c", "core.autocrlf=false",
+                     "archive", "--format=tar", "-o", str(tar_path), "HEAD"],
+                    error_cls=self._spec.error_cls,
+                )
+                package = Path(scratch) / "package" / worktree_path.name
+                with tarfile.open(tar_path) as archive:
+                    if sys.version_info >= (3, 12):
+                        archive.extractall(package, filter="data")
+                    else:
+                        archive.extractall(package)
+                committed = _comparable_package_files(package)
+                self._spec.write(package, other)
+                return committed == _comparable_package_files(package)
         except Exception:
             return False
 
@@ -910,6 +915,24 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             }:
                 continue
             setattr(self, key, value)
+
+
+def _comparable_package_files(package: Path) -> dict:
+    """A package's files for a Coop sync comparison: everything but
+    ``coop_info.json`` and the EDSL version in the manifest."""
+    files: dict[str, Any] = {
+        file.relative_to(package).as_posix(): file.read_bytes()
+        for file in package.rglob("*")
+        if file.is_file()
+    }
+    files.pop("coop_info.json", None)
+    try:
+        manifest = json.loads(files["manifest.json"])
+        manifest.pop("edsl_version", None)
+        files["manifest.json"] = manifest
+    except (KeyError, ValueError, AttributeError):
+        pass
+    return files
 
 
 def _plain_dict(value: Any) -> dict:
