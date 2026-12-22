@@ -740,11 +740,13 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             expected_parrot_url=expected_parrot_url,
             coop_info=coop_info,
         )
-        if not self._coop_remote_is_newer(remote_info, coop_info):
+        # One last-synced time, as on main: the recorded one when it counts,
+        # which replaces the older time in coop_info.json; else that time.
+        synced = self._read_coop_sync_time()
+        last_synced = coop_info if synced is None else {"last_updated_ts": synced}
+        if not self._coop_remote_is_newer(remote_info, last_synced):
             return None
         remote_updated = remote_info.get("last_updated_ts")
-        if remote_updated == self._read_coop_sync_time():
-            return None
         merged_info = {**coop_info, **remote_info}
         identifier = self._coop_identifier(merged_info)
         loaded = type(self._instance).pull(
@@ -764,6 +766,12 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             self._spec.refresh(self._instance, loaded)
             return None
         self._spec.refresh(self._instance, loaded)
+        # This sync commits its time, which replaces a recorded one. The record
+        # would still count if coop_info.json came out byte for byte the same.
+        try:
+            (self._bound_worktree_path() / _COOP_SYNC_FILE).unlink(missing_ok=True)
+        except OSError:
+            pass
         return self._save_overwriting_package(
             self.path,
             message=message or f"Coop sync {self._spec.object_type}",

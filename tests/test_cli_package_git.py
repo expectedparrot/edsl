@@ -461,6 +461,42 @@ def test_the_sync_file_survives_save_copy_and_reopen_untracked_and_clean(
     assert len(downloads) == 2
 
 
+def test_a_push_to_a_second_server_syncs_from_it_first_as_on_main(
+    tmp_path, coop, git_host, monkeypatch
+):
+    """Production and staging hold survey A under one uuid at T0. The editor
+    saves B on production at T1 and ``ep pull`` records T1. There is one
+    last-synced time, T1: staging's T0 is not it, so the push syncs first."""
+    coop["last_updated_ts"] = "T0"
+    package_path, editor_path, repo = _package_and_editor(tmp_path, coop, git_host)
+    survey_a = Survey.git.load(package_path, sync_coop=False)
+    _editor_saves(editor_path, coop, monkeypatch, "B", "T1")
+    code, out = _ep("pull", package_path)
+    assert code == 0, out
+    worktree = _unpacked(package_path)
+    assert Survey.git._spec.read(worktree, "HEAD").name == "B"
+    assert _sync_record(worktree) == {"last_updated_ts": "T1"}
+    assert _committed_coop_info(worktree)["last_updated_ts"] == "T0"  # stale
+    commits = _commit_count(worktree)
+
+    # The staging profile: the same uuid, still survey A at T0.
+    downloads = _coop_serves(monkeypatch, coop, Survey, survey_a, "T0")
+    patched = len(coop["patch"])
+
+    code, out = _ep("push", package_path)
+
+    assert code == 0, out
+    # The load before the push downloaded staging's object and committed it,
+    # as main does; B was not sent over A unseen.
+    assert len(downloads) == 1
+    assert [call["value"].name for call in coop["patch"][patched:]] == [survey_a.name]
+    worktree = _unpacked(package_path)
+    assert _commit_count(worktree) == commits + 1
+    assert Survey.git._spec.read(worktree, "HEAD").name == survey_a.name
+    assert _committed_coop_info(worktree)["last_updated_ts"] == "T0"
+    assert _sync_record(worktree) is None  # coop_info.json was rewritten
+
+
 def _synced_object(tmp_path, coop, git_host, monkeypatch, on_coop=None, ts="T1"):
     """A pushed package, loaded without syncing, with Coop's time moved."""
     package_path, object_uuid, repo = _pushed_package(tmp_path, coop, git_host)
