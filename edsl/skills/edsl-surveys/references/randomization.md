@@ -43,9 +43,15 @@ survey.sample_questions(
 
 Keep prerequisites outside the sample or make them required. Shuffle independent questions together. For a rating and its follow-up, move the pair as a block. Branch after a shuffled section with `add_block_exit_rule` so the decision runs after all its questions. For linked random branches, draw once and reuse the saved answer. See [construction and editing](construction-and-editing.md) and [counterbalancing](counterbalancing.md).
 
-## Check what people saw
+## Check order and exposure
 
-1. Confirm saved settings with `ep surveys show survey.ep`. Use [question path cases](question-path-cases.md) to check branches with different draws. Compare the planned order with `randomization.exposure_order` for questions actually reached.
+Confirm saved settings with `ep surveys show survey.ep`. Use [question path cases](question-path-cases.md) to check branches with different draws. For each interview, inspect `randomization.planned_question_order` for the draw. Check `randomization.exposure_order_basis` before interpreting `randomization.exposure_order`.
+
+- **Model interviews** record saved answers in completion order (`answer_completion_time`). Parallel questions can finish out of order, and failed questions can be absent.
+- **Online Humanize surveys** order presented questions by recorded start time (`question_start_time`). Questions without usable start times are absent. Check `randomization.exposure_order_ties` for simultaneous starts.
+- **Offline surveys** use `offline_question_order` for the recorded sequence.
+
+1. Check `randomization.exposure_events[name].presented` to see whether a question was shown. Treat a missing or null flag as unknown. Use `ep results exposure results.ep` to inspect the evidence.
 2. Separate questions omitted by design from skipped questions and unanswered items. Report the number shown each question and how many answered. For example, if 40 people saw an item and 36 answered, the response rate among those exposed is 90%.
 3. For sampled menus, use `ep results exposure results.ep --question NAME --options`. If 12 people chose an option among 30 who saw it, its selection rate among those exposed is 40%, even if 100 people took the survey. Flag missing display evidence as unknown.
 4. Reversing display order preserves scale values and labels. Keep seeds as text to avoid rounding in spreadsheets. Report assignment, exposure and completion counts separately.

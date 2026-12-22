@@ -24,7 +24,7 @@ sampling. Inspect `assignments` for the successful mappings and `diagnostics`
 for unsupported settings. Unconfigured balanced allocation, mixed layouts, multiple sampling
 pools, and unsafe dependencies still require review. Rehearse imported native
 policies locally and inspect `randomization.planned_question_order` and
-`randomization.exposure_order`. Check [execution support and exposure](randomization.md) before fielding.
+`randomization.exposure_events`. Check [execution support and exposure](randomization.md) before fielding.
 
 Check for choices that must be selected alone and matrices with optional rows.
 For human respondents, review `exclusive_options` and `optional` in the Humanize

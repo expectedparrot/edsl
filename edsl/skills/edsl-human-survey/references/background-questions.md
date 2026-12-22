@@ -219,8 +219,9 @@ a dictionary. Check that sharing this text with the service fits the study's
 consent and privacy requirements.
 
 **Skip detection on missing or blank text.** Otherwise the participant can get
-stuck. Check for `None` before splitting the answer. Guard any follow-up that
-reads a skipped detection too.
+stuck. Check for a missing essay or `None` before splitting the text.
+When detection is skipped, its answer can be absent. Keep the follow-up check
+inside one Jinja expression so it stops before reading `fraction_ai`.
 
 ```python
 from edsl import QuestionDetectAI, QuestionFreeText, Survey
@@ -241,13 +242,15 @@ follow_up = QuestionFreeText(
 )
 
 survey = Survey([essay, detection, follow_up])
+essay_answer = "{{ essay.answer if essay else None }}"
 survey = survey.add_skip_rule(
     "detection",
-    "{{ essay.answer }} is None or {{ essay.answer }}.split() == []",
+    f"{essay_answer} is None or {essay_answer}.split() == []",
 )
 survey = survey.add_skip_rule(
     "follow_up",
-    "{{ detection.answer }} is None or {{ detection.answer }}['fraction_ai'] < 0.5",
+    "{{ not detection or not detection.answer "
+    "or detection.answer.fraction_ai < 0.5 }}",
 )
 ```
 
