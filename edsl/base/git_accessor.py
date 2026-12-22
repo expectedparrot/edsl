@@ -71,11 +71,6 @@ _COOP_IDENTITY_KEYS = (
     "visibility",
 )
 
-# What binds coop_info.json to one Coop object and its tracked time: the names
-# the object is fetched by (``url`` and ``alias_url`` hold the server) and the
-# time. The sync record counts only for what these mean (``_coop_binding``).
-_COOP_BINDING_KEYS = ("uuid", "url", "alias_url", "last_updated_ts")
-
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
@@ -101,7 +96,9 @@ def _coop_binding(info: Mapping[str, Any]) -> dict:
     """What coop_info.json's binding fields mean, however they are spelled.
 
     The ``uuid`` and ``last_updated_ts`` as they are; of ``url`` and
-    ``alias_url``, only the server. The uuid names the object, so a URL's path
+    ``alias_url``, only the set of distinct servers they name, whichever key
+    names them: a second URL on a server already named adds nothing, and
+    removing it takes nothing away. The uuid names the object, so a URL's path
     counts only when it is what the object is fetched by
     (``_coop_identifier``): ``url``'s when there is no uuid, ``alias_url``'s
     when there is neither. A null time is an absent one; a uuid or URL that is
@@ -113,15 +110,18 @@ def _coop_binding(info: Mapping[str, Any]) -> dict:
     if info.get("uuid"):
         binding["uuid"] = info["uuid"]
     fetched_by_path = "uuid" not in binding
+    servers: dict[str, Any] = {}
     for key in ("url", "alias_url"):
         if not info.get(key):
             continue
         server, path = _url_server_and_path(info[key])
-        binding[key] = {"server": server}
+        servers[json.dumps(server)] = server
         if fetched_by_path:
             if path is not None:
-                binding[key]["path"] = path
+                binding["path"] = {key: path}
             fetched_by_path = False
+    if servers:
+        binding["servers"] = [servers[text] for text in sorted(servers)]
     return binding
 
 
