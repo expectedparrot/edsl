@@ -834,7 +834,11 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
                         )
                         committed.pop("edsl_version", None)
                         written.pop("edsl_version", None)
-                        if committed == written:
+                        # Compared as JSON text: Python's == would call
+                        # true and 1 the same.
+                        if json.dumps(committed, sort_keys=True) == json.dumps(
+                            written, sort_keys=True
+                        ):
                             continue
                     return False
                 return True
