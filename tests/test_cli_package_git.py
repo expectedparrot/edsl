@@ -553,6 +553,39 @@ def test_sync_compares_the_committed_object_and_refreshes_the_one_in_memory(
     assert _sync_record(worktree) == {"last_updated_ts": "T1"}
 
 
+def test_a_save_after_a_no_commit_sync_commits_no_bare_edsl_version_change(
+    tmp_path, coop, git_host, monkeypatch
+):
+    """The editor's commit was written by another EDSL version. The sync inside
+    save makes no commit and replaces the rename with Coop's survey; the local
+    ``edsl_version`` alone is not committed under the user's message."""
+    package_path, editor_path, repo = _package_and_editor(tmp_path, coop, git_host)
+    survey = Survey.git.load(package_path, sync_coop=False)
+    downloads = _editor_saves(
+        editor_path, coop, monkeypatch, "edited in the editor", "T1",
+        edsl_version="0.0.1+editor",
+    )
+    survey.git.pull(remote=gitpkg.REMOTE_NAME)
+    worktree = survey.git.worktree_path
+    assert gitpkg.head_commit(worktree) == _head(repo)
+    survey.name = "renamed in memory"
+
+    info = survey.git.save(message="Rename survey")
+
+    assert len(downloads) == 1 and survey.name == "edited in the editor"
+    assert info["status"] == "unchanged" and info["commit"] == _head(repo)
+    assert gitpkg.head_commit(worktree) == _head(repo)
+    assert gitpkg.status_lines(worktree) == []
+    assert gitpkg.read_manifest_file(worktree)["edsl_version"] == "0.0.1+editor"
+    assert _sync_record(worktree) == {"last_updated_ts": "T1"}
+    assert gitpkg.head_commit(_unpacked(package_path)) == _head(repo)
+
+    # A real difference after that sync still commits.
+    survey.name = "renamed again"
+    assert survey.git.save(message="Rename survey")["status"] == "ok"
+    assert Survey.git._spec.read(worktree, "HEAD").name == "renamed again"
+
+
 def test_a_stale_copy_sharing_the_checkout_is_refreshed_before_it_pushes(
     tmp_path, coop, git_host, monkeypatch
 ):

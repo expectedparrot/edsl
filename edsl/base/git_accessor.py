@@ -299,6 +299,8 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         self._worktree: Optional[_TemporaryWorktree] = None
         self.commit: Optional[str] = None
         self.current_branch: Optional[str] = None
+        # Whether the last sync inside ``save`` took the no-commit path.
+        self._coop_sync_left_out_commit = False
 
     @property
     def worktree_path(self) -> Optional[Path]:
@@ -314,13 +316,16 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         if self.worktree_path is None or self.path != path:
             self._worktree = self._open_worktree(path, create=True)
         worktree_path = self._bound_worktree_path()
+        synced_without_commit = False
         if (worktree_path / ".git").exists():
             gitpkg.ensure_clean(worktree_path, "save", error_cls=self._spec.error_cls)
             self.path = path
+            self._coop_sync_left_out_commit = False
             if sync_coop:
                 self._coop_pull_if_remote_updated(
                     message=f"Coop sync {self._spec.object_type}"
                 )
+            synced_without_commit = self._coop_sync_left_out_commit
         gitpkg.init_package(worktree_path, error_cls=self._spec.error_cls)
 
         extra_info = self._spec.write(worktree_path, self._instance, **kwargs)
@@ -330,6 +335,19 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         gitpkg.git(
             worktree_path, "add", "-A", "--", ".", error_cls=self._spec.error_cls
         )
+        if (
+            synced_without_commit
+            and not kwargs
+            and gitpkg.has_staged_changes(worktree_path)
+            and self._committed_object_equals(self._instance)
+        ):
+            # The sync just above made no commit and put Coop's object in
+            # memory. What is staged is only what that comparison leaves out
+            # (another EDSL version's edsl_version): as on main, where the sync
+            # commit carried it, nothing is committed under the user's message.
+            gitpkg.git(
+                worktree_path, "reset", "--hard", "HEAD", error_cls=self._spec.error_cls
+            )
         if not gitpkg.has_staged_changes(worktree_path):
             commit = gitpkg.head_commit(worktree_path, error_cls=self._spec.error_cls)
             self.path = path
@@ -834,6 +852,7 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             # As on main, the in-memory object becomes Coop's: it may be a
             # stale copy that shares this checkout. Only the commit is left out.
             self._spec.refresh(self._instance, loaded)
+            self._coop_sync_left_out_commit = True
             return None
         self._spec.refresh(self._instance, loaded)
         # This commit carries the time; writing coop_info.json drops the record.
