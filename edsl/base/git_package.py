@@ -11,7 +11,7 @@ import tempfile
 import warnings
 import zipfile
 from pathlib import Path
-from typing import Optional, Type
+from typing import Any, Optional, Type
 from urllib.parse import urlparse
 from uuid import UUID
 
@@ -597,6 +597,21 @@ _ALLOWED_EXTENSIONS: dict[str, frozenset[str]] = {
 _SAFE_CONFIG_NAME = re.compile(r"^[A-Za-z0-9_./-]+$")
 _SAFE_REFSPEC = re.compile(r"^[A-Za-z0-9_./*:+-]+$")
 
+# Coop's update time at this package's last sync with Coop, kept as
+# ``edsl.coop-synced-ts`` in ``.git/config``: it travels inside the ``.ep`` but
+# is never committed, pushed or pulled, so recording it adds no history. Git
+# itself never reads the key. The value is a timestamp; only such data survives
+# the config rewrite. It starts with a letter or digit, so ``git config`` never
+# takes it for an option.
+#
+# ``edsl.coop-synced-commit`` is the HEAD the time was recorded on. The time
+# counts only on that commit and its descendants, the same reach a time tracked
+# in ``coop_info.json`` has: another branch was not synced by it.
+COOP_SYNCED_TS_KEY = "edsl.coop-synced-ts"
+COOP_SYNCED_COMMIT_KEY = "edsl.coop-synced-commit"
+_COMMIT_ID = re.compile(r"^[0-9a-f]{40,64}$")
+_SAFE_TIMESTAMP = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:.+-]*( [A-Za-z0-9:.+-]+)*$")
+
 
 def _config_value(raw: str) -> str:
     """Normalize a git config value the way git itself reads it.
@@ -660,12 +675,15 @@ def _is_safe_remote_url(url: str) -> bool:
 def _read_safe_config_structure(text: str) -> dict:
     """Extract only the non-executable, structural parts of a git config.
 
-    Returns ``{"rfv", "extensions", "remotes", "branches"}``. Never executes
-    anything and never follows ``[include]`` — a plain line scan that keeps:
+    Returns ``{"rfv", "extensions", "remotes", "branches", "coop_synced"}``.
+    Never executes anything and never follows ``[include]`` — a plain line scan
+    that keeps:
       - ``core.repositoryformatversion`` (a digit),
       - allow-listed ``[extensions]`` (``_ALLOWED_EXTENSIONS``),
-      - ``[remote]`` ``url`` (safe transport only) and ``fetch`` refspecs, and
-      - ``[branch]`` ``remote``/``merge`` tracking info,
+      - ``[remote]`` ``url`` (safe transport only) and ``fetch`` refspecs,
+      - ``[branch]`` ``remote``/``merge`` tracking info, and
+      - ``edsl.coop-synced-ts`` (a timestamp) and ``edsl.coop-synced-commit``
+        (a commit id); see ``COOP_SYNCED_TS_KEY``,
     so a cloned package can still ``pull``. Everything else — filters,
     fsmonitor, hooksPath, aliases, includes, credential helpers, worktreeconfig,
     remote ``uploadpack``/``receivepack``/proxy, ``ext::`` URLs — is dropped.
@@ -674,6 +692,7 @@ def _read_safe_config_structure(text: str) -> dict:
     extensions: list[tuple[str, str]] = []
     remotes: dict[str, dict] = {}
     branches: dict[str, dict] = {}
+    coop_synced: dict[str, str] = {}
     section = None
     sub = None
     for raw in text.splitlines():
@@ -709,11 +728,17 @@ def _read_safe_config_structure(text: str) -> dict:
                 b["remote"] = val
             elif key == "merge" and _SAFE_REFSPEC.match(val):
                 b["merge"] = val
+        elif section == "edsl" and sub is None:
+            if key == "coop-synced-ts" and _is_safe_timestamp(val):
+                coop_synced[key] = val
+            elif key == "coop-synced-commit" and _COMMIT_ID.match(val):
+                coop_synced[key] = val
     return {
         "rfv": rfv,
         "extensions": extensions,
         "remotes": remotes,
         "branches": branches,
+        "coop_synced": coop_synced,
     }
 
 
@@ -737,7 +762,56 @@ def _build_safe_config(structure: dict) -> str:
         )
         if lines:
             out.append(f'[branch "{name}"]\n{lines}')
+    if structure.get("coop_synced"):
+        out.append(
+            "[edsl]\n"
+            + "".join(f"\t{k} = {v}\n" for k, v in structure["coop_synced"].items())
+        )
     return "".join(out)
+
+
+def _is_safe_timestamp(value: str) -> bool:
+    return len(value) <= 64 and bool(_SAFE_TIMESTAMP.match(value))
+
+
+def _local_config(path: Path, key: str) -> Optional[str]:
+    result = subprocess.run(
+        ["git", "-C", str(path), "config", "--local", "--get", key],
+        text=True,
+        capture_output=True,
+    )
+    return result.stdout.strip() or None if result.returncode == 0 else None
+
+
+def read_coop_synced_ts(path: Path) -> Optional[str]:
+    """Coop's update time at the last Coop sync of the checked-out history, or
+    None: nothing recorded, or recorded on a commit that HEAD does not contain
+    (see ``COOP_SYNCED_TS_KEY``)."""
+    commit = _local_config(path, COOP_SYNCED_COMMIT_KEY)
+    if not commit or not _COMMIT_ID.match(commit):
+        return None
+    reaches_head = subprocess.run(
+        ["git", "-C", str(path), "merge-base", "--is-ancestor", commit, "HEAD"],
+        capture_output=True,
+    )
+    if reaches_head.returncode != 0:
+        return None
+    return _local_config(path, COOP_SYNCED_TS_KEY)
+
+
+def write_coop_synced_ts(
+    path: Path, value: Any, *, error_cls: Type[Exception] = GitPackageError
+) -> bool:
+    """Record Coop's update time, and the HEAD it was synced on, in the
+    package's own git config, outside its history. Returns False, recording
+    nothing, for a value that would not survive reopening the package."""
+    value = str(value)
+    if not _is_safe_timestamp(value):
+        return False
+    commit = head_commit(path, error_cls=error_cls)
+    git(path, "config", "--local", COOP_SYNCED_TS_KEY, value, error_cls=error_cls)
+    git(path, "config", "--local", COOP_SYNCED_COMMIT_KEY, commit, error_cls=error_cls)
+    return True
 
 
 def _sanitize_package_git(worktree: Path) -> None:
