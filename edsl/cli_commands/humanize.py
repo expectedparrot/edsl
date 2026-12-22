@@ -864,7 +864,8 @@ def register(humanize: click.Group) -> None:
     @click.option("--fresh-state", is_flag=True, help="Delete this survey's local shared state before starting.")
     @click.option("--port", type=click.IntRange(0, 65535), default=0, help="Local port. Default picks a free port.")
     @click.option("--no-browser", is_flag=True, help="Print the URL without opening a browser.")
-    def humanize_serve_local(survey_path, schema_path, javascript_specs, optional_questions, output_dir, fresh_state, port, no_browser):
+    @click.option("--export-results", is_flag=True, help="Don't serve: build results.ep from the output folder's completed responses and exit.")
+    def humanize_serve_local(survey_path, schema_path, javascript_specs, optional_questions, output_dir, fresh_state, port, no_browser, export_results):
         """Run a human survey on this computer, with its scripts and shared state.
 
         Opens the survey in a local browser page that uses Expected Parrot's
@@ -881,6 +882,11 @@ def register(humanize: click.Group) -> None:
           ep humanize serve-local survey.ep --schema humanize.json
           ep humanize serve-local survey.ep --javascript game:question.ready=game.js --optional comments
           ep humanize serve-local survey.ep --schema humanize.json --fresh-state --output runs/pilot
+          ep humanize serve-local survey.ep --output runs/pilot --export-results
+
+        On Ctrl-C, completed responses are saved as Results in results.ep in the
+        output folder, with agent.response_uuid and the local shared-state
+        history, so 'ep results' commands (state, event-summary, sql) work on them.
         """
         import time
 
@@ -909,6 +915,13 @@ def register(humanize: click.Group) -> None:
                                    script_files=script_files)
         except (LocalRunError, ValueError) as exc:
             error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
+        if export_results:
+            try:
+                output({"results": run.save_results()})
+            except LocalRunError as exc:
+                error("NO_RESPONSES", str(exc),
+                      suggestion="Complete a response with 'ep humanize serve-local' first.", exit_code=EXIT_NOT_FOUND)
+            return
         try:
             from edsl.humanize_local.server import serve
 
@@ -917,13 +930,25 @@ def register(humanize: click.Group) -> None:
             error("RENDERER_UNAVAILABLE", f"Could not start the local survey: {exc}",
                   suggestion="The first run downloads Expected Parrot's respondent renderer; connect once, then it's cached.",
                   exit_code=EXIT_ERROR)
-        output({"url": server.url, **run.describe(), "stop": "Press Ctrl-C to stop."})
+        output({"url": server.url, **run.describe(),
+                "stop": "Press Ctrl-C to stop; completed responses are then saved to results.ep."})
         sys.stdout.flush()  # the command keeps running; callers read the URL now
+        import signal
+
+        def _stop(signum, frame):
+            raise KeyboardInterrupt
+
+        signal.signal(signal.SIGTERM, _stop)  # stop the same way as Ctrl-C
         try:
             while True:
                 time.sleep(3600)
         except KeyboardInterrupt:
             server.shutdown()
+            try:
+                saved = run.save_results()
+                click.echo(json.dumps({"status": "ok", "data": {"stopped": True, "results": saved}}, indent=2))
+            except LocalRunError:
+                click.echo(json.dumps({"status": "ok", "data": {"stopped": True, "results": None}}, indent=2))
 
     @humanize.command("preview")
     @click.option("--survey", "survey_path", required=True, type=click.Path(exists=True), help="Survey .ep, JSON, or package directory.")
