@@ -9,6 +9,7 @@ Each Markdown file is a complete playbook that can be read directly or published
 ### Design and pretest a study
 
 - [Pretest two messages before choosing copy](playbooks/message-copy-pretest.md)
+- [Test a job advertisement before posting it](playbooks/job-advertisement-testing.md)
 - [Screen product concepts](playbooks/concept-screening.md)
 - [Find where a survey breaks down](playbooks/instrument-pretest.md)
 - [Design a semi-structured interview](playbooks/interview-guide.md)
@@ -38,6 +39,7 @@ Each Markdown file is a complete playbook that can be read directly or published
 
 ### Collective choices and evidence reviews
 
+- [Prepare a meeting around the decision](playbooks/meeting-preparation.md)
 - [Design and compare a collective vote](playbooks/choosing-a-voting-rule.md)
 - [Assign participants to scarce places](playbooks/matching-with-preferences.md)
 - [Allocate assets or costs under a fairness criterion](playbooks/fair-division.md)
@@ -46,6 +48,7 @@ Each Markdown file is a complete playbook that can be read directly or published
 
 ### Explore products, conversations, and model behavior
 
+- [Practice a sales conversation with a simulated buyer](playbooks/sales-practice.md)
 - [Generate viable product configurations](playbooks/product-design-space.md)
 - [Compare outcomes of simulated conversations](playbooks/simulated-negotiations.md)
 - [Test mechanisms in a simulated social setting](playbooks/social-simulation.md)

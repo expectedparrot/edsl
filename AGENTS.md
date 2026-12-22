@@ -59,6 +59,7 @@ For a known operation, load its skill directly with `--reference SKILL.md`:
 | Task | Skill | Targeted help when needed |
 | --- | --- | --- |
 | Create or edit a survey | `edsl-surveys` | `ep surveys create --help` |
+| Pretest a questionnaire or assess reliability | `edsl-survey-pretesting` | `ep surveys pretest --help`, `ep results scale --help` |
 | Ask a model or run a saved job | `edsl-run` | `ep run --help` |
 | Import a respondent CSV | `edsl-agent-lists` | `ep agents create --help` |
 | Create a human survey link | `edsl-human-survey` | `ep humanize create --help` |

@@ -394,6 +394,11 @@ def _results_input(*, check_exists=True):
 
 
 def register(results_group: click.Group) -> None:
+    from .results_pretest import diagnostics, scale
+
+    results_group.add_command(diagnostics)
+    results_group.add_command(scale)
+
     from .results_rake import rake
 
     results_group.add_command(rake)
