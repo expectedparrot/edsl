@@ -215,6 +215,8 @@ callback = handler.create_callback(
 
 ### Notify the owner on every new response
 
+List the survey's callbacks before adding one, so the owner doesn't get the same email twice. A transcript or summary email already tells them about the response, so they don't need a separate alert.
+
 `create_owner_response_callback` emails the survey owner each time a response is submitted. This fires for **all** responses, including anonymous ones — not just respondents in the agent list.
 
 ```python
@@ -222,7 +224,7 @@ callback = handler.create_owner_response_callback(name="New response notificatio
 print(callback["callback_uuid"])
 ```
 
-Pass `summary=True` to add an AI summary of the response to the email:
+Pass `summary=True` to add an AI summary of the response to the email. Tell the owner that every summary uses their credits, and get a clear yes first:
 
 ```python
 callback = handler.create_owner_response_callback(
@@ -240,6 +242,8 @@ ep humanize callbacks create SURVEY_UUID --name "Response summary" \
 ```
 
 Summaries are off by default, and are available on owner emails for callbacks that fire when a response is submitted. Each summary uses credits from the survey owner's account. If the account is out of credits, the email is sent without a summary.
+
+After creating the callback, run `ep humanize callbacks get SURVEY_UUID CALLBACK_UUID` and check that the owner route has `config.summary.enabled` set to `true` before saying summaries are on.
 
 For a conditional owner alert, run `ep humanize callbacks create SURVEY_UUID --name "Urgent" --question priority --equals urgent`. This `human_survey.answer_matched` callback fires once per response, the first time the answer matches, even if the respondent never finishes. To check only the final answer at submission, add `--type human_survey.response_submitted`. Use `--contains` to match a member of a checkbox answer. The Python equivalent is `handler.create_answer_callback("Urgent", "priority", "urgent")`; for the submission check, call `handler.create_callback(..., callback_type="human_survey.response_submitted", answer_condition=AnswerCondition(question_name="priority", value="urgent"))`. Supply `--callback-url "$CALLBACK_URL"` (Python `callback_url=url`) to POST JSON to a public HTTPS endpoint. To also email the owner, include `--owner-email-template owner_answer_matched`.
 
@@ -266,7 +270,7 @@ callback = handler.create_transcript_callback(
 print(callback["callback_uuid"])
 ```
 
-Owner transcripts can also include an AI summary: pass `summary=True` with `recipient="owner"`.
+Owner transcripts can also include an AI summary: pass `summary=True` with `recipient="owner"`. Only do this if the owner has agreed to a summary, since asking for a transcript isn't asking for one.
 
 Toggle callbacks:
 
