@@ -476,6 +476,20 @@ def test_router_description_states_when_to_use_it():
         assert topic in router["description"]
 
 
+def test_router_copy_preserves_catalog_metadata(tmp_path):
+    import yaml
+
+    _install("--target", tmp_path, "--skill", "expectedparrot", "--executable", "/opt/ep/bin/ep")
+    installed = (tmp_path / "expectedparrot" / "SKILL.md").read_text(encoding="utf-8")
+    header = yaml.safe_load(installed.split("---", 2)[1])
+    catalog = CliRunner().invoke(skills_command, ["list", "--routing"])
+    skills = json.loads(catalog.stdout)["data"]["skills"]
+    router = next(skill for skill in skills if skill["name"] == "expectedparrot")
+    assert header["name"] == router["name"]
+    assert header["description"] == router["description"]
+    assert header["metadata"]["tags"] == router["tags"] == ["edsl", "harness", "routing"]
+
+
 def test_legacy_router_name_still_shows_the_router():
     result = CliRunner().invoke(skills_command, ["show", "edsl-harness", "--reference", "SKILL.md", "--json"])
 

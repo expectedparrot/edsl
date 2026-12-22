@@ -1,12 +1,13 @@
 ---
 name: expectedparrot
-description: "Expected Parrot (EDSL) for research with AI and human respondents. Use whenever the user wants to design, review, run or analyze a survey, questionnaire, poll, interview or experiment; simulate respondents, personas or AI agents; label, classify, code or rate text, images or other data with LLMs; compare models or LLM judges on a task; field a survey to people (links, Prolific); or work with EDSL objects or the ep CLI. Finds the version-matched guidance for the task."
-tags: [edsl, harness, routing]
+description: "Expected Parrot (EDSL). Use whenever asked to draft, review or field a survey or questionnaire, design an experiment with simulated respondents, or plan or run LLM tasks to label, classify or rate data or compare models. Includes Markdown drafts, skip logic and agreement between raters. Use for .ep files and the ep CLI. Skip routine CSV cleanup and summaries of existing responses unless the user is working with EDSL."
+metadata:
+  tags: [edsl, harness, routing]
 ---
 
 # Expected Parrot
 
-Use the EDSL Python library or `ep` CLI. Go directly to a known operation. For syntax use the command's `--help`. For an unfamiliar task or research method, use `ep search "short task description"` and follow a relevant `next_command` if useful. Use general terms because search can query hosted objects. For local guidance only, add `--kind skill --kind package`. Stay within the requested scope.
+Honor the requested tools and format. A questionnaire draft can stay in Markdown. Use the EDSL Python library or `ep` CLI for EDSL work. Go directly to a known operation. For syntax use the command's `--help`. For an unfamiliar task or research method, use `ep search "short task description"` and follow a relevant `next_command` if useful. Use general terms because search can query hosted objects. For local guidance only, add `--kind skill --kind package`. Stay within the requested scope.
 
 For common tasks, skip search. To read one overview, use `ep skills show NAME --reference SKILL.md`.
 
@@ -16,6 +17,8 @@ For common tasks, skip search. To read one overview, use `ep skills show NAME --
 | Audit a draft questionnaire in Markdown or text | `ep surveys review-draft DRAFT` |
 | Audit a saved `.ep` questionnaire and select edits | `ep surveys audit SURVEY`, then `edsl-surveys` |
 | Ask a model or run a saved job | `edsl-run` |
+| Simulate respondents with different traits | `edsl-agent-lists` |
+| Have LLMs classify or rate many items | `edsl-judgment-evaluations` |
 | Import a respondent CSV | `edsl-agent-lists` |
 | Create a human survey link | `edsl-human-survey` |
 | Print a survey or collect scanned responses | `edsl-human-survey-paper` |
