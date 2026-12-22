@@ -88,7 +88,7 @@ def _validate_humanize_schema(survey, schema: dict, survey_path: str, *, warning
         entries = schema.get("questions") if isinstance(schema, dict) else None
         for q in survey.questions:
             entry = entries.get(q.question_name) if isinstance(entries, dict) else None
-            interview_keys = {"interview_mode", "text_interview_config", "voice_interview_config"}
+            interview_keys = {"interview_mode", "interview_role", "text_interview_config", "voice_interview_config"}
             if q.question_type != "interview" and isinstance(entry, dict) and interview_keys.intersection(entry):
                 command = join(["ep", "surveys", "add-question", survey_path, "--replace",
                                 "--question-name", q.question_name, "--question-type", "interview",
@@ -916,6 +916,7 @@ def register(humanize: click.Group) -> None:
     @click.option("--comment", "comment_specs", multiple=True, help="QUESTION=LABEL comment field. Repeat for multiple questions.")
     @click.option("--select-exact-answer", "exact_answer_specs", multiple=True, help="QUESTION=ANSWER multiple-choice attention check.")
     @click.option("--interview-mode", "interview_mode_specs", multiple=True, help="QUESTION=text|voice|both.")
+    @click.option("--interview-role", "interview_role_specs", multiple=True, help="QUESTION=interviewer|interviewee. The AI asks or answers questions.")
     @click.option("--text-language", "text_language_specs", multiple=True, help="QUESTION=LANGUAGE for typed interviews. Use with --voice-language for both modes.")
     @click.option("--voice-language", "voice_language_specs", multiple=True, help="QUESTION=LANGUAGE for voice interviews.")
     @click.option("--interviewer-name", "interviewer_name_specs", multiple=True, help="QUESTION=NAME for text interviews.")
@@ -976,6 +977,7 @@ def register(humanize: click.Group) -> None:
         comment_specs,
         exact_answer_specs,
         interview_mode_specs,
+        interview_role_specs,
         voice_language_specs,
         text_language_specs,
         interviewer_name_specs,
@@ -1035,6 +1037,7 @@ def register(humanize: click.Group) -> None:
                 comment_specs=comment_specs,
                 exact_answer_specs=exact_answer_specs,
                 interview_mode_specs=interview_mode_specs,
+                interview_role_specs=interview_role_specs,
                 voice_language_specs=voice_language_specs,
                 text_language_specs=text_language_specs,
                 interviewer_name_specs=interviewer_name_specs,
@@ -2188,6 +2191,7 @@ def register(humanize: click.Group) -> None:
     @click.option("--comment", "comment_specs", multiple=True, help="QUESTION=LABEL comment field. Repeat for multiple questions.")
     @click.option("--select-exact-answer", "exact_answer_specs", multiple=True, help="QUESTION=ANSWER multiple-choice attention check.")
     @click.option("--interview-mode", "interview_mode_specs", multiple=True, help="QUESTION=text|voice|both.")
+    @click.option("--interview-role", "interview_role_specs", multiple=True, help="QUESTION=interviewer|interviewee. The AI asks or answers questions.")
     @click.option("--text-language", "text_language_specs", multiple=True, help="QUESTION=LANGUAGE for typed interviews. Use with --voice-language for both modes.")
     @click.option("--voice-language", "voice_language_specs", multiple=True, help="QUESTION=LANGUAGE for voice interviews.")
     @click.option("--interviewer-name", "interviewer_name_specs", multiple=True, help="QUESTION=NAME for text interviews.")
@@ -2220,6 +2224,7 @@ def register(humanize: click.Group) -> None:
         comment_specs,
         exact_answer_specs,
         interview_mode_specs,
+        interview_role_specs,
         voice_language_specs,
         text_language_specs,
         interviewer_name_specs,
@@ -2259,6 +2264,7 @@ def register(humanize: click.Group) -> None:
             comment_specs,
             exact_answer_specs,
             interview_mode_specs,
+            interview_role_specs,
             voice_language_specs,
             text_language_specs,
             interviewer_name_specs,
@@ -2313,6 +2319,7 @@ def register(humanize: click.Group) -> None:
                 comment_specs=comment_specs,
                 exact_answer_specs=exact_answer_specs,
                 interview_mode_specs=interview_mode_specs,
+                interview_role_specs=interview_role_specs,
                 voice_language_specs=voice_language_specs,
                 text_language_specs=text_language_specs,
                 interviewer_name_specs=interviewer_name_specs,
@@ -3527,6 +3534,7 @@ def register(humanize: click.Group) -> None:
         comment_specs,
         exact_answer_specs,
         interview_mode_specs,
+        interview_role_specs,
         voice_language_specs,
         text_language_specs,
         interviewer_name_specs,
@@ -3559,6 +3567,7 @@ def register(humanize: click.Group) -> None:
             comment_specs,
             exact_answer_specs,
             interview_mode_specs,
+            interview_role_specs,
             voice_language_specs,
             text_language_specs,
             interviewer_name_specs,
@@ -3612,6 +3621,11 @@ def register(humanize: click.Group) -> None:
             if mode not in {"text", "voice", "both"}:
                 _humanize_usage_error("--interview-mode values must be text, voice, or both.")
             _question_entry(questions, question_name)["interview_mode"] = mode
+
+        for question_name, role in _parse_key_value_specs(interview_role_specs, "--interview-role"):
+            if role not in ("interviewer", "interviewee"):
+                _humanize_usage_error("--interview-role values must be interviewer or interviewee.")
+            _question_entry(questions, question_name)["interview_role"] = role
 
         for question_name, language in _parse_key_value_specs(voice_language_specs, "--voice-language"):
             entry = _question_entry(questions, question_name)
