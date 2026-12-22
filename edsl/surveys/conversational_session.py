@@ -295,7 +295,18 @@ class ConversationalSession:
         missing = q.parameters.difference(accepted)
         if missing:
             raise ValueError(f"{name} needs missing values: {sorted(missing)}")
-        return q.render({key: {"answer": e.value} for key, e in accepted.items()})
+        context = {key: {"answer": e.value} for key, e in accepted.items()}
+        if isinstance(getattr(q, "question_options", None), dict):
+            from ..invigilators.question_option_processor import QuestionOptionProcessor
+            from ..questions.question_base import QuestionBase
+
+            # Resolve the original "from" template before reconstructing the
+            # question. A rendered string in its place is no longer a template.
+            data = q.render(context, return_dict=True)
+            options = QuestionOptionProcessor({}, context)
+            data["question_options"] = options.get_question_options(q.data)
+            return QuestionBase.from_dict(data)
+        return q.render(context)
 
     def _guide(self):
         guide = {"current": _spec(self._render(self._current, self._accepted))}
@@ -445,10 +456,8 @@ class ConversationalSession:
         changes, rejected = self._claims(
             proposals, set(candidates).union(self._recent()), text
         )
-        if infer:
-            self._check_corrections(text, proposals, changes, rejected)
         accepted, pending, current, added, invalidated = self._advance(
-            changes, rejected
+            changes, rejected, text if infer else None
         )
         # A correction can make previously skipped questions reachable. Only
         # now may we use THIS reply for those items. Never replay the old branch.
@@ -510,38 +519,27 @@ class ConversationalSession:
                 deepcopy(proposal["value"]), quote, len(self._turns) + 1
             )
 
-        # A malformed correction must never erase a valid branch.
-        for name in self._accepted.keys() & changes.keys():
-            claim = changes[name]
-            try:
-                _check_value(
-                    self._render(name, self._accepted), claim.value, claim.quote
-                )
-            except (QuestionAnswerValidationError, ValidationError, ValueError):
-                del changes[name]
-                rejected[name] = "invalid_answer"
-
         return changes, rejected
 
-    def _check_corrections(self, text, proposals, changes, rejected):
-        """Ask once for narrower evidence when a correction quotes both numbers.
-
-        Do not silently finalize an earlier answer that the respondent may have
-        corrected. The second pass cannot propose a different replacement.
-        """
-        for name in self._accepted.keys() & rejected.keys():
-            if rejected[name] != "invalid_answer" or self._questions[
-                name
-            ].question_type not in {"numerical", "linear_scale"}:
-                continue
-            value = proposals[name]["value"]
-            if value == self._accepted[name].value:
-                continue
+    def _validate_claim(self, q, claim, text):
+        """Validate against the route so far, retrying ambiguous numeric corrections once."""
+        try:
+            value = _check_value(q, claim.value, claim.quote)
+        except (QuestionAnswerValidationError, ValidationError, ValueError):
+            name = q.question_name
+            if (
+                text is None
+                or name not in self._accepted
+                or claim.value == self._accepted[name].value
+                or q.question_type not in {"numerical", "linear_scale"}
+            ):
+                return None
+            # Narrow the evidence without permitting a different replacement.
             prompt = json.dumps(
                 {
-                    "question": _spec(self._render(name, self._accepted)),
+                    "question": _spec(q),
                     "previous": self._accepted[name].value,
-                    "proposed": value,
+                    "proposed": claim.value,
                     "utterance": text,
                 }
             )
@@ -553,17 +551,18 @@ class ConversationalSession:
                 prompt,
             ).strip()
             fixed, _ = self._claims(
-                {name: {"value": value, "quote": quote}}, {name}, text
+                {name: {"value": claim.value, "quote": quote}}, {name}, text
             )
             if name in fixed:
-                changes.update(fixed)
-                del rejected[name]
-            else:
-                raise ValueError(
-                    f"Cannot verify correction to {name!r}. Clarify before advancing."
-                )
+                verified = self._validate_claim(q, fixed[name], None)
+                if verified is not None:
+                    return verified
+            raise ValueError(
+                f"Cannot verify correction to {name!r}. Clarify before advancing."
+            ) from None
+        return Evidence(value, claim.quote, claim.turn)
 
-    def _advance(self, changes, rejected):
+    def _advance(self, changes, rejected, text):
         """Stage route changes so a rendering or routing error leaves the session intact."""
         accepted = self._accepted.copy()
         pending = self._pending.copy()
@@ -574,9 +573,19 @@ class ConversationalSession:
         for index, (name, prior) in enumerate(self._accepted.items()):
             if name not in changes:
                 continue
-            if changes[name].value == prior.value:
+            # Only the first correction can be checked against the old route.
+            # Validate later claims in _consume after rebuilding their context.
+            checked = self._validate_claim(
+                self._render(name, accepted), changes[name], text
+            )
+            if checked is None:
+                rejected[name] = "invalid_answer"
                 del changes[name]
                 continue
+            if checked.value == prior.value:
+                del changes[name]
+                continue
+            changes[name] = checked
             invalidated = list(accepted)[index:]
             for key in invalidated:
                 del accepted[key]
@@ -593,22 +602,21 @@ class ConversationalSession:
                     rejected[name] = "requires_separate_turn"
         pending.update(changes)
         added = []
-        current = self._consume(accepted, pending, current, added, rejected)
+        current = self._consume(accepted, pending, current, added, rejected, text)
         return accepted, pending, current, added, invalidated
 
-    def _consume(self, accepted, pending, current, added, rejected):
+    def _consume(self, accepted, pending, current, added, rejected, text=None):
         env = {f"{key}.answer": e.value for key, e in accepted.items()}
         while current in pending:
             claim = pending.pop(current)
             q = self._render(current, accepted)
-            try:
-                value = _check_value(q, claim.value, claim.quote)
-            except (QuestionAnswerValidationError, ValidationError, ValueError):
+            checked = self._validate_claim(q, claim, text)
+            if checked is None:
                 rejected[current] = "invalid_answer"
                 break
-            accepted[current] = Evidence(value, claim.quote, claim.turn)
+            accepted[current] = checked
             added.append(current)
-            env[f"{current}.answer"] = value
+            env[f"{current}.answer"] = checked.value
             current = self._route.next(current, env)
 
         # Drop evidence crossed by a jump, skip or stop. Later answers remain
@@ -629,7 +637,13 @@ class ConversationalSession:
         if not self.complete:
             raise ValueError("Cannot export an incomplete interview")
         entries = {
-            name: {"answer": e.value, "comment": e.quote}
+            name: {
+                "answer": e.value,
+                "comment": e.quote,
+                "question_options": getattr(
+                    self._render(name, self._accepted), "question_options", None
+                ),
+            }
             for name, e in self._accepted.items()
         }
         results = Results.from_human_responses(

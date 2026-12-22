@@ -529,3 +529,70 @@ def test_interviewer_only_respects_verbatim_and_explicit_proposals():
     assert s.next_question() == "Where do you work?"
     with pytest.raises(ValueError, match="explicit proposals"):
         s.process_utterance("Acme")
+
+
+@pytest.mark.parametrize("infer", [True, False])
+def test_corrections_use_revised_bounds_in_route_order(infer):
+    survey = Survey(
+        [
+            QuestionNumerical(
+                question_name="budget", question_text="Budget?", min_value=0
+            ),
+            QuestionNumerical(
+                question_name="spend",
+                question_text="Spent?",
+                max_value="{{ budget.answer }}",
+            ),
+            QuestionFreeText(question_name="note", question_text="Anything else?"),
+        ]
+    )
+    changes = {"spend": proposal(15), "budget": proposal(20)}
+    replies = iter([json.dumps(changes)])
+    s = survey.conversational_session(model=lambda *_: next(replies))
+    s.process_utterance(
+        "10 and 8", proposals={"budget": proposal(10), "spend": proposal(8)}
+    )
+    turn = s.process_utterance(
+        "Actually 20 and 15", proposals=None if infer else changes
+    )
+    assert turn.rejected == {}
+    assert s.answers == {"budget": 20, "spend": 15}
+    assert s.current_name == "note"
+    turn = s.process_utterance(
+        "Actually 10 and 12", proposals={"budget": proposal(10), "spend": proposal(12)}
+    )
+    assert turn.rejected == {"spend": "invalid_answer"}
+    assert s.answers == {"budget": 10}
+    assert s.current_name == "spend"
+
+
+def test_piped_choices_and_results_retain_displayed_options():
+    survey = Survey(
+        [
+            QuestionCheckBox(
+                question_name="colors",
+                question_text="Which colors?",
+                question_options=["Red", "Blue", "Green"],
+            ),
+            QuestionMultipleChoice(
+                question_name="best",
+                question_text="Which one?",
+                question_options={
+                    "from": "{{ colors.answer }}",
+                    "add": ["Blue", "Other"],
+                },
+            ),
+        ]
+    )
+    s = survey.conversational_session()
+    s.process_utterance(
+        "Red and Blue", proposals={"colors": proposal(["Red", "Blue"], "Red and Blue")}
+    )
+    assert '"question_options": ["Red", "Blue", "Other"]' in s.next_instructions()
+    turn = s.process_utterance("Green", proposals={"best": proposal("Green")})
+    assert turn.rejected == {"best": "invalid_answer"}
+    s.process_utterance("Other", proposals={"best": proposal("Other")})
+    row = s.to_results()[0]
+    assert row.get_question_options("colors") == ["Red", "Blue", "Green"]
+    assert row.get_question_options("best") == ["Red", "Blue", "Other"]
+    assert isinstance(survey.questions[1].question_options, dict)
