@@ -273,21 +273,6 @@
     "installed_next_command": "mcda next"
   },
   {
-    "name": "Messick",
-    "description": "Pretest and validate a survey instrument. Track the construct each question should measure, revise items, and record the evidence supporting each version and its intended use.",
-    "methods": [
-      "survey validation",
-      "psychometrics",
-      "instrument validation",
-      "questionnaire pretesting"
-    ],
-    "repository": "https://github.com/expectedparrot/messick",
-    "readme_url": "https://raw.githubusercontent.com/expectedparrot/messick/HEAD/README.md",
-    "guide_url": "https://raw.githubusercontent.com/expectedparrot/messick/HEAD/README.md",
-    "installed_guide_command": "messick guide",
-    "installed_next_command": "messick next"
-  },
-  {
     "name": "Niles",
     "description": "Maintain contact records, interaction notes and follow-up tasks for a team. Connect intake surveys to relationship histories and review proposed updates before applying them.",
     "methods": [
