@@ -683,7 +683,21 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         return json.loads(info_path.read_text(encoding="utf-8"))
 
     def _write_coop_info(self, coop_info: Mapping[str, Any]) -> None:
-        self._coop_info_path().write_text(
+        """Every EDSL write of coop_info.json goes through here, and each one
+        drops the recorded sync time: the new file carries the time that
+        counts. The record's SHA-256 would not notice a rewrite that comes out
+        byte for byte the same."""
+        info_path = self._coop_info_path()
+        sync_file = self._bound_worktree_path() / _COOP_SYNC_FILE
+        try:
+            sync_file.unlink()
+        except (FileNotFoundError, NotADirectoryError):
+            pass  # no record
+        except OSError:
+            # Not removable: a record that holds no time does not count. If
+            # this fails too, coop_info.json is not written.
+            sync_file.write_text("{}\n", encoding="utf-8")
+        info_path.write_text(
             json.dumps(dict(coop_info), indent=2, sort_keys=True) + "\n",
             encoding="utf-8",
         )
@@ -758,7 +772,8 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
                 key in remote_info and remote_info[key] != coop_info.get(key)
                 for key in _COOP_IDENTITY_KEYS
             )
-            and self._committed_object_equals(loaded)
+            and self._checkout_is_clean()
+            and self._committed_object_equals(loaded, merged_info)
             and self._record_coop_sync_time(remote_updated)
         ):
             # As on main, the in-memory object becomes Coop's: it may be a
@@ -766,26 +781,38 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             self._spec.refresh(self._instance, loaded)
             return None
         self._spec.refresh(self._instance, loaded)
-        # This sync commits its time, which replaces a recorded one. The record
-        # would still count if coop_info.json came out byte for byte the same.
-        try:
-            (self._bound_worktree_path() / _COOP_SYNC_FILE).unlink(missing_ok=True)
-        except OSError:
-            pass
+        # This commit carries the time; writing coop_info.json drops the record.
         return self._save_overwriting_package(
             self.path,
             message=message or f"Coop sync {self._spec.object_type}",
             coop_info=merged_info,
         )
 
-    def _committed_object_equals(self, other) -> bool:
+    def _checkout_is_clean(self) -> bool:
+        """Whether the real checkout has nothing to commit, as ``ensure_clean``
+        asks it. A sync commit stages whatever the checkout holds, so it leaves
+        a dirty one clean (a file committed as executable loses that bit when
+        the .ep is unzipped); the comparison never looks at the real checkout,
+        so a dirty one takes the commit. Any failure answers False."""
+        try:
+            return not gitpkg.status_lines(
+                self._bound_worktree_path(), error_cls=self._spec.error_cls
+            )
+        except Exception:
+            return False
+
+    def _committed_object_equals(
+        self, other, coop_info: Optional[Mapping[str, Any]] = None
+    ) -> bool:
         """Whether a sync commit of ``other`` would hold nothing but the time.
 
         Git answers, so staging applies line endings and attributes as it would
         for that commit. The files committed at HEAD are checked out, through a
         temporary index, into a scratch folder with the package's directory
         name (a writer may put that name in a file); ``other`` is written over
-        them as a sync writes it into the checkout; everything is staged in the
+        them as a sync writes it into the checkout, then ``coop_info`` (the
+        package's info merged with Coop's) and, from it, the manifest's
+        ``object_uuid``, which a sync repairs; everything is staged in the
         temporary index, which is compared with HEAD. ``coop_info.json``, a
         generated ``README.md`` (it names the checkout's directory, new on
         every unpack) and the manifest's ``edsl_version`` do not count.
@@ -828,6 +855,14 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
                 git("read-tree", "HEAD")
                 git("checkout-index", "-a")
                 self._spec.write(package, other)
+                # As the sync commit does next: a manifest object_uuid that
+                # disagrees with Coop's uuid is repaired, and so is a difference.
+                if coop_info is not None:
+                    (package / "coop_info.json").write_text(
+                        json.dumps(dict(coop_info), indent=2, sort_keys=True) + "\n",
+                        encoding="utf-8",
+                    )
+                gitpkg.record_object_uuid(package)
                 git("add", "-A", "-f", "--", ".")
                 changed = git(
                     "diff-index", "--cached", "--no-renames", "--name-only", "-z", "HEAD"

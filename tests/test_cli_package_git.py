@@ -696,8 +696,11 @@ def test_sync_commits_as_before_when_the_time_cannot_be_recorded(
     assert _committed_coop_info(worktree)["last_updated_ts"] == "T1"
 
 
+# "T0": the explicit pull rewrites coop_info.json byte for byte as it was when
+# the time was recorded, so the record's SHA-256 still matches.
+@pytest.mark.parametrize("staging_ts", ["T2", "T0"])
 def test_the_recorded_time_does_not_count_once_coop_info_is_rewritten(
-    tmp_path, coop, monkeypatch
+    tmp_path, coop, monkeypatch, staging_ts
 ):
     production = Survey.example()
     staging = Survey.example()
@@ -705,9 +708,12 @@ def test_the_recorded_time_does_not_count_once_coop_info_is_rewritten(
     survey = Survey.example()
     # No git remote.
     _bound_to_coop(
-        survey, tmp_path / "survey.ep", {"uuid": "u-1", "owner_username": "tester"}
+        survey,
+        tmp_path / "survey.ep",
+        {"uuid": "u-1", "owner_username": "tester", "last_updated_ts": "T0"},
     )
     worktree = survey.git.worktree_path
+    bound_info = (worktree / "coop_info.json").read_bytes()
 
     # 1. Production holds the same survey: no commit, T1 recorded privately.
     _coop_serves(monkeypatch, coop, Survey, production, "T1")
@@ -715,9 +721,13 @@ def test_the_recorded_time_does_not_count_once_coop_info_is_rewritten(
     assert _sync_record(worktree) == {"last_updated_ts": "T1"}
 
     # 2. An explicit pull of the same uuid from staging commits its survey.
-    _coop_serves(monkeypatch, coop, Survey, staging, "T2")
+    _coop_serves(monkeypatch, coop, Survey, staging, staging_ts)
     survey.git.coop_pull(expected_parrot_url="https://staging.example")
-    assert _committed_coop_info(worktree)["last_updated_ts"] == "T2"
+    assert _committed_coop_info(worktree)["last_updated_ts"] == staging_ts
+    assert ((worktree / "coop_info.json").read_bytes() == bound_info) == (
+        staging_ts == "T0"
+    )
+    assert not (worktree / SYNC_FILE).exists()
     assert _sync_record(worktree) is None and survey.git._read_coop_sync_time() is None
     assert Survey.git.load(tmp_path / "survey.ep", sync_coop=False) == staging
 
@@ -730,6 +740,102 @@ def test_the_recorded_time_does_not_count_once_coop_info_is_rewritten(
     assert gitpkg.head_commit(worktree) != head
     assert _committed_coop_info(worktree)["last_updated_ts"] == "T1"
     assert Survey.git.load(tmp_path / "survey.ep", sync_coop=False) == production
+
+
+def test_a_sync_file_that_cannot_be_removed_is_emptied_or_the_write_fails(
+    tmp_path, coop, git_host, monkeypatch
+):
+    survey, _, _ = _synced_object(tmp_path, coop, git_host, monkeypatch)
+    assert survey.git._coop_pull_if_remote_updated() is None
+    worktree = survey.git.worktree_path
+    sync_file = worktree / SYNC_FILE
+    info = json.loads((worktree / "coop_info.json").read_text())
+    unlink = Path.unlink
+
+    def no_unlink(self, *args, **kwargs):
+        if self == sync_file:
+            raise PermissionError("cannot remove")
+        return unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", no_unlink)
+
+    survey.git._write_coop_info(info)  # the same bytes
+
+    assert sync_file.read_text() == "{}\n"
+    assert survey.git._read_coop_sync_time() is None
+
+    write_text = Path.write_text
+
+    def no_write(self, *args, **kwargs):
+        if self == sync_file:
+            raise PermissionError("cannot write")
+        return write_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", no_write)
+    with pytest.raises(PermissionError):
+        survey.git._write_coop_info({**info, "description": "not written"})
+    assert json.loads((worktree / "coop_info.json").read_text()) == info
+
+
+def test_sync_repairs_a_manifest_object_uuid_that_differs_from_coops(
+    tmp_path, coop, git_host, monkeypatch
+):
+    survey, downloads, object_uuid = _synced_object(tmp_path, coop, git_host, monkeypatch)
+    worktree = survey.git.worktree_path
+    head = survey.git.commit
+
+    # The manifest already names Coop's uuid: no commit.
+    assert survey.git._coop_pull_if_remote_updated() is None
+    assert gitpkg.head_commit(worktree) == head
+    assert gitpkg.read_json_at_ref(worktree, "manifest.json", "HEAD")["object_uuid"] == object_uuid
+
+    # As cloned by an older EDSL: a locally generated uuid in the manifest.
+    manifest = json.loads((worktree / "manifest.json").read_text())
+    manifest["object_uuid"] = str(uuid.uuid4())
+    (worktree / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    gitpkg.git(worktree, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-am", "older clone")
+    count = _commit_count(worktree)
+    coop["last_updated_ts"] = "T2"
+
+    info = survey.git._coop_pull_if_remote_updated()
+
+    # main's path: one commit, which holds the repaired uuid and the time.
+    assert len(downloads) == 2 and info["status"] == "ok"
+    assert _commit_count(worktree) == count + 1
+    assert gitpkg.read_json_at_ref(worktree, "manifest.json", "HEAD")["object_uuid"] == object_uuid
+    assert _committed_coop_info(worktree)["last_updated_ts"] == "T2"
+    assert _sync_record(worktree) is None and gitpkg.status_lines(worktree) == []
+
+
+def test_sync_commits_when_the_checkout_is_dirty_so_the_next_save_works(
+    tmp_path, coop, git_host, monkeypatch
+):
+    package_path, _, _ = _pushed_package(tmp_path, coop, git_host)
+    survey = Survey.git.load(package_path, sync_coop=False)
+    worktree = survey.git.worktree_path
+    # A file committed as executable. Unzipping the .ep drops the bit, so the
+    # reopened checkout is dirty before anything is done to it.
+    gitpkg.git(worktree, "config", "core.filemode", "true")
+    (worktree / "manifest.json").chmod(0o755)
+    gitpkg.git(worktree, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-am", "executable")
+    assert gitpkg.git(worktree, "ls-tree", "HEAD", "manifest.json", capture=True).startswith("100755")
+    survey.git._pack_archive()
+    survey = Survey.git.load(package_path, sync_coop=False)
+    worktree = survey.git.worktree_path
+    assert gitpkg.status_lines(worktree) == ["M manifest.json"]
+    head = gitpkg.head_commit(worktree)
+    downloads = _coop_serves(monkeypatch, coop, Survey, Survey.example(), "T1")
+
+    info = survey.git._coop_pull_if_remote_updated()
+
+    # main's path, though Coop's object is the committed one: its commit
+    # leaves the checkout clean, and the time is in coop_info.json.
+    assert len(downloads) == 1 and info["status"] == "ok"
+    assert gitpkg.head_commit(worktree) != head and gitpkg.status_lines(worktree) == []
+    assert _committed_coop_info(worktree)["last_updated_ts"] == "T1"
+    assert _sync_record(worktree) is None
+    survey.name = "edited after the sync"
+    assert survey.git.save(message="my edit", sync_coop=False)["status"] == "ok"
 
 
 def test_the_recorded_time_does_not_count_once_git_replaces_coop_info(
