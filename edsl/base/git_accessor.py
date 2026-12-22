@@ -11,6 +11,7 @@ import weakref
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Type
+from urllib.parse import urlsplit
 
 from edsl.base import git_package as gitpkg
 
@@ -72,8 +73,56 @@ _COOP_IDENTITY_KEYS = (
 
 # What binds coop_info.json to one Coop object and its tracked time: the names
 # the object is fetched by (``url`` and ``alias_url`` hold the server) and the
-# time. The sync record counts only for the values it was recorded against.
+# time. The sync record counts only for what these mean (``_coop_binding``).
 _COOP_BINDING_KEYS = ("uuid", "url", "alias_url", "last_updated_ts")
+
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _url_server_and_path(value: Any) -> tuple[Any, str | None]:
+    """The server a URL points at, ``[scheme, host, port]`` with the host
+    lower-cased and a default port left out, and its path without trailing
+    slashes. A value with no host is its stripped text, with no path."""
+    text = str(value).strip()
+    try:
+        parts = urlsplit(text)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        return text, None
+    if not host:
+        return text, None
+    scheme = parts.scheme.lower()
+    if port == _DEFAULT_PORTS.get(scheme):
+        port = None
+    return [scheme, host.rstrip("."), port], parts.path.rstrip("/")
+
+
+def _coop_binding(info: Mapping[str, Any]) -> dict:
+    """What coop_info.json's binding fields mean, however they are spelled.
+
+    The ``uuid`` and ``last_updated_ts`` as they are; of ``url`` and
+    ``alias_url``, only the server. The uuid names the object, so a URL's path
+    counts only when it is what the object is fetched by
+    (``_coop_identifier``): ``url``'s when there is no uuid, ``alias_url``'s
+    when there is neither. A null time is an absent one; a uuid or URL that is
+    null or empty is an absent one, as it is to ``_coop_identifier``.
+    """
+    binding: dict = {}
+    if info.get("last_updated_ts") is not None:
+        binding["last_updated_ts"] = info["last_updated_ts"]
+    if info.get("uuid"):
+        binding["uuid"] = info["uuid"]
+    fetched_by_path = "uuid" not in binding
+    for key in ("url", "alias_url"):
+        if not info.get(key):
+            continue
+        server, path = _url_server_and_path(info[key])
+        binding[key] = {"server": server}
+        if fetched_by_path:
+            if path is not None:
+                binding[key]["path"] = path
+            fetched_by_path = False
+    return binding
 
 
 class GitPushError(RuntimeError):
@@ -152,8 +201,9 @@ class GitBackedClassAccessor:
 
     def load(self, path, ref: str = "HEAD", sync_coop: bool = True):
         """Load a package at ``ref``. At HEAD with ``sync_coop``, a newer Coop
-        version is fetched and committed; git pull and clone must load without
-        that commit, or the local history would no longer fast-forward."""
+        version is fetched, and committed only when its content differs from
+        the committed one; git pull and clone must load without that commit,
+        or the local history would no longer fast-forward."""
         path = self._spec.normalize_path(path, for_load=True)
         gitpkg.ensure_git_available()
         worktree = self._open_worktree(path)
@@ -910,21 +960,18 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
 
     def _coop_info_sha256(self) -> str:
         """SHA-256 of what binds coop_info.json to a Coop object and its
-        tracked time (``_COOP_BINDING_KEYS``), as canonical JSON text: neither
-        reformatting the file nor changing another field (``git_remote_url``)
-        changes it. A key that is null is a key that is absent: Coop gives
-        ``"alias_url": null`` for an object with no alias. Of the file's bytes
-        if it is not a JSON object."""
+        tracked time (``_coop_binding``), as canonical JSON text: neither
+        reformatting the file, nor changing another field (``git_remote_url``),
+        nor spelling a URL another way (a trailing slash) changes it. A key
+        that is null is a key that is absent: Coop gives ``"alias_url": null``
+        for an object with no alias. Of the file's bytes if it is not a JSON
+        object."""
         data = self._coop_info_path().read_bytes()
         try:
             info = json.loads(data)
             if isinstance(info, dict):
                 data = json.dumps(
-                    {
-                        key: info[key]
-                        for key in _COOP_BINDING_KEYS
-                        if info.get(key) is not None
-                    },
+                    _coop_binding(info),
                     sort_keys=True,
                     separators=(",", ":"),
                 ).encode("utf-8")

@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import uuid
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 from click.testing import CliRunner
@@ -309,12 +310,28 @@ def _sync_record(worktree: Path):
     if not info.exists():
         return None
     values = json.loads(info.read_bytes())
-    # A null key is an absent one.
-    binding = {
-        key: values[key]
-        for key in ("uuid", "url", "alias_url", "last_updated_ts")
-        if values.get(key) is not None
-    }
+    # A null key is an absent one. A URL counts for its server; its path
+    # counts only when the object is fetched by it (no uuid; for alias_url,
+    # no url either).
+    binding = {}
+    if values.get("last_updated_ts") is not None:
+        binding["last_updated_ts"] = values["last_updated_ts"]
+    if values.get("uuid"):
+        binding["uuid"] = values["uuid"]
+    by_path = "uuid" not in binding
+    for key in ("url", "alias_url"):
+        if not values.get(key):
+            continue
+        text = str(values[key]).strip()
+        parts = urlsplit(text)
+        if parts.hostname:
+            port = None if parts.port == {"http": 80, "https": 443}.get(parts.scheme.lower()) else parts.port
+            binding[key] = {"server": [parts.scheme.lower(), parts.hostname.rstrip("."), port]}
+            if by_path:
+                binding[key]["path"] = parts.path.rstrip("/")
+        else:
+            binding[key] = {"server": text}
+        by_path = False
     canonical = json.dumps(binding, sort_keys=True, separators=(",", ":"))
     if record["coop_info_sha256"] != hashlib.sha256(canonical.encode()).hexdigest():
         return None
@@ -903,6 +920,80 @@ def test_the_recorded_time_still_counts_once_a_null_alias_url_is_removed(
     # An alias that is given still retires the record.
     info_file.write_text(json.dumps({**without, "alias_url": "https://ep.example/tester/renamed"}))
     assert _sync_record(worktree) is None and survey.git._read_coop_sync_time() is None
+
+
+def test_the_recorded_time_still_counts_once_the_url_is_spelled_another_way(
+    tmp_path, coop, git_host, monkeypatch
+):
+    survey, downloads, object_uuid = _synced_object(tmp_path, coop, git_host, monkeypatch)
+    worktree = survey.git.worktree_path
+    commit = ("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-am")
+    info_file = worktree / "coop_info.json"
+
+    def write(values):
+        info_file.write_text(json.dumps(values, indent=2, sort_keys=True) + "\n")
+
+    url = f"https://ep.example/content/{object_uuid}"
+    tracked = {**json.loads(info_file.read_bytes()), "url": url}
+    write(tracked)
+    gitpkg.git(worktree, *commit, "as Coop gives it")
+    assert survey.git._coop_pull_if_remote_updated() is None
+    assert len(downloads) == 1 and survey.git._read_coop_sync_time() == "T1"
+
+    # Someone adds a trailing slash to the URL and commits: Coop resolves it
+    # to the same object.
+    write({**tracked, "url": url + "/"})
+    gitpkg.git(worktree, *commit, "a trailing slash")
+
+    # Coop's time has not moved: the save downloads nothing, so the unsaved
+    # edit in memory is the one committed.
+    survey.name = "unsaved edit"
+    info = survey.git.save(message="my edit")
+
+    assert len(downloads) == 1 and survey.name == "unsaved edit"
+    assert info["status"] == "ok"
+    assert Survey.git._spec.read(worktree, "HEAD").name == "unsaved edit"
+    assert _sync_record(worktree) == {"last_updated_ts": "T1"}
+
+    # Other spellings of the same server, and of the object the uuid names.
+    for same in (
+        f"HTTPS://EP.Example:443/content/{object_uuid}",
+        f" https://ep.example/content/{object_uuid}?utm=1 ",
+        "https://ep.example/content/tester/an-alias",
+    ):
+        write({**tracked, "url": same})
+        assert survey.git._read_coop_sync_time() == "T1", same
+        write({**tracked, "alias_url": same})
+        recorded = survey.git._coop_info_sha256()
+        write({**tracked, "alias_url": same.strip().replace("an-alias", "renamed")})
+        assert survey.git._coop_info_sha256() == recorded, same
+
+    # A URL on a different server still retires the record.
+    for other in (
+        f"https://other.example/content/{object_uuid}",
+        f"http://ep.example/content/{object_uuid}",
+        f"https://ep.example:8443/content/{object_uuid}",
+        f"ep.example/content/{object_uuid}",
+    ):
+        write({**tracked, "url": other})
+        assert _sync_record(worktree) is None and survey.git._read_coop_sync_time() is None, other
+
+    # With no uuid the object is fetched by the URL's path, which then counts
+    # (but for a trailing slash); with no url either, by the alias's.
+    def sha(**values):
+        write({"last_updated_ts": "T1", **values})
+        return survey.git._coop_info_sha256()
+
+    alias = "https://ep.example/content/tester/an-alias"
+    assert sha(url=url) == sha(url=url + "/") == sha(url=url, uuid=None) == sha(url=url, uuid="")
+    assert sha(url=url) != sha(url=url.replace(object_uuid, str(uuid.uuid4())))
+    assert sha(url=url, alias_url=alias) == sha(url=url, alias_url=alias + "-renamed")
+    assert sha(alias_url=alias) == sha(alias_url=alias + "/") == sha(alias_url=alias, url=None)
+    assert sha(alias_url=alias) != sha(alias_url=alias + "-renamed")
+
+    # A file that is not a JSON object counts for its bytes.
+    info_file.write_text("[1]")
+    assert survey.git._coop_info_sha256() == hashlib.sha256(b"[1]").hexdigest()
 
 
 def test_sync_restores_an_edsl_version_the_committed_manifest_lacks(
