@@ -24,6 +24,19 @@ def rehearse(complete):
 
 A scripted respondent makes errors easy to reproduce. For a responsive simulation, replace the lambda with a function that answers the spoken question using a fictional profile. Keep the expected answers out of the interviewer and extractor prompts. Cap the number of turns and inspect the questions asked even if every final value matches.
 
+## Use separate models
+
+By default, `model` handles both roles. Supply `interviewer_model` to change who asks the questions. The extractor still receives the exact wording the respondent heard and handles retries and corrections.
+
+```python
+session = survey.conversational_session(
+    model=extractor,
+    interviewer_model=interviewer,
+)
+```
+
+Both arguments accept EDSL models or two-argument functions. With only an interviewer model, supply explicit proposals for each reply.
+
 ## Use a different survey
 
 ```python

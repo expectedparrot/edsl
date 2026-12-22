@@ -4208,18 +4208,26 @@ class Survey(Base):
             current_item, answers, order=order, unselected=unselected
         )
 
-    def conversational_session(self, *, model=None, window_size=5, verbatim=()):
+    def conversational_session(
+        self, *, model=None, interviewer_model=None, window_size=5, verbatim=()
+    ):
         """Start a text conversation over this survey's deterministic route.
 
         Pass an EDSL model or a callable accepting (system_prompt, user_prompt).
-        Without a model, supply extracted proposals to each process_utterance call.
+        The model extracts answers and also asks questions unless you provide
+        a separate interviewer_model. Without an extraction model, supply
+        explicit proposals to each process_utterance call.
         The window bounds extraction lookahead. Verbatim question names require
         a separate turn with the original wording.
         """
         from .conversational_session import ConversationalSession
 
         return ConversationalSession(
-            self, model=model, window_size=window_size, verbatim=verbatim
+            self,
+            model=model,
+            interviewer_model=interviewer_model,
+            window_size=window_size,
+            verbatim=verbatim,
         )
 
     def start_session(self, humanize_schema=None):

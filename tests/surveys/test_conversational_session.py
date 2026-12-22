@@ -499,3 +499,33 @@ def test_numeric_correction_with_competing_values(second_quote):
             session.process_utterance(text)
         assert session.current_name == "satisfaction"
         assert session.answers["hours"] == 35 and len(session.transcript) == 1
+
+
+def test_separate_interviewer_and_extractor():
+    from edsl import Model
+
+    interviewer = Model("test", canned_response="Do you have a paid job?")
+    replies = iter(["invalid", json.dumps({"employed": proposal("No")})])
+
+    def extract(system, prompt):
+        assert json.loads(prompt)["interviewer"] == "Do you have a paid job?"
+        return next(replies)
+
+    session = employment_survey().conversational_session(
+        model=extract, interviewer_model=interviewer
+    )
+    assert session.next_question() == "Do you have a paid job?"
+    session.process_utterance("No")
+    assert session.answers == {"employed": "No"}
+    assert next(replies, None) is None
+
+
+def test_interviewer_only_respects_verbatim_and_explicit_proposals():
+    s = employment_survey().conversational_session(
+        interviewer_model=lambda *_: "Where do you work?", verbatim=["employed"]
+    )
+    assert s.next_question() == employment_survey().questions[0].question_text
+    s.process_utterance("Yes", proposals={"employed": proposal("Yes")})
+    assert s.next_question() == "Where do you work?"
+    with pytest.raises(ValueError, match="explicit proposals"):
+        s.process_utterance("Acme")

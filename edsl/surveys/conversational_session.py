@@ -241,7 +241,9 @@ class ConversationalSession:
     Corrections invalidate the previous suffix, including any pending evidence.
     """
 
-    def __init__(self, survey, *, model=None, window_size=5, verbatim=()):
+    def __init__(
+        self, survey, *, model=None, interviewer_model=None, window_size=5, verbatim=()
+    ):
         _check_survey(survey)
         if type(window_size) is not int or window_size < 1:
             raise ValueError("window_size must be a positive integer")
@@ -256,6 +258,9 @@ class ConversationalSession:
         }
         self._window = window_size
         self._model = model
+        self._interviewer_model = (
+            model if interviewer_model is None else interviewer_model
+        )
         self._accepted: dict[str, Evidence] = {}
         self._pending: dict[str, Evidence] = {}
         self._turns: list[Turn] = []
@@ -324,24 +329,23 @@ class ConversationalSession:
             return "Read this question exactly as written.\n" + self.next_question()
         return _ASK + "\n" + self._guide()
 
-    def _call(self, system, prompt):
-        if self._model is None:
+    @staticmethod
+    def _call(model, system, prompt):
+        if model is None:
             raise ValueError("Supply a model or explicit proposals for offline replay.")
-        if hasattr(self._model, "execute_model_call"):
-            raw = self._model.execute_model_call(
-                system_prompt=system, user_prompt=prompt
-            )
-            return self._model.get_generated_token_string(raw)
-        return self._model(system, prompt)
+        if hasattr(model, "execute_model_call"):
+            raw = model.execute_model_call(system_prompt=system, user_prompt=prompt)
+            return model.get_generated_token_string(raw)
+        return model(system, prompt)
 
     def next_question(self):
         """Generate interviewer speech, or read the survey wording for offline replay."""
         if self.complete:
             return None
-        if self._model is None or self._current in self._verbatim:
+        if self._interviewer_model is None or self._current in self._verbatim:
             return self._render(self._current, self._accepted).question_text
         if self._asked is None:
-            question = self._call(_ASK, self._guide()).strip()
+            question = self._call(self._interviewer_model, _ASK, self._guide()).strip()
             if not question:
                 raise ValueError("Interviewer returned an empty question")
             self._asked = question
@@ -389,7 +393,7 @@ class ConversationalSession:
                 "including a bare affirmation or denial, to these items."
             )
         prompt = json.dumps(payload, ensure_ascii=False)
-        raw = self._call(system, prompt)
+        raw = self._call(self._model, system, prompt)
         try:
             return self._parse(raw)
         except ValueError:
@@ -400,7 +404,7 @@ class ConversationalSession:
                 "No nulls, markdown, explanations or revised drafts. "
                 "Use {} for clarification requests.\n" + system
             )
-            return self._parse(self._call(retry, prompt))
+            return self._parse(self._call(self._model, retry, prompt))
 
     @staticmethod
     def _parse(raw):
@@ -542,6 +546,7 @@ class ConversationalSession:
                 }
             )
             quote = self._call(
+                self._model,
                 "Check the respondent explicitly corrected the previous answer to the proposed value. "
                 "Return ONLY the exact replacement number as written in the utterance. "
                 "No units, punctuation, other words or explanation. If uncertain return an empty string.",
