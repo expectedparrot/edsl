@@ -689,14 +689,14 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         byte for byte the same."""
         info_path = self._coop_info_path()
         sync_file = self._bound_worktree_path() / _COOP_SYNC_FILE
-        try:
-            sync_file.unlink()
-        except (FileNotFoundError, NotADirectoryError):
-            pass  # no record
-        except OSError:
-            # Not removable: a record that holds no time does not count. If
-            # this fails too, coop_info.json is not written.
-            sync_file.write_text("{}\n", encoding="utf-8")
+        # Only a file can be a record (a directory there is never read as one).
+        if sync_file.is_symlink() or sync_file.is_file():
+            try:
+                sync_file.unlink()
+            except OSError:
+                # Not removable: a record that holds no time does not count.
+                # If this fails too, coop_info.json is not written.
+                sync_file.write_text("{}\n", encoding="utf-8")
         info_path.write_text(
             json.dumps(dict(coop_info), indent=2, sort_keys=True) + "\n",
             encoding="utf-8",
