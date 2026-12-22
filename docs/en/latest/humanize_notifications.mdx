@@ -15,7 +15,9 @@ Emailing respondents requires an agent list with an email delivery channel. Owne
 The examples below operate on an existing hosted survey. Send and schedule calls contact the service and can deliver real messages to its respondents. Replace placeholder identifiers with values returned by your own survey workflow.
 
 <Note>
-Survey email is available on approved accounts only. Write to [info@expectedparrot.com](mailto:info@expectedparrot.com) to request access. Until your account is approved, sending or scheduling email from a survey is rejected. This includes owner alerts. Callbacks that only call webhooks don't need approval.
+Emailing respondents, and sending or scheduling any survey email yourself, is available on approved accounts only. Write to [info@expectedparrot.com](mailto:info@expectedparrot.com) to request access.
+
+You don't need approval for callbacks that only email you, the survey's owner, such as response alerts, transcripts, and AI summaries. They go to your account's email address, which must be verified. Callbacks that only call webhooks don't need approval either.
 </Note>
 
 ## Checking access
@@ -24,7 +26,7 @@ Survey email is available on approved accounts only. Write to [info@expectedparr
 from edsl import Coop
 
 coop = Coop()
-coop.get_humanize_email_access()  # True once your account is approved
+coop.get_humanize_email_access()  # True once your account is approved to email respondents
 ```
 
 Or from the command line:
@@ -33,7 +35,7 @@ Or from the command line:
 ep humanize email-access
 ```
 
-Access follows the survey's owner: once your account is approved, the human surveys you create can send email.
+Access follows the survey's owner: once your account is approved, the human surveys you create can email respondents. Callbacks that only email you work even when this is `False`.
 
 ## Check the invitation roster before sending
 

@@ -6121,14 +6121,16 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
 
     def get_humanize_email_access(self) -> bool:
         """
-        Whether your account may send email from human surveys.
+        Whether your account may email respondents from human surveys.
 
-        Survey email is available on approved accounts only. This covers
-        invitations, reminders, transcripts, and owner alerts. Access follows
-        the survey's owner, so this answers for the human surveys you create.
+        Emailing respondents, and any manual or scheduled send, is available on
+        approved accounts only. Callbacks that only email you, the survey's
+        owner, don't need approval, just a verified account email. Access
+        follows the survey's owner, so this answers for the human surveys you
+        create.
 
         Returns:
-            bool: True if human surveys you own may send email.
+            bool: True if human surveys you own may email respondents.
 
         Example:
             >>> coop.get_humanize_email_access()  # doctest: +SKIP

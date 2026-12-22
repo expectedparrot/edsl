@@ -6,16 +6,24 @@ To email respondents, deploy the survey via `.humanize()` with an `AgentList` at
 
 ## Check access first
 
-Survey email, including owner alerts, is available on approved accounts only. Check
-before setting up a send, schedule, or email callback:
+Emailing respondents, and any manual or scheduled send, is available on approved
+accounts only. Check before setting up a send, a schedule, or a callback that emails
+respondents:
 
 ```bash
 ep humanize email-access
 ```
 
 If `email_allowed` is `false`, tell the researcher to email info@expectedparrot.com to
-request access, and don't plan the survey around email until it is approved. Callbacks
-that only call webhooks don't need approval.
+request access, and don't plan the survey around emailing respondents until it is
+approved.
+
+These don't need approval, even when `email_allowed` is `false`:
+
+- callbacks that only email the survey owner (response alerts, answer alerts,
+  transcripts, and AI summaries). They go to the owner's account email, which must be
+  verified.
+- callbacks that only call webhooks.
 
 ## CLI workflows
 
