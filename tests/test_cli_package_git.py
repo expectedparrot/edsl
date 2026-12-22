@@ -838,6 +838,45 @@ def test_sync_commits_when_the_checkout_is_dirty_so_the_next_save_works(
     assert survey.git.save(message="my edit", sync_coop=False)["status"] == "ok"
 
 
+@pytest.mark.parametrize("flag", ["--assume-unchanged", "--skip-worktree"])
+def test_sync_commits_when_a_file_the_index_hides_differs_from_head(
+    tmp_path, coop, git_host, monkeypatch, flag
+):
+    package_path, _, _ = _pushed_package(tmp_path, coop, git_host)
+    survey = Survey.git.load(package_path, sync_coop=False)
+    worktree = survey.git.worktree_path
+    # The index that travels in the .ep tells git not to look at a question,
+    # and the question's file is not the committed one.
+    name = "questions/000001.json"
+    committed = (worktree / name).read_bytes()
+    gitpkg.git(worktree, "update-index", flag, name)
+    question = json.loads(committed)
+    question["question_text"] = "New question wording"
+    (worktree / name).write_text(json.dumps(question), encoding="utf-8")
+    survey.git._pack_archive()
+    code, out = _ep("validate", "--file", package_path)
+    assert code == 5 and out["error"]["code"] == "PACKAGE_CONTENT_MISMATCH", out
+    survey = Survey.git.load(package_path, sync_coop=False)
+    worktree = survey.git.worktree_path
+    assert gitpkg.status_lines(worktree) == []  # git status calls it clean
+    assert gitpkg.archived_content_changes(worktree, survey.git.commit) == [name]
+    head = gitpkg.head_commit(worktree)
+    committed_object = Survey.git._spec.read(worktree, "HEAD")
+    downloads = _coop_serves(monkeypatch, coop, Survey, committed_object, "T1")
+
+    info = survey.git._coop_pull_if_remote_updated()
+
+    # main's path, though Coop's object is the committed one: it writes Coop's
+    # object over the altered file, and the time is in coop_info.json.
+    assert len(downloads) == 1 and info["status"] == "ok"
+    assert gitpkg.head_commit(worktree) != head
+    assert _committed_coop_info(worktree)["last_updated_ts"] == "T1"
+    assert _sync_record(worktree) is None
+    assert gitpkg.archived_content_changes(worktree, gitpkg.head_commit(worktree)) == []
+    code, out = _ep("validate", "--file", package_path)
+    assert code == 0 and out["status"] == "ok", out
+
+
 def test_the_recorded_time_does_not_count_once_git_replaces_coop_info(
     tmp_path, coop, monkeypatch
 ):

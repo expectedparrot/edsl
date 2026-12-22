@@ -793,10 +793,16 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         asks it. A sync commit stages whatever the checkout holds, so it leaves
         a dirty one clean (a file committed as executable loses that bit when
         the .ep is unzipped); the comparison never looks at the real checkout,
-        so a dirty one takes the commit. Any failure answers False."""
+        so a dirty one takes the commit. Status trusts the index that came in
+        the .ep, which may mark an altered file assume-unchanged or
+        skip-worktree, so the files must also equal HEAD by the fresh-index
+        check ``ep validate`` uses. Any failure answers False."""
         try:
+            worktree_path = self._bound_worktree_path()
             return not gitpkg.status_lines(
-                self._bound_worktree_path(), error_cls=self._spec.error_cls
+                worktree_path, error_cls=self._spec.error_cls
+            ) and not gitpkg.archived_content_changes(
+                worktree_path, gitpkg.head_commit(worktree_path)
             )
         except Exception:
             return False
