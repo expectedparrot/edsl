@@ -6,13 +6,9 @@ tags: [edsl, harness, routing]
 
 # Expected Parrot
 
-EDSL is the Python package behind Expected Parrot, and `ep` is its CLI. Its detailed guidance ships with the installed package, so look it up instead of working from memory:
+Use the EDSL Python library or `ep` CLI. Go directly to a known operation. For syntax use the command's `--help`. For an unfamiliar task or research method, use `ep search "short task description"` and follow a relevant `next_command` if useful. Use general terms because search can query hosted objects. For local guidance only, add `--kind skill --kind package`. Stay within the requested scope.
 
-1. Find guidance for the task: `ep skills search "<task in a few words>" --snippets`. Load a match with `ep skills show NAME --reference SKILL.md`, which prints Markdown, and run the reference commands listed at its end for specific references. Omitting `--reference` loads the whole bundle.
-2. For a research method or companion package, use `ep search "<research decision>"` and follow `data.results[].next_command`.
-3. Before cloud operations, check access with `ep auth status`.
-
-Common tasks map directly to a skill:
+For common tasks, skip search. To read one overview, use `ep skills show NAME --reference SKILL.md`.
 
 | Task | Skill or command |
 | --- | --- |
@@ -24,25 +20,16 @@ Common tasks map directly to a skill:
 | Create a human survey link | `edsl-human-survey` |
 | Print a survey or collect scanned responses | `edsl-human-survey-paper` |
 | Print a quiz from a Job and read scans into local Results | `edsl-paper-scans` |
-| Rake respondent weights to population margins | `ep skills show edsl-results --reference SKILL.md` |
+| Rake respondent weights to population margins | `edsl-results` |
 | Audit assignments, exposure or response denominators | `edsl-results-validation` |
 | Summarize or export saved responses | `edsl-results` |
 | Count fieldworker backups or recover their interviews | `ep surveys offline-inventory BACKUP.json`, then `edsl-offline-surveys` |
+| Organize a study or hand it off to a colleague | `edsl-study-files` |
 
-For saved responses, generate every report from the source files with `ep results sql` or a script. Never put observed rows or computed totals into the script as literals.
+## Leave work others can use
 
-Match the method to the requested deliverable. For a simple descriptive report, counts, a brief summary of a few responses, an export, or a question rename, go directly to the relevant command. Add qualitative coding or a model panel only when the user asks for it or the analysis requires it. A discovery suggestion does not expand the task.
+Honor requested paths and existing conventions. A single edit or export can stand alone. For a new multi-file study, keep saved answers in `data/`, construction in `edsl_jobs/`, analysis scripts in `analysis/` and reports in `writeup/`. Create only what helps. In a short README, give a tested command that rebuilds the export or report from saved Results. Run that command to verify it. Keep inference (`ep run`) separate.
 
-To ask the person in the current conversation, use the host's question tool or chat. If the host advertises EDSL user-input cards, use `ep ask`. Never supply answers on the user's behalf. [Asking the researcher](references/research-and-project-guidance.md)
+Preserve inputs. If an import is ambiguous, request the complete corrected record and reserve the requested filename for a complete import. For a check of sources as written, report rejected inputs and leave them unbuilt. Reopen saved outputs and check their contents. Generate findings from source data and distinguish simulations from human evidence.
 
-CLI output defaults to a JSON envelope with `status`, `data` or `error`, and `warnings`. Help, Markdown and raw CSV use the exit code. For a missing documented command, compare the executable, interpreter and revision in `ep info`.
-
-Local packages work offline. Before cloud operations, `ep auth status` checks for a configured key and `ep check` tests server access. [Research packages, project files and approval history](references/research-and-project-guidance.md)
-
-When a cloud command fails, run `ep check --timeout 10` in the same environment before suggesting a fix. A connection failure is not evidence of an invalid key. [Diagnosing cloud access](references/research-and-project-guidance.md)
-
-## Source files
-
-When checking sources for use as written, save packages only for inputs that pass unchanged. For a rejected input, report the exact correction and leave the package unbuilt unless the user requests a repair.
-
-Reserve the requested filename for a complete import. If a row has too few fields, identify it and ask the source owner for the entire corrected row. Missing delimiters can shift values. Never guess which field is blank. Save useful partial work under a separate name.
+Confirm authorization before spending money, contacting people or publishing. For cloud access failures run `ep check --timeout 10`. See [research packages, user questions and troubleshooting](references/research-and-project-guidance.md).

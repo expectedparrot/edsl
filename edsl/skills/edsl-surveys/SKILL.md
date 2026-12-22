@@ -1,6 +1,6 @@
 ---
 name: edsl-surveys
-description: Audit draft questionnaires and create or edit EDSL surveys, including question types, routing, piping, memory, and survey imports.
+description: Audit draft questionnaires and create or edit EDSL surveys, including question types, routing, option sampling, piping, memory, and survey imports.
 tags: [edsl, surveys]
 ---
 

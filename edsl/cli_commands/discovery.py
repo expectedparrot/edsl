@@ -229,9 +229,17 @@ def _rank(query, hits, limit):
             * (1 + math.log((1 + len(documents)) / (1 + frequency[w])))
             for w in sorted(overlap)
         )
+        # Allow inflections such as "survey" for "edsl-surveys".
+        short_skill_match = (
+            hit["kind"] == "skill"
+            and bool(keywords)
+            and keywords == {
+                query.stem(word) for word in _words(hit["name"].removeprefix("edsl-"))
+            }
+        )
         if exact:
             score += 1000
-        elif method_match:
+        elif method_match or short_skill_match:
             score += 20
         elif not overlap and not hit.get("body_match"):
             continue
@@ -249,8 +257,12 @@ def discover(text, kinds, sources, community, limit, refresh):
     query = _SearchQuery(text)
     hits, warnings = [], []
     if "skill" in kinds:
-        for skill in matching_skills(query, 50):
+        for skill in matching_skills(query, 50, snippets=True):
             name = skill["name"]
+            snippet = skill.get("snippet") or {}
+            command = skill["show_command"]
+            if skill["match"] == "content":
+                command = snippet.get("show_command", command)
             hits.append(
                 {
                     "kind": "skill",
@@ -258,10 +270,7 @@ def discover(text, kinds, sources, community, limit, refresh):
                     "source": "edsl.skills",
                     "description": skill["description"],
                     "body_match": True,
-                    "next_command": skill.get("show_command")
-                    or shlex.join(
-                        ["ep", "skills", "show", name, "--reference", "SKILL.md"]
-                    ),
+                    "next_command": command,
                 }
             )
     if "package" in kinds:

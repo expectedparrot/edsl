@@ -247,7 +247,7 @@ def skills(ctx: click.Context):
                 {"task": task, "show_command": _show_command(name, "--reference", "SKILL.md")}
                 for task, name in routes
             ],
-            "search_command": 'ep skills search "<task topic>" --snippets',
+            "search_command": 'ep search "<task topic>" --kind skill --kind package',
             "commands": list(skills.commands),
             "help": "Run the show_command for your task. For other tasks, use search_command.",
         })

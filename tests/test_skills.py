@@ -43,8 +43,15 @@ def test_skills_index_routes_to_runnable_task_entrypoints():
         found.add(data["name"])
     assert expected <= found
     fallback = shlex.split(index["search_command"].replace("<task topic>", "shared state"))
-    assert fallback[:2] == ["ep", "skills"]
-    assert runner.invoke(skills_command, fallback[2:]).exit_code == 0
+    from edsl.__main__ import app
+
+    assert fallback[:2] == ["ep", "search"]
+    assert fallback[3:] == ["--kind", "skill", "--kind", "package"]
+    response = runner.invoke(app, fallback[1:])
+    assert response.exit_code == 0, response.output
+    hits = json.loads(response.stdout)["data"]["results"]
+    assert hits[0]["name"] == "edsl-shared-state"
+    assert hits[0]["next_command"].startswith("ep skills show edsl-shared-state ")
 
 
 @pytest.mark.parametrize("query", ["printable survey", "comment card", "bulk scans", "paper survey API"])
