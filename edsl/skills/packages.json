@@ -242,21 +242,6 @@
     "installed_next_command": "langley next"
   },
   {
-    "name": "McCall",
-    "description": "Pretest job advertisements with simulated candidates. Compare variants of a posting against the same role requirements and inspect how candidate personas interpret each version.",
-    "methods": [
-      "job posting experiments",
-      "job advertisements",
-      "job ad pretesting",
-      "job post variants"
-    ],
-    "repository": "https://github.com/expectedparrot/mccall",
-    "readme_url": "https://raw.githubusercontent.com/expectedparrot/mccall/HEAD/README.md",
-    "guide_url": "https://raw.githubusercontent.com/expectedparrot/mccall/HEAD/README.md",
-    "installed_guide_command": "mccall guide",
-    "installed_next_command": "mccall next"
-  },
-  {
     "name": "MCDA",
     "description": "Rank alternatives against multiple criteria with explicit weights, thresholds and performance scores. Compare weighted-sum and ELECTRE III results and retain the judgments behind the ranking.",
     "methods": [
@@ -391,34 +376,6 @@
     "guide_url": "https://raw.githubusercontent.com/expectedparrot/stanton/HEAD/docs/agent-research.md",
     "installed_guide_command": "stanton guide",
     "installed_next_command": "stanton next"
-  },
-  {
-    "name": "Tommy",
-    "description": "Prepare simulated sales conversations, save practice attempts, and turn transcript-based feedback into coaching reports.",
-    "methods": [
-      "sales roleplay",
-      "sales practice",
-      "transcript feedback"
-    ],
-    "repository": "https://github.com/expectedparrot/tommy",
-    "readme_url": "https://raw.githubusercontent.com/expectedparrot/tommy/HEAD/README.md",
-    "guide_url": "https://raw.githubusercontent.com/expectedparrot/tommy/HEAD/README.md",
-    "installed_guide_command": "tommy guide",
-    "installed_next_command": "tommy next"
-  },
-  {
-    "name": "Treffen",
-    "description": "Prepare a meeting by surveying and interviewing the participants. Synthesize their input into an agenda and pre-read, then preserve the decisions in a meeting record.",
-    "methods": [
-      "meeting preparation",
-      "meeting agenda",
-      "meeting pre-read"
-    ],
-    "repository": "https://github.com/expectedparrot/treffen",
-    "readme_url": "https://raw.githubusercontent.com/expectedparrot/treffen/HEAD/README.md",
-    "guide_url": "https://raw.githubusercontent.com/expectedparrot/treffen/HEAD/README.md",
-    "installed_guide_command": "treffen guide",
-    "installed_next_command": "treffen next"
   },
   {
     "name": "Umriss",

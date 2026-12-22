@@ -13,6 +13,14 @@
       ]
     },
     {
+      "alias": "job-advertisement-testing",
+      "title": "Test a job advertisement before posting it",
+      "description": "Test a job advertisement or compare job postings with simulated candidates or human readers. Find confusing requirements, missing details and wording that discourages qualified applicants. Compare application intent and choose edits to retest.",
+      "file": "playbooks/job-advertisement-testing.md",
+      "group": "Design and pretest a study",
+      "macaw_skills": []
+    },
+    {
       "alias": "concept-screening",
       "title": "Screen product concepts",
       "description": "Screen already-written product or service concepts. Check what the audience understands, then compare appeal and barriers to adoption across comparable concept cards.",
@@ -217,6 +225,14 @@
       ]
     },
     {
+      "alias": "meeting-preparation",
+      "title": "Prepare a meeting around the decision",
+      "description": "Prepare a meeting, decision, retrospective or status check. Gather independent participant input, identify blockers and disagreements, and turn the findings into a pre-read, a timed agenda or a recommendation to skip the meeting.",
+      "file": "playbooks/meeting-preparation.md",
+      "group": "Collective choices and evidence reviews",
+      "macaw_skills": []
+    },
+    {
       "alias": "choosing-a-voting-rule",
       "title": "Design and compare a collective vote",
       "description": "Choose a ballot format and vote-counting rule for a group decision and explain how the result follows from the ballots.",
@@ -265,6 +281,14 @@
       "macaw_skills": [
         "research-referee-report"
       ]
+    },
+    {
+      "alias": "sales-practice",
+      "title": "Practice a sales conversation with a simulated buyer",
+      "description": "Practice a sales call with a simulated buyer. Role-play discovery, pricing objections or renewals, coach from transcript evidence, and compare attempts after a focused drill.",
+      "file": "playbooks/sales-practice.md",
+      "group": "Explore products, conversations, and model behavior",
+      "macaw_skills": []
     },
     {
       "alias": "product-design-space",
