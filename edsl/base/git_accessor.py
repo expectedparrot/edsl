@@ -744,13 +744,17 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             expected_parrot_url=expected_parrot_url,
             coop_info=coop_info,
         )
-        if not self._coop_remote_is_newer(remote_info, coop_info):
+        remote_updated = remote_info.get("last_updated_ts")
+        if remote_updated is None:
             return None
-        remote_updated = remote_info["last_updated_ts"]
-        if (
-            self._spec.object_type in _TYPES_WHOLE_IN_PACKAGE
-            and self._read_coop_sync_time() == remote_updated
-        ):
+        # One last-synced time, as on main: a record that counts replaces the
+        # tracked time, which is then the time of an older sync.
+        last_synced = None
+        if self._spec.object_type in _TYPES_WHOLE_IN_PACKAGE:
+            last_synced = self._read_coop_sync_time()
+        if last_synced is None:
+            last_synced = coop_info.get("last_updated_ts")
+        if remote_updated == last_synced:
             return None
         local_info = dict(coop_info)
         coop_info.update(remote_info)
@@ -763,6 +767,11 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             and not any(
                 key in remote_info and remote_info[key] != local_info.get(key)
                 for key in _COOP_KEYS_A_PERSON_SETS
+            )
+            # The comparison looks at HEAD. A checkout that is dirty for a
+            # reason of its own takes main's path, whose commit cleans it.
+            and not gitpkg.status_lines(
+                self._bound_worktree_path(), error_cls=self._spec.error_cls
             )
             and self._coop_object_changes_nothing(loaded)
             and self._record_coop_sync_time(remote_updated)
@@ -927,6 +936,12 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         self.path = path
         if coop_info is not None:
             self._write_coop_info(coop_info)
+            # This commit carries Coop's time, so it replaces the record even
+            # when coop_info.json comes out byte for byte the same.
+            try:
+                (worktree_path / COOP_SYNC_FILE).unlink(missing_ok=True)
+            except OSError:
+                pass  # no file there to read a record from
         gitpkg.record_object_uuid(worktree_path)
         for key, value in extra_info.items():
             if key.isidentifier():

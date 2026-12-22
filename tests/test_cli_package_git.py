@@ -959,14 +959,13 @@ def _nothing(worktree):
 @pytest.mark.parametrize(
     "committed, git_config, ignore",
     [
-        (_exec_bit, "", ""),
         (_binary_and_odd_names, "", ""),
         (_attributes, "", ""),
         (_nothing, "[core]\n\tautocrlf = true\n", ""),
         (_nothing, "[core]\n\tautocrlf = input\n", ""),
         (_nothing, "", "*\n"),
     ],
-    ids=["exec-bit", "binary-and-odd-names", "gitattributes", "autocrlf-true",
+    ids=["binary-and-odd-names", "gitattributes", "autocrlf-true",
          "autocrlf-input", "gitignore-everything"],
 )
 def test_the_same_content_is_the_same_whatever_git_is_told(
@@ -1136,6 +1135,87 @@ def test_results_with_a_matching_record_still_download(tmp_path, coop, monkeypat
     worktree = _unpacked(package_path)
     assert gitpkg.git(worktree, "rev-parse", "HEAD~1", capture=True).strip() == head
     assert json.loads((worktree / "coop_info.json").read_text())["last_updated_ts"] == time
+
+
+def test_a_dirty_checkout_takes_the_committing_sync_and_is_left_clean(
+    tmp_path, coop, monkeypatch
+):
+    package_path = _linked_package(tmp_path, Survey.example(), "survey.ep")
+    _commit_into(package_path, _exec_bit)
+    worktree = _unpacked(package_path)
+    tree = gitpkg.git(worktree, "ls-tree", "-r", "HEAD", capture=True)
+    assert "100755" in tree
+    # Unzipping the .ep drops the executable bit, so the checkout is dirty for
+    # a reason of its own. Where git ignores modes it is clean: nothing to test.
+    if gitpkg.status_lines(worktree) == []:
+        pytest.skip("this checkout does not see file modes")
+
+    loaded = _load_commits(monkeypatch, coop, package_path, Survey.example())
+
+    assert gitpkg.status_lines(_unpacked(package_path)) == []
+    loaded.name = "a local edit"
+    loaded.git.save(message="local edit")  # ensure_clean runs here
+    assert gitpkg.status_lines(_unpacked(package_path)) == []
+    assert Survey.git.load(package_path, sync_coop=False).name == "a local edit"
+
+
+# --- One last-synced time: a record that counts replaces the tracked time ----
+
+
+def test_a_record_replaces_the_tracked_time_and_a_sync_commit_removes_it(
+    tmp_path, coop, git_host, monkeypatch
+):
+    t0, t1 = "2026-12-01T10:00:00+00:00", "2026-12-02T10:00:00+00:00"
+    coop["last_updated_ts"] = t0
+    package_path, editor_path, repo = _package_and_editor(tmp_path, coop, git_host)
+
+    def tracked_time():
+        info = json.loads((_unpacked(package_path) / "coop_info.json").read_text())
+        return info.get("last_updated_ts")
+
+    # Production and staging both hold A at t0, under the same uuid.
+    if tracked_time() != t0:
+        Survey.git.load(package_path, sync_coop=False).git.coop_pull()
+        Survey.git.load(package_path, sync_coop=False).git.push(
+            remote=gitpkg.REMOTE_NAME
+        )
+        Survey.git.load(editor_path, sync_coop=False).git.pull(
+            remote=gitpkg.REMOTE_NAME
+        )
+    assert tracked_time() == t0
+    downloads = _coop_serves(monkeypatch, coop, Survey, Survey.example(), t0)
+    _ep("pull", package_path)
+    assert downloads == []  # with no record the tracked time still skips
+
+    # The editor saves B on production at t1; the pull records t1.
+    b = _editor_saves(editor_path, "B")
+    _coop_serves(monkeypatch, coop, Survey, b, t1)
+    code, out = _ep("pull", package_path)
+    assert code == 0, out
+    head = _package_head(package_path)
+    assert head == _head(repo)
+    assert _sync_record(package_path) == {"last_updated_ts": t1}
+    assert tracked_time() == t0
+
+    # Staging still reports t0: the tracked time, but not the last sync.
+    downloads = _coop_serves(monkeypatch, coop, Survey, Survey.example(), t0)
+    patched = len(coop["patched"])
+
+    code, out = _ep("push", package_path)
+
+    assert code == 0, out
+    assert len(downloads) == 1
+    worktree = _unpacked(package_path)
+    assert gitpkg.git(worktree, "rev-parse", "HEAD~1", capture=True).strip() == head
+    assert Survey.git.load(package_path, sync_coop=False).name is None
+    assert len(coop["patched"]) == patched + 1
+    assert coop["patched"][-1].name is None  # A, not B, reaches staging
+    assert not (worktree / SYNC_FILE).exists()
+
+    # Back on production at t1: the replaced record no longer skips.
+    downloads = _coop_serves(monkeypatch, coop, Survey, b, t1)
+    Survey.git.load(package_path)
+    assert len(downloads) == 1
 
 
 # --- The record counts only for the coop_info.json it was recorded against ---
