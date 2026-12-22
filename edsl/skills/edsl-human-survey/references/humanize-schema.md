@@ -353,6 +353,8 @@ Supported on every question type except `compute` and `image_generation` (both a
 
 `drawing` shows the plot with its axes, labels and any locked reference lines. Respondents drag to sketch or tap to add connected points, and can type a point's coordinates. With named lines, a button for each line chooses which one to draw and shows whether it's done, required or optional. **Undo**, **Redo** and clear buttons sit below the plot. An optional drawing can be left empty, which leaves the question unanswered.
 
+`file_upload` also supports `max_files` (1–10, default 10), `max_file_size_bytes` (up to 1 GB, the default) and `blocked_extensions` (lowercase, without the dot, e.g. `["exe", "zip"]`). Only the filename is checked against `blocked_extensions`, not the file's contents.
+
 `dropdown` uses the question's large option set. Respondents enter search terms in a combo box, choose from up to `top_k` ranked matches (5 by default), and the chosen option fills the input. The stored EDSL answer remains a one-item list holding the option's text. Respondents must choose a listed option.
 
 `javascript` (custom JavaScript hooks) is accepted by every question type except `compute` and `image_generation`, on approved accounts only — see `edsl:edsl-human-survey-javascript`.

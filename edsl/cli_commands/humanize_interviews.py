@@ -57,6 +57,7 @@ def describe_survey_context(survey, schema, answers=None):
                 refs.update(meta.find_undeclared_variables(env.parse(template)))
             row = {
                 "mode": config.interview_mode,
+                "role": config.interview_role,
                 "languages": languages,
                 "prior_question_references": sorted(refs & prior),
             }
