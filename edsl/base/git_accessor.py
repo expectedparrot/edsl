@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -682,14 +683,6 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         return json.loads(info_path.read_text(encoding="utf-8"))
 
     def _write_coop_info(self, coop_info: Mapping[str, Any]) -> None:
-        # The private sync time holds only until the tracked information is
-        # next written: it may be about to describe another object or server.
-        sync_file = self._bound_worktree_path() / _COOP_SYNC_FILE
-        if os.path.lexists(sync_file):
-            try:
-                sync_file.unlink()
-            except OSError:
-                sync_file.write_text("{}\n", encoding="utf-8")
         self._coop_info_path().write_text(
             json.dumps(dict(coop_info), indent=2, sort_keys=True) + "\n",
             encoding="utf-8",
@@ -848,28 +841,45 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         except Exception:
             return False
 
+    def _coop_info_sha256(self) -> str:
+        return hashlib.sha256(self._coop_info_path().read_bytes()).hexdigest()
+
     def _read_coop_sync_time(self) -> str | None:
-        """Coop's time at the last sync that needed no commit, if recorded. The
-        file comes with the package, so it is only ever compared for equality."""
+        """Coop's time at the last sync that needed no commit, if recorded
+        against exactly the coop_info.json now in the checkout. The file comes
+        with the package, so it is only ever compared for equality."""
         try:
             record = json.loads(
                 (self._bound_worktree_path() / _COOP_SYNC_FILE).read_text(
                     encoding="utf-8"
                 )
             )
+            value = record["last_updated_ts"]
+            if (
+                isinstance(value, str)
+                and isinstance(record["coop_info_sha256"], str)
+                and record["coop_info_sha256"] == self._coop_info_sha256()
+            ):
+                return value
         except Exception:
-            return None
-        value = record.get("last_updated_ts") if isinstance(record, dict) else None
-        return value if isinstance(value, str) else None
+            pass
+        return None
 
     def _record_coop_sync_time(self, last_updated_ts: str) -> bool:
-        """Store Coop's time, exactly as Coop returned it, and repack the
-        archive. False when it could not be stored."""
+        """Store Coop's time, exactly as Coop returned it, beside the SHA-256
+        of the checkout's coop_info.json, and repack the archive. False when
+        it could not be stored."""
         try:
             sync_file = self._bound_worktree_path() / _COOP_SYNC_FILE
             sync_file.parent.mkdir(parents=True, exist_ok=True)
             sync_file.write_text(
-                json.dumps({"last_updated_ts": last_updated_ts}) + "\n",
+                json.dumps(
+                    {
+                        "last_updated_ts": last_updated_ts,
+                        "coop_info_sha256": self._coop_info_sha256(),
+                    }
+                )
+                + "\n",
                 encoding="utf-8",
             )
             self._pack_archive()

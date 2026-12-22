@@ -1,5 +1,6 @@
 """ep push/clone/pull/log/delete with a package's obj-<uuid> git repo."""
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -297,8 +298,17 @@ def _unpacked(package_path: Path) -> Path:
 
 
 def _sync_record(worktree: Path):
+    """The recorded time, if it counts: the record names the SHA-256 of the
+    coop_info.json now in the checkout."""
     path = worktree / SYNC_FILE
-    return json.loads(path.read_text()) if path.exists() else None
+    if not path.exists():
+        return None
+    record = json.loads(path.read_text())
+    assert set(record) == {"last_updated_ts", "coop_info_sha256"}
+    info = worktree / "coop_info.json"
+    if not info.exists() or record["coop_info_sha256"] != hashlib.sha256(info.read_bytes()).hexdigest():
+        return None
+    return {"last_updated_ts": record["last_updated_ts"]}
 
 
 def _committed_coop_info(worktree: Path) -> dict:
@@ -650,7 +660,7 @@ def test_sync_commits_as_before_when_the_time_cannot_be_recorded(
     assert _committed_coop_info(worktree)["last_updated_ts"] == "T1"
 
 
-def test_the_sync_file_is_dropped_when_coop_info_is_rewritten(
+def test_the_recorded_time_does_not_count_once_coop_info_is_rewritten(
     tmp_path, coop, monkeypatch
 ):
     production = Survey.example()
@@ -672,7 +682,7 @@ def test_the_sync_file_is_dropped_when_coop_info_is_rewritten(
     _coop_serves(monkeypatch, coop, Survey, staging, "T2")
     survey.git.coop_pull(expected_parrot_url="https://staging.example")
     assert _committed_coop_info(worktree)["last_updated_ts"] == "T2"
-    assert not (worktree / SYNC_FILE).exists()
+    assert _sync_record(worktree) is None and survey.git._read_coop_sync_time() is None
     assert Survey.git.load(tmp_path / "survey.ep", sync_coop=False) == staging
 
     # 3. Back on production: its T1 is not a time this package is synced to.
@@ -684,6 +694,41 @@ def test_the_sync_file_is_dropped_when_coop_info_is_rewritten(
     assert gitpkg.head_commit(worktree) != head
     assert _committed_coop_info(worktree)["last_updated_ts"] == "T1"
     assert Survey.git.load(tmp_path / "survey.ep", sync_coop=False) == production
+
+
+def test_the_recorded_time_does_not_count_once_git_replaces_coop_info(
+    tmp_path, coop, monkeypatch
+):
+    survey = Survey.example()
+    _bound_to_coop(
+        survey, tmp_path / "survey.ep", {"uuid": "u-1", "owner_username": "tester"}
+    )
+    worktree = survey.git.worktree_path
+    downloads = _coop_serves(monkeypatch, coop, Survey, Survey.example(), "T1")
+    assert survey.git._coop_pull_if_remote_updated() is None
+    assert survey.git._coop_pull_if_remote_updated() is None
+    assert len(downloads) == 1 and _sync_record(worktree) == {"last_updated_ts": "T1"}
+
+    # Plain git brings another coop_info.json, as a fast-forward from another
+    # copy's push would: EDSL's writer is not involved.
+    info = json.loads((worktree / "coop_info.json").read_text())
+    (worktree / "coop_info.json").write_text(
+        json.dumps({**info, "last_updated_ts": "T0", "description": "another copy's"})
+    )
+    gitpkg.git(worktree, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-am", "another copy's push")
+    head = gitpkg.head_commit(worktree)
+    assert (worktree / SYNC_FILE).exists() and _sync_record(worktree) is None
+    # Coop's time equals the old record, and its object is not the package's.
+    on_coop = Survey.example()
+    on_coop.name = "changed on coop"
+    downloads = _coop_serves(monkeypatch, coop, Survey, on_coop, "T1")
+
+    info = survey.git._coop_pull_if_remote_updated()
+
+    assert len(downloads) == 1 and info is not None
+    assert gitpkg.head_commit(worktree) != head
+    assert _committed_coop_info(worktree)["last_updated_ts"] == "T1"
+    assert Survey.git.load(tmp_path / "survey.ep", sync_coop=False) == on_coop
 
 
 def _pydantic_survey(model, name=None):
