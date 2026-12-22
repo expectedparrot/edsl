@@ -5,8 +5,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import sys
-import tarfile
 import tempfile
 import weakref
 from dataclasses import dataclass
@@ -34,6 +32,9 @@ class GitObjectSpec:
     # False when the package files leave out part of what Coop holds (Results
     # are written without their cache): equal files then prove nothing.
     files_hold_object: bool = True
+    # True when the writer runs git commands of its own in the folder it writes
+    # to, so it must only ever write into the package's own checkout.
+    writer_runs_git: bool = False
 
     def normalize_path(self, path, *, for_load: bool = False) -> Path:
         return gitpkg.normalize_package_path(
@@ -727,8 +728,9 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
 
         When the object committed at HEAD already equals Coop's (git brought
         the edit), no commit is made: Coop's time goes in ``_COOP_SYNC_FILE``
-        and the checkout and the in-memory object are left alone. A commit that
-        held only the new time would stop the next pull from fast-forwarding.
+        and the checkout is left alone. A commit that held only the new time
+        would stop the next pull from fast-forwarding. The in-memory object is
+        replaced with Coop's either way.
         """
         coop_info = self._read_coop_info()
         if coop_info is None:
@@ -756,6 +758,9 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             and self._committed_object_equals(loaded)
             and self._record_coop_sync_time(remote_updated)
         ):
+            # As on main, the in-memory object becomes Coop's: it may be a
+            # stale copy that shares this checkout. Only the commit is left out.
+            self._spec.refresh(self._instance, loaded)
             return None
         self._spec.refresh(self._instance, loaded)
         return self._save_overwriting_package(
@@ -765,35 +770,73 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         )
 
     def _committed_object_equals(self, other) -> bool:
-        """Whether writing ``other`` over the files committed at HEAD would
-        change nothing, which is what the commit of a sync would hold.
+        """Whether a sync commit of ``other`` would hold nothing but the time.
 
-        The committed files are taken from git into a scratch folder with the
-        package's directory name (a writer may put that name in a file), and
-        ``other`` is written over them as a sync writes it into the checkout.
-        Only ``coop_info.json`` and the manifest's ``edsl_version`` are left
-        out of the comparison. Any failure answers False.
+        Git answers, so staging applies line endings and attributes as it would
+        for that commit. The files committed at HEAD are checked out, through a
+        temporary index, into a scratch folder with the package's directory
+        name (a writer may put that name in a file); ``other`` is written over
+        them as a sync writes it into the checkout; everything is staged in the
+        temporary index, which is compared with HEAD. ``coop_info.json``, a
+        generated ``README.md`` (it names the checkout's directory, new on
+        every unpack) and the manifest's ``edsl_version`` do not count.
+
+        The package is only read: its index, checkout, HEAD and refs are not
+        touched, and new objects go to the scratch folder. Every git command
+        names the package's git folder, so none looks for an enclosing
+        repository. Any failure answers False.
         """
-        if not self._spec.files_hold_object:
+        if not self._spec.files_hold_object or self._spec.writer_runs_git:
             return False
         try:
             worktree_path = self._bound_worktree_path()
+            git_dir = (worktree_path / ".git").resolve(strict=True)
             with tempfile.TemporaryDirectory(prefix="edsl-coop-compare-") as scratch:
-                tar_path = Path(scratch) / "head.tar"
-                gitpkg.run_git(
-                    ["git", "-C", str(worktree_path), "-c", "core.autocrlf=false",
-                     "archive", "--format=tar", "-o", str(tar_path), "HEAD"],
-                    error_cls=self._spec.error_cls,
-                )
-                package = Path(scratch) / "package" / worktree_path.name
-                with tarfile.open(tar_path) as archive:
-                    if sys.version_info >= (3, 12):
-                        archive.extractall(package, filter="data")
-                    else:
-                        archive.extractall(package)
-                committed = _comparable_package_files(package)
+                scratch_path = Path(scratch).resolve()
+                package = scratch_path / "package" / worktree_path.name
+                package.mkdir(parents=True)
+                (scratch_path / "objects").mkdir()
+                env = {
+                    "GIT_DIR": str(git_dir),
+                    "GIT_WORK_TREE": str(package),
+                    "GIT_INDEX_FILE": str(scratch_path / "index"),
+                    "GIT_OBJECT_DIRECTORY": str(scratch_path / "objects"),
+                    "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(git_dir / "objects"),
+                }
+
+                def git(*args: str) -> str:
+                    return gitpkg.run_git(
+                        ["git", "-C", str(package), *args],
+                        error_cls=self._spec.error_cls,
+                        env=env,
+                    ).stdout
+
+                # Only regular files: a committed symlink must never be written
+                # through, and a submodule entry is not a file at all.
+                for entry in git("ls-tree", "-r", "-z", "HEAD").split("\0"):
+                    if entry and entry.split(" ", 1)[0] not in ("100644", "100755"):
+                        return False
+                git("read-tree", "HEAD")
+                git("checkout-index", "-a")
                 self._spec.write(package, other)
-                return committed == _comparable_package_files(package)
+                git("add", "-A", "-f", "--", ".")
+                changed = git(
+                    "diff-index", "--cached", "--no-renames", "--name-only", "-z", "HEAD"
+                )
+                for path in changed.split("\0"):
+                    if path in ("", "coop_info.json", "README.md"):
+                        continue
+                    if path == "manifest.json":
+                        committed, written = (
+                            json.loads(git("show", f"{ref}:manifest.json"))
+                            for ref in ("HEAD", "")
+                        )
+                        committed.pop("edsl_version", None)
+                        written.pop("edsl_version", None)
+                        if committed == written:
+                            continue
+                    return False
+                return True
         except Exception:
             return False
 
@@ -915,27 +958,6 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             }:
                 continue
             setattr(self, key, value)
-
-
-def _comparable_package_files(package: Path) -> dict:
-    """A package's files for a Coop sync comparison: everything but
-    ``coop_info.json``, the EDSL version in the manifest, and ``README.md``
-    (a writer that makes one generates it from the object and puts the
-    checkout's directory name in it, which is new on every unpack)."""
-    files: dict[str, Any] = {
-        file.relative_to(package).as_posix(): file.read_bytes()
-        for file in package.rglob("*")
-        if file.is_file()
-    }
-    files.pop("coop_info.json", None)
-    files.pop("README.md", None)
-    try:
-        manifest = json.loads(files["manifest.json"])
-        manifest.pop("edsl_version", None)
-        files["manifest.json"] = manifest
-    except (KeyError, ValueError, AttributeError):
-        pass
-    return files
 
 
 def _plain_dict(value: Any) -> dict:

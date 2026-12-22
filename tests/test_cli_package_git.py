@@ -459,7 +459,7 @@ def _synced_object(tmp_path, coop, git_host, monkeypatch, on_coop=None, ts="T1")
     return survey, downloads, object_uuid
 
 
-def test_sync_compares_the_committed_object_not_the_one_in_memory(
+def test_sync_compares_the_committed_object_and_refreshes_the_one_in_memory(
     tmp_path, coop, git_host, monkeypatch
 ):
     survey, downloads, _ = _synced_object(tmp_path, coop, git_host, monkeypatch)
@@ -468,12 +468,31 @@ def test_sync_compares_the_committed_object_not_the_one_in_memory(
 
     info = survey.git.save(message="my edit")  # syncs first
 
-    # HEAD equalled Coop: no sync commit, and the unsaved edit was left alone.
-    assert len(downloads) == 1 and survey.name == "unsaved edit"
+    # HEAD equalled Coop, whatever was in memory: no sync commit. As on main,
+    # the object in memory was replaced with Coop's, so nothing was left to save.
+    assert len(downloads) == 1 and survey.name != "unsaved edit"
     worktree = survey.git.worktree_path
-    assert info["status"] == "ok"
-    assert gitpkg.git(worktree, "rev-parse", "HEAD~1", capture=True).strip() == head
+    assert info["status"] == "unchanged" and gitpkg.head_commit(worktree) == head
     assert _sync_record(worktree) == {"last_updated_ts": "T1"}
+
+
+def test_a_stale_copy_sharing_the_checkout_is_refreshed_before_it_pushes(
+    tmp_path, coop, git_host, monkeypatch
+):
+    import copy
+
+    package_path, editor_path, repo = _package_and_editor(tmp_path, coop, git_host)
+    stale = Survey.git.load(package_path, sync_coop=False)
+    other = copy.deepcopy(stale)
+    assert other.git.worktree_path == stale.git.worktree_path
+    _editor_saves(editor_path, coop, monkeypatch, "edited by a collaborator", "T1")
+    other.git.pull(remote=gitpkg.REMOTE_NAME)  # the checkout now holds the edit
+
+    stale.git.coop_push()
+
+    assert coop["patch"][-1]["value"].name == "edited by a collaborator"
+    committed = Survey.git._spec.read(stale.git.worktree_path, "HEAD")
+    assert committed.name == "edited by a collaborator"
 
 
 def test_sync_commits_coops_object_when_only_the_one_in_memory_matches_it(
@@ -710,3 +729,164 @@ def test_sync_copies_in_a_change_that_reading_head_would_not_show(
     assert "enum" not in committed["pydantic_model_schema"]["properties"]["choice"]
     sent = coop["patch"][-1]["value"]
     assert "enum" not in _pydantic_schema(sent)["properties"]["choice"]
+
+
+def _git_state(worktree: Path):
+    """What a comparison must leave alone: status, HEAD, refs and the index."""
+    status = gitpkg.status_lines(worktree)  # also settles the index after an unpack
+    return (
+        status,
+        gitpkg.head_commit(worktree),
+        gitpkg.git(worktree, "for-each-ref", capture=True),
+        (worktree / ".git" / "index").read_bytes(),
+        sorted(p.name for p in (worktree / ".git").iterdir()),
+    )
+
+
+def _global_git_config(tmp_path, monkeypatch, text):
+    (tmp_path / "global-gitconfig").write_text(text)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "global-gitconfig"))
+
+
+def test_sync_adds_no_commit_where_git_converts_line_endings(
+    tmp_path, coop, git_host, monkeypatch
+):
+    # As on Windows: git stores LF, the writer makes CRLF, and git add turns
+    # it back into LF, so a commit would hold only the time.
+    from edsl.surveys import survey_git
+
+    package_path, _, _ = _pushed_package(tmp_path, coop, git_host)
+    write = survey_git._write_survey
+
+    def write_crlf(path, survey, **kwargs):
+        info = write(path, survey, **kwargs)
+        for file in Path(path).rglob("*.json"):
+            if ".git" not in file.parts:
+                file.write_bytes(file.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+        return info
+
+    monkeypatch.setattr(survey_git, "_write_survey", write_crlf)
+    _global_git_config(tmp_path, monkeypatch, "[core]\n\tautocrlf = true\n")
+    survey = Survey.git.load(package_path, sync_coop=False)
+    head = survey.git.commit
+    changed = Survey.example()
+    changed.questions[0].question_text = "Changed on Coop?"
+    assert survey.git._committed_object_equals(changed) is False
+    _coop_serves(monkeypatch, coop, Survey, Survey.example(), "T1")
+
+    assert survey.git._coop_pull_if_remote_updated() is None
+
+    worktree = survey.git.worktree_path
+    assert gitpkg.head_commit(worktree) == head
+    assert _sync_record(worktree) == {"last_updated_ts": "T1"}
+
+
+def test_sync_copies_in_the_removal_of_a_file_marked_export_ignore(
+    tmp_path, coop, git_host, monkeypatch
+):
+    named = Survey.example()
+    named.name = "named in the package"
+    named.git.save(tmp_path / "survey.ep")
+    worktree = named.git.worktree_path
+    (worktree / ".gitattributes").write_text("metadata/name.json export-ignore\n")
+    (worktree / ".gitignore").write_text("metadata/\n")
+    gitpkg.git(worktree, "add", "-f", ".gitattributes", ".gitignore")
+    gitpkg.git(worktree, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-m", "attributes")
+    named.git.coop_push()
+    assert "metadata/name.json" in gitpkg.git(worktree, "ls-files", capture=True)
+    assert named.git._committed_object_equals(Survey.from_dict(named.to_dict())) is True
+    _coop_serves(monkeypatch, coop, Survey, Survey.example(), "T1")  # name removed
+
+    info = named.git._coop_pull_if_remote_updated()
+
+    assert info is not None and info["status"] == "ok"
+    assert "metadata/name.json" not in gitpkg.git(
+        worktree, "ls-tree", "-r", "--name-only", "HEAD", capture=True
+    )
+    assert _sync_record(worktree) is None
+
+
+def test_the_comparison_never_writes_through_a_committed_symlink(
+    tmp_path, coop, monkeypatch
+):
+    from edsl import AgentList
+
+    agents = AgentList.example()
+    _bound_to_coop(agents, tmp_path / "agents.ep", {"uuid": "a-uuid"})
+    worktree = agents.git.worktree_path
+    outside = tmp_path / "someone-elses-notes.md"
+    outside.write_text("not ours\n")
+    (worktree / "README.md").unlink()
+    (worktree / "README.md").symlink_to(outside)
+    gitpkg.git(worktree, "add", "-A")
+    gitpkg.git(worktree, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-m", "link")
+    assert gitpkg.git(worktree, "ls-tree", "HEAD", "README.md", capture=True).startswith("120000")
+
+    assert agents.git._committed_object_equals(AgentList.example()) is False
+
+    assert outside.read_text() == "not ours\n"
+
+
+def test_a_type_whose_writer_runs_git_is_never_written_to_a_scratch_folder(
+    tmp_path, coop, monkeypatch
+):
+    import tempfile
+
+    from edsl.research_agent_sessions.session import ResearchAgentSession
+
+    session = ResearchAgentSession.example()
+    head = _bound_to_coop(session, tmp_path / "session.ep", {"uuid": "s-uuid"})
+    outer = tmp_path / "someones-checkout"
+    (outer / "tmp").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(outer)], check=True)
+    monkeypatch.setattr(tempfile, "tempdir", str(outer / "tmp"))  # TMPDIR in a repo
+    _coop_serves(monkeypatch, coop, ResearchAgentSession, session, "T1")
+
+    assert session.git._committed_object_equals(session) is False
+    info = session.git._coop_pull_if_remote_updated()
+
+    # main's behaviour, and nothing staged in the enclosing repository
+    assert info is not None and gitpkg.head_commit(session.git.worktree_path) != head
+    assert gitpkg.git(outer, "status", "--porcelain", capture=True) == ""
+    assert not (outer / ".git" / "index").exists()
+
+
+def test_the_comparison_leaves_the_package_and_its_surroundings_alone(
+    tmp_path, coop, git_host, monkeypatch
+):
+    import tempfile
+
+    from edsl.surveys import survey_git
+
+    package_path, _, _ = _pushed_package(tmp_path, coop, git_host)
+    outer = tmp_path / "someones-checkout"
+    (outer / "tmp").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(outer)], check=True)
+    monkeypatch.setattr(tempfile, "tempdir", str(outer / "tmp"))
+    survey = Survey.git.load(package_path, sync_coop=False)
+    worktree = survey.git.worktree_path
+    before = _git_state(worktree)
+    changed = Survey.example()
+    changed.questions[0].question_text = "Changed on Coop?"
+
+    assert survey.git._committed_object_equals(Survey.example()) is True
+    assert _git_state(worktree) == before
+    assert survey.git._committed_object_equals(changed) is False
+    assert _git_state(worktree) == before
+
+    write = survey_git._write_survey
+
+    def write_then_fail(path, survey, **kwargs):
+        write(path, survey, **kwargs)
+        raise RuntimeError("stopped midway")
+
+    monkeypatch.setattr(survey_git, "_write_survey", write_then_fail)
+    failing = Survey.git.load(package_path, sync_coop=False)
+    before = _git_state(failing.git.worktree_path)
+
+    assert failing.git._committed_object_equals(Survey.example()) is False
+
+    assert _git_state(failing.git.worktree_path) == before
+    # the scratch folders are gone
+    assert not [p for p in (outer / "tmp").iterdir() if "coop-compare" in p.name]
+    assert not (outer / ".git" / "index").exists()
