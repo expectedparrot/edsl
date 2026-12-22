@@ -524,11 +524,11 @@ class Machine:
         return cls.from_dict(data)
 
     def validate(self) -> None:
-        """Check the definition; each distinct definition is checked once per process.
+        """Check the definition and cache successful checks within this process.
 
         A survey stores a copy of its machine with every state step, and loading
-        it rebuilds each copy. Validation depends only on the serialized
-        definition, so identical copies share the first check's result.
+        it rebuilds each copy. Machines with the same values and runtime
+        types can share a successful check while it remains cached.
         """
         from .exceptions import MachineValidationError
 
@@ -805,17 +805,41 @@ class _ValidatedDefinitions:
 _validated_definitions = _ValidatedDefinitions()
 
 
-def _definition_key(machine: "Machine") -> str | None:
-    """Hash the serialized definition; None when it cannot be serialized."""
+def _validation_data(value: Any) -> Any:
+    """Preserve distinctions lost by Machine.to_dict() when building a cache key.
+
+    Every sequence and DSL node gets a type tag, so literal data cannot mimic a
+    node. Keep mapping order because initializers can read earlier fields.
+    """
+    kind = type(value)
+    if value is None or kind in (str, bool, int, float):
+        return value
+    if kind is dict:
+        if any(type(key) is not str for key in value):
+            raise TypeError("expected string map keys")
+        return {key: _validation_data(item) for key, item in value.items()}
+    if kind in (list, tuple):
+        return kind.__name__, [_validation_data(item) for item in value]
+    if kind in (Machine, Command, StateField, Effect, Expr):
+        return kind.__name__, [
+            _validation_data(getattr(value, member.name)) for member in fields(value)
+        ]
+    raise TypeError("unsupported value for validation cache")
+
+
+def _definition_key(machine: Machine) -> str | None:
+    """Skip caching when the runtime definition cannot be encoded losslessly."""
     try:
-        # Initializers can refer to earlier fields. Preserve insertion order.
-        data = machine.to_dict()
-        validate_data(data)  # JSON would silently coerce integer keys to strings.
-        encoded = json.dumps(data, separators=(",", ":"), allow_nan=False)
-    except Exception:
-        # Unserializable definitions fail validation; let the full check report it.
+        encoded = json.dumps(
+            _validation_data(machine),
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
+        )
+    except (TypeError, ValueError):
         return None
-    return hashlib.sha256(encoded.encode()).hexdigest()
+    # Keep surrogate code points distinct from a single non-BMP character.
+    return hashlib.sha256(encoded.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def _validate_type_expression(type_expr: Expr) -> None:

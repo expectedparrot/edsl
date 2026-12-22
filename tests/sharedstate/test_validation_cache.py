@@ -5,7 +5,7 @@ import pytest
 from edsl import QuestionNumerical, Survey
 from edsl.sharedstate import (
     Command, Machine, SharedState, SharedStateMap, StateType,
-    arg, assign, field, state_field,
+    arg, assign, constant, field, state_field,
 )
 from edsl.sharedstate import dsl, model
 from edsl.sharedstate.exceptions import MachineValidationError
@@ -58,6 +58,41 @@ def test_different_definitions_are_each_checked(count_full_checks):
     assert len(count_full_checks) == 3
 
 
+def test_list_constant_does_not_validate_decoded_tuple():
+    machine = counter()
+    machine.constants["xs"] = [1]
+    machine.fields["items"] = state_field(StateType.sequence(), constant("xs") + [2])
+    machine.validate()
+
+    # Decoding turns the constant into a tuple, but the literal evaluates to a list.
+    decoded = Machine.from_dict(machine.to_dict())
+    assert decoded.to_dict() == machine.to_dict()
+    with pytest.raises(MachineValidationError, match="tuple"):
+        decoded.validate()
+
+
+def test_literal_dict_does_not_validate_expression():
+    machine = counter()
+    # Keep even the args tuple identical so only the node type differs.
+    literal = vars(field("missing")).copy()
+    machine.fields["payload"] = state_field(StateType.any(), literal)
+    machine.validate()
+
+    decoded = Machine.from_dict(machine.to_dict())
+    assert decoded.to_dict() == machine.to_dict()
+    with pytest.raises(MachineValidationError, match="unbound state reference"):
+        decoded.validate()
+
+
+def test_integer_key_cannot_reuse_string_key_validation():
+    machine = counter()
+    machine.constants["labels"] = {"1": "one"}
+    machine.validate()
+    machine.constants["labels"] = {1: "one"}
+    with pytest.raises(MachineValidationError, match="string map keys"):
+        machine.validate()
+
+
 def test_invalid_definition_fails_every_time():
     bad = Machine(
         name="Bad",
@@ -79,10 +114,12 @@ def test_survey_load_checks_shared_machine_once(count_full_checks):
         q = QuestionNumerical(question_name=f"n{i}", question_text="How many?")
         items += [handle.read(), q, handle.add(amount=q.answer)]
     data = Survey(items).to_dict()
+    dsl._validated_definitions.clear()
     count_full_checks.clear()
 
     Survey.from_dict(data)
-    assert len(count_full_checks) <= 1
+    Survey.from_dict(data)
+    assert count_full_checks == ["Counter"]
 
 
 def test_cache_is_bounded():
