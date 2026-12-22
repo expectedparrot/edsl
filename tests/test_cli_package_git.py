@@ -518,11 +518,13 @@ def _bound_to_coop(obj, path, coop_info):
 def test_sync_of_an_agent_list_with_the_same_agents_adds_no_commit(
     tmp_path, coop, monkeypatch
 ):
-    # AgentList writes its directory name into README.md.
+    # AgentList writes its directory name into README.md, and a reopened
+    # package is unpacked into a directory with a new name, as in `ep pull`.
     from edsl import AgentList
 
     agents = AgentList.example()
     head = _bound_to_coop(agents, tmp_path / "agents.ep", {"uuid": "a-uuid", "owner_username": "tester"})
+    agents = AgentList.git.load(tmp_path / "agents.ep", sync_coop=False)
     downloads = _coop_serves(monkeypatch, coop, AgentList, AgentList.example(), "T1")
 
     assert agents.git._coop_pull_if_remote_updated() is None

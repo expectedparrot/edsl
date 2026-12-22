@@ -919,13 +919,16 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
 
 def _comparable_package_files(package: Path) -> dict:
     """A package's files for a Coop sync comparison: everything but
-    ``coop_info.json`` and the EDSL version in the manifest."""
+    ``coop_info.json``, the EDSL version in the manifest, and ``README.md``
+    (a writer that makes one generates it from the object and puts the
+    checkout's directory name in it, which is new on every unpack)."""
     files: dict[str, Any] = {
         file.relative_to(package).as_posix(): file.read_bytes()
         for file in package.rglob("*")
         if file.is_file()
     }
     files.pop("coop_info.json", None)
+    files.pop("README.md", None)
     try:
         manifest = json.loads(files["manifest.json"])
         manifest.pop("edsl_version", None)
