@@ -231,7 +231,7 @@ ep humanize callbacks create SURVEY_UUID --name "Response summary" \
   --owner-email-template owner_response_summary --summary
 ```
 
-Summaries are off by default, and are available on owner emails for callbacks that fire when a response is submitted.
+Summaries are off by default, and are available on owner emails for callbacks that fire when a response is submitted. Each summary uses credits from the survey owner's account. If the account is out of credits, the email is sent without a summary.
 
 For a conditional owner alert, run `ep humanize callbacks create SURVEY_UUID --name "Urgent" --question priority --equals urgent`. This `human_survey.answer_matched` callback fires once per response, the first time the answer matches, even if the respondent never finishes. To check only the final answer at submission, add `--type human_survey.response_submitted`. Use `--contains` to match a member of a checkbox answer. The Python equivalent is `handler.create_answer_callback("Urgent", "priority", "urgent")`; for the submission check, call `handler.create_callback(..., callback_type="human_survey.response_submitted", answer_condition=AnswerCondition(question_name="priority", value="urgent"))`. Supply `--callback-url "$CALLBACK_URL"` (Python `callback_url=url`) to POST JSON to a public HTTPS endpoint. To also email the owner, include `--owner-email-template owner_answer_matched`.
 

@@ -194,8 +194,8 @@ class TranscriptSummaryConfig(BaseModel):
 class OwnerEmailRouteConfig(BaseModel):
     """Email sent to the survey owner.
 
-    ``summary`` adds an AI summary of the response, off unless enabled. It is only
-    for callbacks that fire on submission, and the template must show it: a built-in
+    ``summary`` adds an AI summary of the response, off unless enabled. Each one uses
+    the owner's credits. It is only for callbacks that fire on submission, and the template must show it: a built-in
     one other than ``owner_answer_matched``, or HTML with ``{{ transcript_summary }}``.
     """
 
@@ -781,7 +781,7 @@ class HumanSurveyNotificationHandler:
         ``human_survey.response_submitted``.
 
         ``summary=True`` adds an AI summary of the response above the transcript.
-        Owner emails only.
+        Owner emails only. Each summary uses the owner's credits.
 
         Returns:
             dict: ``{"callback_uuid", "name", "callback_type", "event_config",
@@ -820,7 +820,8 @@ class HumanSurveyNotificationHandler:
 
         Fires on ``human_survey.response_submitted``, which triggers for any
         response including anonymous submissions (not just respondents in the
-        agent list). ``summary=True`` adds an AI summary of the response.
+        agent list). ``summary=True`` adds an AI summary of the response,
+        which uses the owner's credits.
 
         Returns:
             dict: ``{"callback_uuid", "name", "callback_type", "event_config",

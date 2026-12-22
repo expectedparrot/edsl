@@ -287,7 +287,7 @@ ep humanize callbacks create SURVEY_UUID --name "Response summary" \
   --owner-email-template owner_response_summary --summary
 ```
 
-Summaries are off by default, and are available on owner emails for callbacks that fire when a response is submitted.
+Summaries are off by default, and are available on owner emails for callbacks that fire when a response is submitted. Each summary uses credits from the survey owner's account. If the account is out of credits, the email is sent without a summary.
 
 ### Email the owner when an answer matches
 
