@@ -270,6 +270,25 @@ callback = handler.create_owner_response_callback(name="New response notificatio
 print(callback["callback_uuid"])
 ```
 
+Pass `summary=True` to add an AI summary of the response to the email:
+
+```python
+callback = handler.create_owner_response_callback(
+    name="New response with summary",
+    summary=True,
+)
+```
+
+For an email that is only the summary, use the `owner_response_summary` template:
+
+```bash
+ep humanize callbacks create SURVEY_UUID --name "Response summary" \
+  --type human_survey.response_submitted \
+  --owner-email-template owner_response_summary --summary
+```
+
+Summaries are off by default, and are available on owner emails for callbacks that fire when a response is submitted.
+
 ### Email the owner when an answer matches
 
 For a question named `priority`, this command emails the survey owner the first time a respondent gives the answer `urgent`:
@@ -398,6 +417,8 @@ callback = handler.create_transcript_callback(
 
 print(callback["callback_uuid"])
 ```
+
+Owner transcripts can also include an AI summary: pass `summary=True` with `recipient="owner"`.
 
 Activate and deactivate:
 

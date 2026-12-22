@@ -214,6 +214,25 @@ callback = handler.create_owner_response_callback(name="New response notificatio
 print(callback["callback_uuid"])
 ```
 
+Pass `summary=True` to add an AI summary of the response to the email:
+
+```python
+callback = handler.create_owner_response_callback(
+    name="New response with summary",
+    summary=True,
+)
+```
+
+For an email that is only the summary, use the `owner_response_summary` template:
+
+```bash
+ep humanize callbacks create SURVEY_UUID --name "Response summary" \
+  --type human_survey.response_submitted \
+  --owner-email-template owner_response_summary --summary
+```
+
+Summaries are off by default, and are available on owner emails for callbacks that fire when a response is submitted.
+
 For a conditional owner alert, run `ep humanize callbacks create SURVEY_UUID --name "Urgent" --question priority --equals urgent`. This `human_survey.answer_matched` callback fires once per response, the first time the answer matches, even if the respondent never finishes. To check only the final answer at submission, add `--type human_survey.response_submitted`. Use `--contains` to match a member of a checkbox answer. The Python equivalent is `handler.create_answer_callback("Urgent", "priority", "urgent")`; for the submission check, call `handler.create_callback(..., callback_type="human_survey.response_submitted", answer_condition=AnswerCondition(question_name="priority", value="urgent"))`. Supply `--callback-url "$CALLBACK_URL"` (Python `callback_url=url`) to POST JSON to a public HTTPS endpoint. To also email the owner, include `--owner-email-template owner_answer_matched`.
 
 ### Send a transcript after each submission
@@ -238,6 +257,8 @@ callback = handler.create_transcript_callback(
 
 print(callback["callback_uuid"])
 ```
+
+Owner transcripts can also include an AI summary: pass `summary=True` with `recipient="owner"`.
 
 Toggle callbacks:
 
@@ -383,6 +404,7 @@ handler.patch_agent_list(
 | On-completion callback | `handler.create_callback(name=..., callback_type="human_survey_respondent.completed", ...)` |
 | On-response-submitted callback | `handler.create_callback(name=..., callback_type="human_survey_respondent.response_submitted", ...)` |
 | Notify owner on every response | `handler.create_owner_response_callback(name=...)` |
+| Notify owner with an AI summary | `handler.create_owner_response_callback(name=..., summary=True)` |
 | Send respondent a transcript | `handler.create_transcript_callback(name=..., recipient="respondent")` |
 | Send owner a transcript on every submission | `handler.create_transcript_callback(name=..., recipient="owner")` |
 | Toggle callback | `handler.deactivate_callback(callback_uuid)` / `handler.activate_callback(callback_uuid)` |

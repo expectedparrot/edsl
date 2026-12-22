@@ -3125,7 +3125,8 @@ def register(humanize: click.Group) -> None:
     @click.option("--json-value", is_flag=True, help="Parse the match value as a JSON scalar (e.g. 1 or false).")
     @click.option("--routes", "routes_path", default=None, type=click.Path(exists=True), help="Routes JSON list.")
     @click.option("--max_fires", default=None, type=int, help="Maximum callback fires.")
-    @click.option("--owner-email-template", default=None, type=click.Choice(["owner_response_received", "owner_transcript", "owner_answer_matched"]), help="Create an owner email route with this built-in template.")
+    @click.option("--owner-email-template", default=None, type=click.Choice(["owner_response_received", "owner_transcript", "owner_response_summary", "owner_answer_matched"]), help="Create an owner email route with this built-in template. owner_response_summary needs --summary.")
+    @click.option("--summary", is_flag=True, help="Add an AI summary of the response to the owner email. Only for callbacks that fire on submission.")
     @click.option("--respondent-email-template", default=None, type=click.Choice(["respondent_invitation", "respondent_transcript"]), help="Create a respondent email route with this built-in template.")
     @click.option("--template_file", default=None, type=click.Path(exists=True), help="Inline HTML template file for a respondent email route.")
     @click.option("--respondent_filter", "respondent_filter_path", default=None, type=click.Path(exists=True), help="Respondent filter JSON for respondent email route.")
@@ -3138,6 +3139,7 @@ def register(humanize: click.Group) -> None:
         routes_path,
         max_fires,
         owner_email_template,
+        summary,
         respondent_email_template,
         template_file,
         respondent_filter_path,
@@ -3182,6 +3184,7 @@ def register(humanize: click.Group) -> None:
                 template_file,
                 respondent_filter_path,
                 subject,
+                summary=summary,
             )
             if callback_url:
                 routes = list(routes or [])
@@ -3272,7 +3275,8 @@ def register(humanize: click.Group) -> None:
     @click.argument("callback_uuid")
     @click.option("--callback-url", "--webhook-url", help="Add a webhook destination for this callback.")
     @click.option("--route", "route_path", default=None, type=click.Path(exists=True), help="Route JSON object.")
-    @click.option("--owner-email-template", default=None, type=click.Choice(["owner_response_received", "owner_transcript", "owner_answer_matched"]), help="Create an owner email route with this built-in template.")
+    @click.option("--owner-email-template", default=None, type=click.Choice(["owner_response_received", "owner_transcript", "owner_response_summary", "owner_answer_matched"]), help="Create an owner email route with this built-in template. owner_response_summary needs --summary.")
+    @click.option("--summary", is_flag=True, help="Add an AI summary of the response to the owner email. Only for callbacks that fire on submission.")
     @click.option("--respondent-email-template", default=None, type=click.Choice(["respondent_invitation", "respondent_transcript"]), help="Create a respondent email route with this built-in template.")
     @click.option("--template_file", default=None, type=click.Path(exists=True), help="Inline HTML template file for a respondent email route.")
     @click.option("--respondent_filter", "respondent_filter_path", default=None, type=click.Path(exists=True), help="Respondent filter JSON for respondent email route.")
@@ -3283,6 +3287,7 @@ def register(humanize: click.Group) -> None:
         callback_url,
         route_path,
         owner_email_template,
+        summary,
         respondent_email_template,
         template_file,
         respondent_filter_path,
@@ -3293,12 +3298,13 @@ def register(humanize: click.Group) -> None:
             from edsl.coop import Coop
 
             if callback_url is not None:
-                if any((route_path, owner_email_template, respondent_email_template, template_file, respondent_filter_path, subject)):
+                if any((route_path, owner_email_template, respondent_email_template, template_file, respondent_filter_path, subject, summary)):
                     _humanize_usage_error("Add one destination at a time with route-add.")
                 route = {"channel": "webhook", "subtype": "endpoint", "url": callback_url}
             else:
                 route = _build_route_input(route_path, owner_email_template, respondent_email_template,
-                                           template_file, respondent_filter_path, subject)
+                                           template_file, respondent_filter_path, subject,
+                                           summary=summary)
 
             output(jsonable(Coop().add_human_survey_callback_route(human_survey_uuid, callback_uuid, route)))
         except SystemExit:
@@ -3871,6 +3877,7 @@ def register(humanize: click.Group) -> None:
         template_file: Optional[str],
         respondent_filter_path: Optional[str],
         subject: Optional[str],
+        summary: bool = False,
     ):
         return build_routes_input_helper(
             routes_path,
@@ -3881,6 +3888,7 @@ def register(humanize: click.Group) -> None:
             subject,
             read_json=_read_json_or_gzip,
             usage_error=_humanize_usage_error,
+            summary=summary,
         )
 
 
@@ -3892,6 +3900,7 @@ def register(humanize: click.Group) -> None:
         respondent_filter_path: Optional[str],
         subject: Optional[str],
         required: bool = True,
+        summary: bool = False,
     ):
         return build_route_input_helper(
             route_path,
@@ -3903,6 +3912,7 @@ def register(humanize: click.Group) -> None:
             read_json=_read_json_or_gzip,
             usage_error=_humanize_usage_error,
             required=required,
+            summary=summary,
         )
 
 
