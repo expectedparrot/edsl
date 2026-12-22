@@ -21,6 +21,7 @@ from edsl.questions import (
     QuestionEdit,
     QuestionEmail,
     QuestionExtract,
+    QuestionFileUpload,
     QuestionFreeText,
     QuestionInterview,
     QuestionMultipleChoice,
@@ -1076,6 +1077,49 @@ class TestValidateHumanizeSchemaSelectAll:
         with pytest.raises(HumanizeSchemaValidationError) as exc_info:
             validate_humanize_schema(survey, humanize_schema)
         assert "select_all" in str(exc_info.value).lower()
+
+
+class TestValidateHumanizeSchemaFileUpload:
+    """Per-question limits on a file upload question."""
+
+    @staticmethod
+    def _validate(config):
+        question = QuestionFileUpload(question_name="q1", question_text="Upload a CV.")
+        validate_humanize_schema(Survey([question]), {"questions": {"q1": config}})
+
+    @pytest.mark.parametrize(
+        "config",
+        [
+            {"max_files": 1},
+            {"max_files": 10, "max_file_size_bytes": 1024**3},
+            {"blocked_extensions": ["exe", "7z"]},
+        ],
+    )
+    def test_limits_pass(self, config):
+        self._validate(config)
+
+    @pytest.mark.parametrize(
+        "config",
+        [
+            {"max_files": 0},
+            {"max_files": 11},
+            {"max_files": "2"},
+            {"max_file_size_bytes": 0},
+            {"max_file_size_bytes": 1024**3 + 1},
+            {"blocked_extensions": [".exe"]},
+            {"blocked_extensions": ["EXE"]},
+        ],
+    )
+    def test_invalid_limits_raise(self, config):
+        with pytest.raises(HumanizeSchemaValidationError):
+            self._validate(config)
+
+    def test_other_question_types_have_no_upload_limits(self):
+        question = QuestionFreeText(question_name="q1", question_text="Hi?")
+        with pytest.raises(HumanizeSchemaValidationError):
+            validate_humanize_schema(
+                Survey([question]), {"questions": {"q1": {"max_files": 1}}}
+            )
 
 
 class TestValidateHumanizeSchemaTimeLimit:
