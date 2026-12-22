@@ -3,6 +3,7 @@
 import json
 import shutil
 import subprocess
+import types
 import uuid
 from pathlib import Path
 
@@ -696,7 +697,13 @@ def test_a_failed_comparison_falls_back_to_a_commit(
     def no_scratch(*args, **kwargs):
         raise OSError("no scratch space")
 
-    monkeypatch.setattr(git_accessor.tempfile, "TemporaryDirectory", no_scratch)
+    # Replace the module's own name only, not the shared tempfile module.
+    monkeypatch.setattr(
+        git_accessor,
+        "tempfile",
+        types.SimpleNamespace(TemporaryDirectory=no_scratch),
+        raising=False,
+    )
 
     code, out = _ep("pull", package_path)
 

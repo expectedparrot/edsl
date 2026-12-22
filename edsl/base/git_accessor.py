@@ -743,9 +743,7 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         if not self._coop_remote_is_newer(remote_info, coop_info):
             return None
         remote_updated = remote_info["last_updated_ts"]
-        if isinstance(remote_updated, str) and (
-            self._read_coop_sync_time() == remote_updated
-        ):
+        if self._read_coop_sync_time() == remote_updated:
             return None
         local_info = dict(coop_info)
         coop_info.update(remote_info)
