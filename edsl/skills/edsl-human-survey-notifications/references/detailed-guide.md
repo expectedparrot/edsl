@@ -417,6 +417,27 @@ ep humanize respondents <human-survey-uuid> --all --status in_progress,completed
 ep humanize respondents <human-survey-uuid> --updated-since 2026-06-01T12:00:00Z
 ```
 
+## Expiring personal links
+
+Expire a link to stop it starting the survey, for example when you have enough responses
+from a group. A visit to an expired link shows the survey as closed, someone already partway
+through can still finish, and completed respondents are left as they are. Reopen undoes it.
+Name respondents by uuid or by their agent-list index; nothing changes if any name doesn't
+belong to the survey.
+
+```python
+handler.expire_respondent_links(agent_indexes=[3, 5])
+handler.reopen_respondent_links(agent_indexes=[3])
+```
+
+```bash
+ep humanize expire-links <human-survey-uuid> --agent-index 3 --agent-index 5
+ep humanize reopen-links <human-survey-uuid> --respondent <respondent-uuid>
+```
+
+The result lists the respondents it `changed` and those it left `unchanged`, each with its
+`response_status`.
+
 ## Quick reference
 
 | Task | Code |

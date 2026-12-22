@@ -3905,6 +3905,66 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
             "total_pages": data.get("total_pages"),
         }
 
+    def _change_human_survey_respondent_links(
+        self,
+        action: str,
+        human_survey_uuid: Union[str, UUID],
+        respondent_uuids: Optional[Sequence[Union[str, UUID]]],
+        agent_indexes: Optional[Sequence[int]],
+    ) -> dict:
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/respondents/{action}",
+            method="POST",
+            payload={
+                "respondent_uuids": [str(u) for u in respondent_uuids or []],
+                "agent_indexes": [int(i) for i in agent_indexes or []],
+            },
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def expire_human_survey_respondent_links(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        respondent_uuids: Optional[Sequence[Union[str, UUID]]] = None,
+        agent_indexes: Optional[Sequence[int]] = None,
+    ) -> dict:
+        """
+        Expire respondents' personal links, named by respondent uuid or agent index.
+
+        A visit to an expired link shows the survey as closed. A respondent already
+        partway through can still finish, which marks them completed. Completed
+        respondents are left unchanged. Nothing changes unless every named
+        respondent belongs to the survey.
+
+        Returns:
+            dict: ``{"changed": [...], "unchanged": [...]}``, each a list of
+            ``{"agent_index", "respondent_uuid", "response_status"}``.
+        """
+        return self._change_human_survey_respondent_links(
+            "expire", human_survey_uuid, respondent_uuids, agent_indexes
+        )
+
+    def reopen_human_survey_respondent_links(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        respondent_uuids: Optional[Sequence[Union[str, UUID]]] = None,
+        agent_indexes: Optional[Sequence[int]] = None,
+    ) -> dict:
+        """
+        Reopen expired personal links. A respondent with an attempt underway returns
+        to in_progress, anyone else to not_started.
+
+        Returns:
+            dict: ``{"changed": [...], "unchanged": [...]}`` as for
+            :meth:`expire_human_survey_respondent_links`.
+        """
+        return self._change_human_survey_respondent_links(
+            "reopen", human_survey_uuid, respondent_uuids, agent_indexes
+        )
+
     def _get_all_human_survey_respondents(
         self,
         human_survey_uuid: Union[str, UUID],

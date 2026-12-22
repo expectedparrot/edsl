@@ -4171,6 +4171,8 @@ class TestHumanizeCli:
             "paper",
             "respondents",
             "links",
+            "expire-links",
+            "reopen-links",
             "events",
             "interactions",
             "assistant",
@@ -5966,6 +5968,40 @@ class TestHumanizeCli:
             "respondents": [{"agent_index": 1}, {"agent_index": 2}],
             "total": 2,
         }
+
+    def test_humanize_expire_and_reopen_links(self, monkeypatch):
+        import edsl.coop
+
+        calls = []
+
+        class FakeCoop:
+            def expire_human_survey_respondent_links(self, human_survey_uuid, **kwargs):
+                calls.append(("expire", human_survey_uuid, kwargs))
+                return {"changed": [{"agent_index": 3}], "unchanged": []}
+
+            def reopen_human_survey_respondent_links(self, human_survey_uuid, **kwargs):
+                calls.append(("reopen", human_survey_uuid, kwargs))
+                return {"changed": [], "unchanged": []}
+
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+        expired = CliRunner().invoke(
+            cli_module.app,
+            ["humanize", "expire-links", "hs", "--agent-index", "3", "--agent-index", "5", "--respondent", "resp-1"],
+        )
+        reopened = CliRunner().invoke(
+            cli_module.app, ["humanize", "reopen-links", "hs", "--agent-index", "3"]
+        )
+        empty = CliRunner().invoke(cli_module.app, ["humanize", "expire-links", "hs"])
+
+        assert expired.exit_code == 0, expired.output
+        assert reopened.exit_code == 0, reopened.output
+        assert json.loads(expired.output)["data"]["changed"] == [{"agent_index": 3}]
+        assert calls == [
+            ("expire", "hs", {"respondent_uuids": ["resp-1"], "agent_indexes": [3, 5]}),
+            ("reopen", "hs", {"respondent_uuids": [], "agent_indexes": [3]}),
+        ]
+        assert empty.exit_code != 0
+        assert "--agent-index" in empty.output
 
     def _js_survey_path(self, tmp_path):
         from edsl.questions import QuestionCompute, QuestionFreeText
