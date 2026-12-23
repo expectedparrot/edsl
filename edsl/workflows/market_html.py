@@ -8,6 +8,7 @@ MARKET_HTML = r"""<!doctype html>
 </style></head><body><main>
 <header><div><div class="eyebrow">EDSL · Experimental asset market</div><h1 id="title">Connecting…</h1><span class="badge" id="phase">Loading your market</span></div><div class="timer"><div class="eyebrow" id="clockLabel">Time remaining</div><div class="clock" id="clock">—</div></div></header>
 <div id="network" class="error hidden" role="status"></div><div id="error" class="error hidden" role="alert"></div>
+<section id="timeout-notice" class="notice" role="status" aria-label="Time limit record" hidden></section>
 <section class="metrics" aria-label="Your account" id="metrics"></section>
 <div class="desk"><section><div class="card" id="bookCard"><h2>Order book</h2><p class="fine">Each order is for 1 unit. Select a price to prepare an order; review it before submitting.</p><div class="books"><div><h3 class="booktitle">Buy orders <small>Highest bid first</small></h3><div id="bids"></div></div><div><h3 class="booktitle">Sell orders <small>Lowest ask first</small></h3><div id="asks"></div></div></div></div>
 <div class="card" id="tapeCard"><h2 id="tapeTitle">Trades this period</h2><div id="tape" class="tape"></div><p class="fine">Oldest → newest · Prices in tokens per unit</p></div>
@@ -47,7 +48,15 @@ function confirmTrade(m,v){
  clearTimeout(receiptTimer);receiptTimer=setTimeout(()=>$('fillToast').classList.add('hidden'),15000);
 }
 $('dismissFill').onclick=()=>{$('fillToast').classList.add('hidden');clearTimeout(receiptTimer)};
-function render(data){state=data;item=data.items[0]||null;if(data.server_time)offset=Date.parse(data.server_time)-Date.now();const m=data.market;if(!m){$('title').textContent='Waiting for the market';return}const v=m.values,watch=m.watching,phase=m.phase;const complete=data.status==='completed';$('title').textContent=complete?'Market complete':`Period ${m.period} of ${m.periods}`;$('phase').textContent=data.status==='attention'?'Market needs attention':complete?'Final account':watch?(phase==='ready'?'Waiting for other traders':'Watching the market'):phase==='trade'?'Trading is open':phase==='feedback'?'Period settled':'Get ready to trade';
+function renderTimeouts(summary={}){
+ const notice=$('timeout-notice');
+ notice.hidden=!summary.answer&&!summary.skip;
+ const lines=[];
+ if(summary.answer)lines.push(`During this session, ${summary.answer} of your decisions used the experiment’s automatic timeout response.`);
+ if(summary.skip)lines.push(`During this session, ${summary.skip} of your decisions ${summary.skip===1?'was':'were'} skipped without an answer when time expired.`);
+ paint('timeout-notice',lines.length?'<strong>Time limit record</strong>'+lines.map(line=>'<p>'+esc(line)+'</p>').join('')+'<p>Unsubmitted edits were not sent.</p>':'');
+}
+function render(data){renderTimeouts(data.timeout_summary);state=data;item=data.items[0]||null;if(data.server_time)offset=Date.parse(data.server_time)-Date.now();const m=data.market;if(!m){$('title').textContent='Waiting for the market';return}const v=m.values,watch=m.watching,phase=m.phase;const complete=data.status==='completed';$('title').textContent=complete?'Market complete':`Period ${m.period} of ${m.periods}`;$('phase').textContent=data.status==='attention'?'Market needs attention':complete?'Final account':watch?(phase==='ready'?'Waiting for other traders':'Watching the market'):phase==='trade'?'Trading is open':phase==='feedback'?'Period settled':'Get ready to trade';
 paint('metrics',[['Your cash',v.cash,'tokens'],['Your assets',v.inventory,'units'],['Dividends received',v.dividends_received,'tokens · already included in cash'],['Expected dividends / unit',v.remaining_value,'remaining periods · not a guaranteed price']].map(([label,value,unit])=>`<div class="metric"><span class="fine">${label}</span><strong>${num(value)}</strong><small>${unit}</small></div>`).join(''));
 if(previous&&previous.period===m.period&&phase==='trade'&&(v.cash!==previous.cash||v.inventory!==previous.inventory))notice=`Trade update: your account is now ${num(v.cash)} tokens and ${num(v.inventory)} units.`;
 confirmTrade(m,v);previous={period:m.period,cash:v.cash,inventory:v.inventory,dividends:v.dividends_received||0,tradeCount:(v.trade_prices||[]).length};
