@@ -450,6 +450,40 @@ def test_transport_disallows_redirects_and_redacts_request_failures(monkeypatch)
     assert "secret" not in str(exc.value)
 
 
+@pytest.mark.parametrize("with_practice", [False, True])
+def test_launch_transport_waits_for_durable_practice_and_retains_retry_id(
+    monkeypatch, with_practice
+):
+    import requests
+
+    client = HostedClient.__new__(HostedClient)
+    client.url = "https://host.example"
+    client._headers = {"Authorization": "Bearer test-owner"}
+    deployment_id, run_id, practice_id = (str(uuid4()) for _ in range(3))
+    calls = []
+
+    def request(method, url, **kwargs):
+        assert method == "POST"
+        assert url == f"https://host.example/api/v0/experiments/{deployment_id}/runs"
+        assert kwargs["timeout"] == (30, 120 if with_practice else 30)
+        assert kwargs["allow_redirects"] is False
+        calls.append(kwargs["json"])
+        raise requests.Timeout("Acknowledgement lost")
+
+    monkeypatch.setattr(requests, "request", request)
+    for _ in range(2):
+        with pytest.raises(HostedError, match="same saved request"):
+            client.launch(
+                deployment_id,
+                run_id,
+                practice_deployment_id=practice_id if with_practice else None,
+            )
+    expected = {"run_id": run_id}
+    if with_practice:
+        expected["practice_deployment_id"] = practice_id
+    assert calls == [expected, expected]
+
+
 def test_intervention_receipt_survives_lost_ack_and_rejects_changed_request(
     tmp_path, fake, monkeypatch
 ):

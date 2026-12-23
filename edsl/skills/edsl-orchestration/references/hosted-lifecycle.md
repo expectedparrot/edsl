@@ -344,6 +344,10 @@ its clocks and automatic turns do not begin during practice. Practice requires
 literal partners and untimed steps, with at most 2,000 combined child assignments.
 There is no dropout timeout or completion waiver. The launch receipt preserves
 this policy across retries and rejects changes to it.
+Tutorial-backed launches allow 120 seconds for the response because all child
+runs are created in the same transaction; connection establishment and ordinary
+requests retain their 30-second timeouts. After a lost response, retry using the
+same saved session receipt, not a new run ID.
 
 Refresh and replacement of a main-game participant link retain practice progress.
 The main run's monitor shows completion per seat. Full exports include every

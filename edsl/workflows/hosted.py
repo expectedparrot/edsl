@@ -43,14 +43,14 @@ class HostedClient:
             raise HostedError("An Expected Parrot owner API key is required", 401)
         self._headers = coop.headers
 
-    def request(self, method, path, payload=None):
+    def request(self, method, path, payload=None, *, read_timeout=30):
         try:
             response = requests.request(
                 method,
                 self.url + "/api/v0/" + path,
                 headers=self._headers,
                 json=payload,
-                timeout=30,
+                timeout=(30, read_timeout),
                 allow_redirects=False,
             )
         except requests.RequestException:
@@ -141,6 +141,9 @@ class HostedClient:
             "POST",
             f"experiments/{identifier(deployment_id)}/runs",
             body,
+            # Creating up to 32 durable tutorial runs is one atomic transaction.
+            # Keep connection establishment bounded while allowing it to commit.
+            read_timeout=120 if practice_deployment_id is not None else 30,
         )
 
     def status(self, run_id, export=False):
