@@ -60,6 +60,35 @@ def test_market_rejects_bad_bindings_before_run(tmp_path):
     assert not (tmp_path / "experiment.json").exists()
 
 
+@pytest.mark.parametrize("question_type", ["free_text", "numerical", "checkbox"])
+def test_market_rejects_incompatible_action_answer_types(question_type):
+    from edsl import QuestionCheckBox, QuestionFreeText, QuestionNumerical
+    from edsl.workflows.experiment import WorkflowExperiment
+    from edsl.workflows.market_presentation import validate_presentation
+
+    exp = experiment()
+    config = market_presentation(exp)
+    definition = exp.to_dict()
+    question_class = {
+        "free_text": QuestionFreeText,
+        "numerical": QuestionNumerical,
+        "checkbox": QuestionCheckBox,
+    }[question_type]
+    options = (
+        {"question_options": ["Buy", "Sell", "Cancel", "Finish"]}
+        if question_type == "checkbox"
+        else {}
+    )
+    replacement = question_class(
+        question_name="action", question_text="Choose an action.", **options
+    ).to_dict()
+    step = next(s for s in definition["workflow"]["steps"] if "action" in s["name"])
+    step["survey"]["questions"][0] = replacement
+    changed = WorkflowExperiment.from_dict(definition)
+    with pytest.raises(ValueError, match="Trading requires"):
+        validate_presentation(changed, config)
+
+
 def test_settlement_panel_is_frozen_while_others_continue(tmp_path):
     exp = experiment(period_seconds=180)
     run = LiveWorkflow(exp, tmp_path, presentation=market_presentation(exp))

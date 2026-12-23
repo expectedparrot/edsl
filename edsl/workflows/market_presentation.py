@@ -92,7 +92,8 @@ def validate_presentation(experiment, config):
                 )
         if spec["phase"] == "trade":
             if (
-                set(questions["action"].question_options)
+                questions["action"].question_type != "multiple_choice"
+                or set(questions["action"].question_options)
                 != {"Buy", "Sell", "Cancel", "Finish"}
                 or questions["price"].question_type != "numerical"
                 or spec["target"]
