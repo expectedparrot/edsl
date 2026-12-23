@@ -20,8 +20,10 @@ For experimental-economics games, run `ep orchestration templates list`, `show N
 
 For a compatible Coopr host, `ep orchestration hosted` publishes definitions,
 launches fixed-seat runs, exports records, and claims frozen LLM interviews as
-Jobs packages. Run the saved job with `ep run`, then submit its Results using
-`hosted submit`. Read the [hosted lifecycle](references/hosted-lifecycle.md) before
+Jobs packages. Use `hosted work RUN_UUID --output worker --execute` to drive
+LLM seats with remote job receipts and lease renewal, or run individual Jobs
+with `ep run` and submit their Results using `hosted submit`.
+Read the [hosted lifecycle](references/hosted-lifecycle.md) before
 execution; claims expire and model work uses the active inference environment.
 
 [Incremental CLI authoring](references/cli-authoring.md) · [CLI lifecycle](references/cli-lifecycle.md) · [Authoring and durable execution](references/authoring-and-execution.md) · [Worked examples](references/examples.md). Shared machine state uses `edsl:edsl-shared-state`. Project sign-offs use `edsl:edsl-workflow-gates`.

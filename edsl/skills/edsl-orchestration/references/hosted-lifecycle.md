@@ -19,13 +19,45 @@ file path. Retry launch using the same output file: the run UUID is saved before
 the request. If the server created a run but its initial response was lost, its
 tokens cannot be recovered; use the owner's seat-link API to rotate them.
 
-## LLM interviews
+## Automatic LLM worker
+
+```sh
+ep orchestration hosted work RUN_UUID --output worker --execute
+```
+
+This drives ready LLM seats through ordinary remote EDSL Jobs, using the active
+inference account and its normal billing path. It requests fresh inference,
+saves private Jobs/Results packages and job receipts, renews leases, and submits
+results. It waits when humans or other workers must act. `--max-items` defaults
+to 2000 and `--timeout` to 3600 seconds. Check `data.state`: a timeout can leave
+it `running` with a pending claim.
+
+Resume with the same command and directory. A saved remote job is polled, not
+submitted again. A saved settlement is retried without inference. The manifest
+pins the experiment host and inference environment; switching either requires
+a different directory.
+
+If job creation was not acknowledged, the worker stops rather than automatically
+launching another potentially billable job. Use `ep jobs list --page 1 --page_size
+50` to find the job whose description names the claim, then reconcile it:
+
+```sh
+ep orchestration hosted attach-job --claim worker/CLAIM_UUID/claim.json --job JOB_UUID
+```
+
+This verifies the remote job's claim description and full definition before
+attaching its receipt. Then resume `work`. Do not delete a submission marker to
+force a repeat. These steps prevent blind retries; they do not guarantee exactly
+one provider call across independent workers/crashes. Server exports retain
+job/Results UUIDs as owner-submitted provenance.
+
+## Individual LLM interviews
 
 Human seats use browser links. For a configured LLM seat:
 
 ```sh
 ep orchestration hosted claim RUN_UUID --output turn-001
-ep run turn-001/job.ep --output turn-001/results.ep
+ep run turn-001/job.ep --fresh --output turn-001/results.ep
 ep orchestration hosted submit --claim turn-001/claim.json --results turn-001/results.ep
 ```
 
@@ -50,8 +82,8 @@ ep orchestration hosted heartbeat --claim turn-001/claim.json
 ```
 
 Renewal is limited to one hour from the attempt's start. Long remote jobs require
-background execution/status polling and heartbeats; this command group does not
-yet automate that loop. A late submission is saved but returns `accepted: false`.
+background execution/status polling and heartbeats; `hosted work` automates that
+loop. A late submission is saved but returns `accepted: false`.
 Do not interpret a successful HTTP response alone as an accepted game move.
 
 Record a known execution failure with `ep orchestration hosted fail --claim

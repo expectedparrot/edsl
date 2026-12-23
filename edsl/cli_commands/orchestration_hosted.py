@@ -292,3 +292,86 @@ def register_hosted_commands(group):
             receipt = client.settle(saved["run_id"], saved["claim_id"], payload)
             write_json(claim_path.parent / "receipt.json", receipt)
         return receipt
+
+    @hosted.command("work")
+    @click.argument("run_id", type=click.UUID)
+    @click.option(
+        "--output",
+        "root",
+        required=True,
+        type=click.Path(path_type=Path, file_okay=False),
+    )
+    @click.option(
+        "--execute",
+        is_flag=True,
+        help="Authorize remote EDSL jobs for the run's LLM seats.",
+    )
+    @click.option(
+        "--max-items", default=2000, type=click.IntRange(1, 2000), show_default=True
+    )
+    @click.option(
+        "--timeout", default=3600, type=click.IntRange(1, 86400), show_default=True
+    )
+    @click.option(
+        "--poll-interval", default=5, type=click.IntRange(1, 30), show_default=True
+    )
+    @server_option
+    @guarded
+    def work(run_id, root, execute, max_items, timeout, poll_interval, url):
+        """Run LLM seats with durable remote job receipts, heartbeat and recovery."""
+        if not execute:
+            error(
+                "USAGE_ERROR",
+                "Use --execute to run remote model jobs; use claim to inspect work without inference.",
+                exit_code=EXIT_USAGE,
+            )
+        from edsl.workflows.hosted_worker import HostedWorker, RemoteJobs
+
+        return HostedWorker(HostedClient(url), RemoteJobs()).run(
+            run_id,
+            root,
+            max_items=max_items,
+            timeout=timeout,
+            poll_interval=poll_interval,
+        )
+
+    @hosted.command("attach-job")
+    @click.option(
+        "--claim",
+        "claim_path",
+        required=True,
+        type=click.Path(exists=True, path_type=Path),
+    )
+    @click.option("--job", "job_uuid", required=True, type=click.UUID)
+    @server_option
+    @guarded
+    def attach_job(claim_path, job_uuid, url):
+        """Reconcile a lost submission reply by verifying a remote job's identity."""
+        from edsl import Jobs
+        from edsl.workflows.hosted_worker import RemoteJobs
+
+        client, provider = HostedClient(url), RemoteJobs()
+        with FileLock(str(claim_path.parent / ".lock"), timeout=0):
+            saved = read_claim(claim_path, client)
+            marker = json.loads(
+                (claim_path.parent / "provider-submission.json").read_text()
+            )
+            if (
+                marker["inference_server"] != provider.url
+                or marker["claim_id"] != saved["claim_id"]
+            ):
+                raise ValueError(
+                    "Submission marker belongs to another claim or inference environment"
+                )
+            job = Jobs.git.load(claim_path.parent / "job.ep", sync_coop=False)
+            provider.verify(str(job_uuid), job, saved["claim_id"])
+            destination = claim_path.parent / "remote-job.json"
+            receipt = {"job_uuid": str(job_uuid), "inference_server": provider.url}
+            if destination.exists() and json.loads(destination.read_text()) != receipt:
+                raise ValueError("A different remote job is already attached")
+            write_json(destination, receipt)
+        return {
+            "claim": str(claim_path),
+            "job_uuid": str(job_uuid),
+            "path": str(destination),
+        }
