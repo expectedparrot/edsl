@@ -21,6 +21,7 @@ For common tasks, skip search. To read one overview, use `ep skills show NAME --
 | Have LLMs classify or rate many items | `edsl-judgment-evaluations` |
 | Import a respondent CSV | `edsl-agent-lists` |
 | Create a human survey link | `edsl-human-survey` |
+| Email survey respondents, or get response alerts, transcripts or AI summaries | `edsl-human-survey-notifications` |
 | Print a survey or collect scanned responses | `edsl-human-survey-paper` |
 | Print a quiz from a Job and read scans into local Results | `edsl-paper-scans` |
 | Rake respondent weights to population margins | `edsl-results` |

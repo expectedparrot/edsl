@@ -1,6 +1,6 @@
 ---
 name: edsl-surveys
-description: Audit draft questionnaires and create or edit EDSL surveys, including question types, routing, option sampling, piping, memory, and survey imports.
+description: Audit draft questionnaires and create or edit EDSL surveys, including question types, routing, randomization, option sampling, piping, memory, and survey imports.
 tags: [edsl, surveys]
 ---
 
@@ -26,8 +26,10 @@ Edit wording with `ep surveys update-question survey.ep NAME --question-text "..
 To draw a random subset per interview, keep the multiple-choice option list or template and run `ep surveys update-question draft.ep NAME --patch '{"option_sample_size":2}' -o revised.ep`. Sampling occurs after resolving the list. For a full shuffle use `ep surveys set-option-randomization`. Check saved interviews with `ep results exposure results.ep --question NAME --options`. Compare the displayed list and one-based answer position with the recorded prompt.
 
 - [Construction and editing](references/construction-and-editing.md) covers piping, grouping, per-question models and rehearsals. For a follow-up that explains an answer, `set-memory --target FOLLOWUP=PRIOR` includes the earlier wording and answer.
+- [Randomization and exposure](references/randomization.md) maps each design to Results fields and analysis denominators.
 - [Question path cases](references/question-path-cases.md) verify branching and stop rules.
 - [Qualtrics migration](references/qualtrics-migration.md) handles survey URLs and QSFs.
+- [Background questions and API contracts](references/full-reference.md) cover thinking questions, image generation and AI-text detection.
 - [Survey API reference](references/survey-reference.md) gives Python constructors and examples.
 
 Standalone HTML surveys and fieldworker archives use `edsl:edsl-offline-surveys`. Web layout and respondent links use `edsl:edsl-human-survey`. Model execution uses `edsl:edsl-run`.

@@ -32,8 +32,8 @@ ep skills list
 
 Use the installed CLI's help to check flags before constructing a command. If a documented command is missing, run `ep info` in the same shell or harness. Check `data.installation.entry_point`, `python_executable`, `python_prefix`, and `package_directory` to see which installation handled the request. With `python -m edsl`, the entry point is the module file. `source_revision` reports the checkout's HEAD or a recorded Git installation commit when available, and is null for a wheel without revision metadata. The commit identifies the base revision and does not describe uncommitted edits. Configuration diagnostics redact credentials. See [Installation](/en/latest/installation) for environment setup.
 
-For shared-state machines, `ep state validate`, `ep state inspect`, and
-`ep state simulate` work with serialized Machine JSON. After a run, use
+For shared-state machines, `ep state validate`, `ep state inspect`,
+`ep state simulate`, and `ep state check` work with serialized Machine JSON. After a run, use
 `ep results state --file results.ep` to inspect persisted state bindings and
 snapshots. See [Testing and serialization](/en/latest/shared-state/testing-and-serialization#using-the-ep-cli)
 for the input format and examples.
@@ -61,6 +61,22 @@ For broad discovery, run `ep search "<research decision>"` and follow a resultâ€
 `next_command`. Use `ep search-sources` to see the active collections and playbooks.
 See [search across EDSL resources](/en/latest/agent_skills#search-across-edsl-resources) for
 configuration examples and object-only search.
+
+### Search Coop objects by stars and downloads
+
+```bash
+ep search --starred-by-me --type survey
+ep search --community --type survey --min-stars 5
+ep search --community --type agent_list --sort-by downloads --page 1 --page_size 10
+ep search --ownership mine --visibility private --min-downloads 10
+```
+
+`--starred-by-me` matches your own stars. `--min-stars` and `--min-downloads`
+use inclusive counts across users. Coop applies these filters before pagination.
+Use `--sort-by stars` or `--sort-by downloads` for the highest counts first,
+or add `--sort-ascending` for the lowest first. Search your library and the
+public catalog with separate commands. These options require a Coop server
+with activity search support and apply to catalog objects.
 
 ## Check a signed-off study folder
 

@@ -1,4 +1,5 @@
 import json
+import runpy
 import shlex
 from pathlib import Path
 from unittest.mock import Mock
@@ -109,6 +110,21 @@ def test_html_heading_and_link_fragments_share_a_slug():
     fragment = "per-question-model--system-prompt-thinking_question"
 
     assert _anchor_slug(heading) == _anchor_slug(fragment)
+
+
+def test_installed_self_play_example_learns_winning_moves_without_rust(tmp_path):
+    name = "edsl-shared-state-rust"
+    result = CliRunner().invoke(
+        skills_command, ["install", "--skill", name, "--target", str(tmp_path)]
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["status"] == "ok"
+    demo = runpy.run_path(str(tmp_path / name / "scripts" / "self_play.py"))
+    policy = demo["train"](demo["game"](), episodes=500, seed=7)
+    for left in range(1, 11):
+        assert 1 <= policy[left] <= min(2, left)
+        if left % 3:
+            assert (left - policy[left]) % 3 == 0
 
 
 def test_skills_routing_lists_linked_worked_example_reference():
@@ -571,3 +587,34 @@ def test_copy_conflict_preserves_installed_links(tmp_path):
     assert json.loads(result.output)["error"]["code"] == "SKILL_CONFLICT"
     for name in ("edsl-harness", "edsl-surveys"):
         assert (tmp_path / name).readlink() == SKILLS_ROOT / name
+
+
+def test_top_level_guide_defaults_to_the_router():
+    import edsl.__main__ as cli_module
+
+    runner = CliRunner()
+    top = runner.invoke(cli_module.app, ["guide"])
+    nested = runner.invoke(skills_command, ["guide", "expectedparrot"])
+
+    assert top.exit_code == 0, top.output
+    assert json.loads(top.output) == json.loads(nested.output)
+    assert json.loads(top.output)["data"]["name"] == "expectedparrot"
+
+
+def test_top_level_guide_accepts_a_name_and_human_output():
+    import edsl.__main__ as cli_module
+
+    runner = CliRunner()
+    named = json.loads(runner.invoke(cli_module.app, ["guide", "edsl-shared-state"]).output)
+    human = runner.invoke(cli_module.app, ["guide", "--human"])
+
+    assert named["data"]["name"] == "edsl-shared-state"
+    assert human.exit_code == 0
+    assert human.output.startswith("---\nname: expectedparrot")
+
+
+def test_top_level_index_lists_guide():
+    import edsl.__main__ as cli_module
+
+    index = json.loads(CliRunner().invoke(cli_module.app, []).output)
+    assert "guide" in index["data"]["commands"]

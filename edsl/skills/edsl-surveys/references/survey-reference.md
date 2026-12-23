@@ -401,6 +401,12 @@ The respective answer values look like `"2026-05-20"`,
 questions, an answer without an offset (for example, `2026-05-20T14:30:00`) is
 invalid.
 
+Use bounds implied by the study. For an unbounded date, the Humanize calendar
+runs from 1900 to 100 years from now. For datetime bounds, establish the intended
+time zone first. Compare instants and use the offset in effect on each date.
+For example, 09:00 in New York is `2026-01-15T09:00:00-05:00` in January and
+`2026-05-15T09:00:00-04:00` in May.
+
 ### QuestionBudget
 
 Allocating a fixed budget across multiple options.
@@ -1230,6 +1236,33 @@ results = survey.by(scenario_list).by(agent_list).by(model_list).run(
 ```
 
 Descriptive labels can include the study name and run type to make jobs and results easier to identify.
+
+For several independent remote jobs, `RemoteJobQueue` bounds in-process
+concurrency and yields each `(job_id, results, error)` as it finishes:
+
+```python
+from edsl.jobs import RemoteJobQueue
+
+job = survey.by(model)
+with RemoteJobQueue(max_workers=2, polling_interval=5.0) as queue:
+    queue.submit(job, job_id="job-1")
+    for job_id, results, error in queue.results():
+        if error is None:
+            results.select("answer.*").print()
+```
+
+The queue explicitly requests remote execution and reports failed, partially
+failed, or cancelled jobs in `error`. A partial failure can include answers
+from the runner even before a Results UUID is available. It does not fall back to local provider calls.
+
+Temporary connection and server errors are retried while polling and fetching.
+For any error after submission, `error.job_uuid` identifies the remote job. Check
+it with `ep jobs status <job_uuid>` before resubmitting, as it may still be running.
+
+Submit Jobs-like objects with `queue.submit(job, job_id="optional-id")` first.
+Queue shutdown waits for submitted jobs by default but does not cancel work
+already running remotely. The queue is process-local and is not a durable
+scheduler.
 
 ---
 

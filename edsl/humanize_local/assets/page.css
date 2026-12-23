@@ -1,0 +1,49 @@
+:root { color-scheme: light; font-family: "Plus Jakarta Sans", system-ui, sans-serif; }
+body { margin: 0; background: #f6f7f9; color: #1f2933; }
+#layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; min-height: 100vh; }
+/* The renderer sizes its own form from the width it gets, as on hosted pages, so the
+   survey column takes all of it: no padding or cap of its own. */
+#survey { width: 100%; min-width: 0; box-sizing: border-box; }
+#banner { font-size: 13px; color: #52606d; background: #e4e7eb; border-radius: 6px; padding: 8px 12px; margin-bottom: 16px; }
+#error { background: #fde8e8; color: #9b1c1c; border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; font-size: 14px; white-space: pre-wrap; }
+#controls { font-size: 13px; color: #52606d; margin-bottom: 12px; display: flex; align-items: center; gap: 10px; }
+#controls[hidden] { display: none; }
+#skip, #again, #restart {
+  font: inherit; font-size: 14px; padding: 6px 14px; border-radius: 6px; cursor: pointer;
+  border: 1px solid #9aa5b1; background: #fff; color: #1f2933;
+}
+#skip:hover, #again:hover, #restart:hover { background: #eef0f3; }
+#done { background: #fff; border-radius: 8px; padding: 20px 24px; }
+#dev {
+  border-left: 1px solid #d9dde2; background: #fff; padding: 16px; font-size: 13px;
+  height: 100vh; overflow: auto; position: sticky; top: 0; box-sizing: border-box;
+}
+#dev header { display: flex; justify-content: space-between; align-items: center; }
+#dev h2 { font-size: 15px; margin: 0; }
+#facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 12px 0; }
+#facts dt { color: #616e7c; }
+#facts dd { margin: 0; font-family: ui-monospace, monospace; word-break: break-all; }
+#problems { background: #fff4e5; color: #8a4b00; border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 12px; }
+#dev details { margin: 8px 0; }
+#dev summary { cursor: pointer; font-weight: 600; }
+#dev pre, #event-log { font-family: ui-monospace, monospace; font-size: 11.5px; background: #f5f7fa; border-radius: 6px; padding: 8px; max-height: 260px; overflow: auto; margin: 6px 0 0; }
+#event-log { padding-left: 34px; }
+#event-log li { margin: 2px 0; word-break: break-all; }
+#event-log .dropped { color: #9b1c1c; }
+#dev .note { color: #616e7c; font-size: 12px; line-height: 1.4; }
+#dev-toggle {
+  position: fixed; right: 16px; bottom: 16px; z-index: 20; font: inherit; font-size: 13px;
+  padding: 7px 14px; border-radius: 999px; border: 1px solid #9aa5b1; background: #fff;
+  color: #1f2933; cursor: pointer; box-shadow: 0 2px 6px rgba(0,0,0,.12);
+}
+#dev-toggle.alert { border-color: #c05621; color: #8a4b00; background: #fff4e5; }
+body.dev-closed #layout { grid-template-columns: 1fr; }
+body.dev-closed #dev { display: none; }
+@media (max-width: 1000px) {
+  #layout { grid-template-columns: 1fr; }
+  #dev { position: fixed; top: 0; right: 0; width: min(380px, 92vw); height: 100vh; z-index: 10;
+         box-shadow: -4px 0 16px rgba(0,0,0,.15); padding-bottom: 64px; }
+}
+/* The local notices keep an inset; the renderer's form below them sets its own. */
+#banner, #error, #controls, #done { margin-left: 24px; margin-right: 24px; }
+#banner { margin-top: 12px; }

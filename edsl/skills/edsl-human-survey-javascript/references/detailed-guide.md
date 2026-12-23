@@ -53,7 +53,11 @@ On a live survey, use `ep humanize schema set` to change or clear a script; see 
 CLI examples above.
 
 Every question type supports `javascript`, including survey messages, except
-`compute` and `image_generation`, which never appear on the page.
+`compute`, `detect_ai`, `image_generation` and `random`, which run automatically.
+
+To chart live results, use `edsl:edsl-shared-state` to render an aggregate table in
+a survey message. Read the displayed values from that table. A question hook
+cannot query shared state directly. Keep the table usable without the script.
 
 ## 3. Write the hook
 
@@ -62,18 +66,34 @@ A hook is the **body** of a function. Write statements; don't wrap them in
 
 | Name | What it is |
 |---|---|
-| `this.getQuestionContainer()` | The question's element. Find its inputs and add elements inside it. |
+| `this.getQuestionContainer()` | The question's `.edsl-question-container`: the question, without its comment field. Find its inputs and add elements inside it. |
 | `context.questionName` / `context.questionType` | Which question the hook is running for. |
 | `context.isPreview` | `true` on a preview link. Its answers don't appear in results. Its `ep.log` events are kept, and returned only when asked for (`include_previews`), marked `is_preview`. |
 | `ep.log(eventName, payload)` | Records an event against the response. |
 
-- The hook runs once each time its question appears. The same script on several
-  questions runs once for each; tell them apart with `context.questionName`.
+- The hook runs once each time its question appears, as soon as the question is on
+  the page. The same script on several questions runs once for each; tell them apart
+  with `context.questionName`.
+- **Return a cleanup function** if the script adds listeners to `window` or
+  `document`, or starts timers or animation frames. The respond page doesn't reload
+  between questions, so these keep running otherwise. The function is called when the
+  respondent leaves the question:
+
+  ```js
+  const onKey = (e) => { /* ... */ };
+  window.addEventListener("keydown", onKey);
+  const timer = setInterval(tick, 1000);
+  return () => { window.removeEventListener("keydown", onKey); clearInterval(timer); };
+  ```
+- An error the hook throws is caught and logged to the browser console; the
+  respondent can still answer and move on.
 - `context` carries nothing that identifies the respondent.
 - `ep.log`: `eventName` is a non-empty string (cut to 200 characters); `payload` is
   optional and must be JSON (no page elements, no objects that refer to themselves),
-  at most 4,000 characters as JSON. At most 10,000 events per response. It returns
-  nothing; events are sent in the background.
+  at most 4,000 characters as compact JSON; a larger event is dropped and the
+  session is marked `truncated`. At most 10,000 events per response. It returns
+  nothing; events are sent in the background, in batches, and when the page closes.
+  On a preview link each call is also printed to the browser console.
 
 ## 4. Rules a script must follow
 
@@ -117,8 +137,70 @@ info@expectedparrot.com.
 
 ## 5. Test it
 
+- **Locally first.** `ep humanize serve-local` runs the survey on this computer,
+  nothing sent to Expected Parrot:
+
+  ```bash
+  ep humanize serve-local survey.ep --schema humanize.json
+  ep humanize serve-local survey.ep --javascript game:question.ready=game.js --optional comments
+  ```
+
+  - **What runs.** Pages use Expected Parrot's respondent renderer, so a script must
+    set answers the way it would for respondents: the native value setter, then
+    `input`/`change` events. `question.ready` hooks run with `context` and `ep.log`,
+    and the `ep.log` limits apply.
+  - **Shared state.** Reads and writes go to SQLite files in the output directory and
+    persist between runs. `--fresh-state` moves previous state, responses and events
+    into a `previous-<id>` folder before starting a new run.
+  - **Live edits.** Edits to `--javascript` files and the `--schema` file are picked
+    up within a second: the page re-renders the current question with the new hooks
+    and keeps the respondent. Reloading the tab also keeps the respondent; "New
+    respondent" starts another. An edited survey file needs a restart.
+  - **The side panel** shows each event with the running payload size, shared state,
+    state writes and answers. The panel and console report script errors,
+    blocked dynamic code evaluation and blocked cross-origin fetches. The page
+    allows scripts from cdnjs and images and media from HTTPS hosts. Local runs
+    do not enforce all hosted script rules. The server checks those on save.
+  - **Output.** Responses go to `responses.jsonl`, and events to `events.jsonl` in the
+    same fields as `ep humanize events`. Stopping the server (Ctrl-C) saves the
+    completed responses as human Results in `results.ep`, with `agent.response_uuid`
+    and the local shared-state history. `--export-results` does the same without
+    serving. After you edit the questions, exports include only responses to the
+    current ones; `other_version_responses` counts the rest, which stay in
+    `responses.jsonl`. One run can use an output folder at a time.
+    `ep results event-summary`, `ep results state` and `ep results sql` then
+    work as on fielded data, so analysis code can be written before fielding.
+  - **Automated check.** `--check` visits every page in headless Chromium (needs
+    Playwright: `pip install playwright && playwright install chromium`). It reports
+    hook errors, blocked code, dropped `ep.log` events, console errors and hooks that
+    logged nothing, screenshots each page, and exits non-zero on problems. Run this
+    before asking a person to test. `--respondents 3` runs respondents in turns so they
+    share state; `--answers answers.json` (`{"name": ["Ada", "Bo"]}`) sets answers,
+    and the rest are simulated. By default checks use their own `check/` directory
+    with fresh state.
+
+    ```bash
+    ep humanize serve-local survey.ep --schema humanize.json --check --respondents 3 --answers answers.json
+    ```
+  - **Compare with hosted.** Local pages imitate hosted ones. After deploying, check
+    the imitation with `--compare-hosted <preview or respondent link>`. It walks the
+    hosted preview (`save_response=false`, so nothing is stored) and the local page
+    with the same answers, typing and clicking through each form. Page by page it
+    reports differences in the script's container, canvases, inputs, `edsl-` classes,
+    content pushed below Next, `ep.log` names and payload keys, and console errors.
+    Unclassed wrapper elements, and the content of pages that show shared state, are
+    listed as minor. Screenshots of both sides go to `compare/screenshots/`; the exit
+    status is non-zero when pages differ. Hosted previews keep their own preview state,
+    apart from the live survey's.
+
+    ```bash
+    ep humanize serve-local survey.ep --schema humanize.json --answers answers.json \
+      --compare-hosted "https://.../respond/human-surveys/<uuid>"
+    ```
+  - **Not covered:** question types the offline renderer lacks, grouped pages,
+    timing limits, assistants and respondent links.
 - **Runway previews don't run scripts** (see `edsl:edsl-human-survey-preview`). Check
-  layout there, but test behaviour on the live survey.
+  layout there, and test behaviour locally or on the live survey.
 - After deploying, have the researcher open `info["preview_url"]` with the browser's
   developer console open. Scripts run there exactly as for respondents, script errors
   appear in the console, and logged events are saved marked `is_preview`.

@@ -44,6 +44,7 @@ if TYPE_CHECKING:
     from .coop_human_survey_assets import HumanSurveyAsset
 
 from .exceptions import (
+    CoopSearchFiltersUnsupported,
     CoopInvalidURLError,
     CoopNoUUIDError,
     CoopServerResponseError,
@@ -1495,13 +1496,28 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         page_size: int = 10,
         sort_ascending: bool = False,
         community: bool = False,
+        *,
+        sort_by: Optional[Literal["created", "updated", "stars", "downloads", "relevance"]] = None,
+        starred_by_me: bool = False,
+        min_stars: Optional[int] = None,
+        min_downloads: Optional[int] = None,
+        search_text: Optional[str] = None,
+        ownership: Optional[Literal["mine", "shared"]] = None,
+        created_since: Optional[str] = None,
+        created_before: Optional[str] = None,
+        updated_since: Optional[str] = None,
+        updated_before: Optional[str] = None,
     ) -> "CoopRegularObjects":
         """
         Retrieve objects either owned by the user or shared with them.
 
         Notes:
-        - search_query only works with the description field.
-        - If sort_ascending is False, then the most recently created objects are returned first.
+        - search_query matches alias, description, or UUID substrings. search_text uses English
+          full-text matching on aliases and descriptions (AND by default, quotes, OR, and minus).
+        - ownership narrows the personal library. Date starts are inclusive and ends exclusive.
+        - Structured filters require a server that acknowledges them in its response.
+        - Text searches default to relevance on supporting servers. Select created, updated, stars, or downloads to override.
+        - starred_by_me filters by the authenticated user's stars. Count minimums are inclusive.
         - If community is False, then only objects owned by the user or shared with the user are returned.
         - If community is True, then only public objects not owned by the user are returned.
         """
@@ -1519,6 +1535,30 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
             "page_size": page_size,
             "sort_ascending": sort_ascending,
         }
+        if search_text is not None and (search_query is not None or not search_text.strip()):
+            raise CoopValueError("Supply either a nonblank search_text or search_query.")
+        if ownership and community:
+            raise CoopValueError("ownership applies to the personal library.")
+        structured = {key: value for key, value in {
+            "search_text": search_text, "ownership": ownership, "created_since": created_since,
+            "created_before": created_before, "updated_since": updated_since, "updated_before": updated_before,
+        }.items() if value is not None}
+        params.update(structured)
+        activity = {}
+        if starred_by_me:
+            activity["starred_by_me"] = True
+        for name, value in (("min_stars", min_stars), ("min_downloads", min_downloads)):
+            if value is not None:
+                if type(value) is not int or not 0 <= value <= 2147483647:
+                    raise CoopValueError(f"{name} must be a nonnegative 32-bit integer.")
+                activity[name] = value
+        params.update(activity)
+        if sort_by == "relevance" and not (search_query or search_text):
+            raise CoopValueError("Relevance sorting requires search_query or search_text.")
+        if sort_by not in (None, "created", "updated", "stars", "downloads", "relevance"):
+            raise CoopValueError("sort_by must be created, updated, stars, downloads, or relevance.")
+        if sort_by is not None:
+            params["sort_by"] = sort_by
         if object_type:
             params["type"] = self._validate_object_types(object_type)
         if visibility:
@@ -1535,6 +1575,12 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         )
         self._resolve_server_response(response)
         content = response.json()
+        if activity and content.get("activity_filters") != activity:
+            raise CoopSearchFiltersUnsupported("Coop did not confirm the star or download filters.")
+        if sort_by not in (None, "created") and content.get("sort_by") != sort_by:
+            raise CoopSearchFiltersUnsupported(f"Coop did not confirm sorting by {sort_by}.")
+        if structured and content.get("search_filter_version") != 1:
+            raise CoopSearchFiltersUnsupported("Coop did not confirm support for structured object filters.")
         objects = []
         for o in content.get("objects", []):
             object = Scenario(
@@ -1556,7 +1602,9 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
             )
             if community:
                 object["view_count"] = o.get("view_count")
-                object["download_count"] = o.get("download_count")
+            for field in ("star_count", "download_count", "match_rank"):
+                if field in o:
+                    object[field] = o[field]
             objects.append(object)
 
         current_page = content.get("current_page")
@@ -6121,14 +6169,16 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
 
     def get_humanize_email_access(self) -> bool:
         """
-        Whether your account may send email from human surveys.
+        Whether your account may email respondents from human surveys.
 
-        Survey email is available on approved accounts only. This covers
-        invitations, reminders, transcripts, and owner alerts. Access follows
-        the survey's owner, so this answers for the human surveys you create.
+        Emailing respondents, and any manual or scheduled send, is available on
+        approved accounts only. Callbacks that only email you, the survey's
+        owner, don't need approval, just a verified account email. Access
+        follows the survey's owner, so this answers for the human surveys you
+        create.
 
         Returns:
-            bool: True if human surveys you own may send email.
+            bool: True if human surveys you own may email respondents.
 
         Example:
             >>> coop.get_humanize_email_access()  # doctest: +SKIP
@@ -6374,6 +6424,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         human_survey_uuid: str,
         filename: Optional[str] = None,
         *,
+        name: Optional[str] = None,
         collection_mode: Optional[str] = None,
         collection_instructions: Optional[str] = None,
         packets: Optional[int] = None,
@@ -6381,8 +6432,11 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         transcribe_handwriting: Optional[bool] = None,
         variants: "Optional[list[dict]]" = None,
     ) -> dict:
-        """Register a paper form and return its PDF, UUID and layout summary.
+        """Register a paper form and return its PDF, UUID, name and layout summary.
 
+        name tells print runs apart on Collect and in the results. It can have
+        up to 100 characters and must be unique within the survey. By default
+        it's the paper size and date.
         collection_mode selects proctor, self_upload or either. Only proctor
         disables participant uploads. Organizer scans are always available.
         Pass variants for a mixed run of fixed question subsets. Each variant
@@ -6402,6 +6456,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         if collection_mode not in (None, "proctor", "self_upload", "either"):
             raise ValueError("Choose proctor, self_upload or either.")
         options = dict(
+            name=name,
             collection_mode=collection_mode,
             collection_instructions=collection_instructions,
             packets=packets,
@@ -6464,6 +6519,21 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         """Return registered forms and their printed field maps, newest first."""
         response = self._send_server_request(
             uri=f"api/v0/human-surveys/{human_survey_uuid}/paper-forms", method="GET"
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def rename_paper_form(
+        self, human_survey_uuid: str, form_uuid: str, name: str
+    ) -> dict:
+        """Rename a print run. Its earlier responses show the new name in results too.
+
+        The name can have up to 100 characters and must be unique within the survey.
+        """
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/paper-forms/{form_uuid}",
+            method="PATCH",
+            payload={"name": name},
         )
         self._resolve_server_response(response)
         return response.json()
