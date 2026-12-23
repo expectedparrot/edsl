@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from collections import defaultdict
 from functools import lru_cache
 import json
@@ -260,7 +260,7 @@ class SQLiteWorkflowStore:
         random_seed: str | int | None = None,
         assignments: Iterable[tuple[str, str]] = (),
     ) -> None:
-        now = _now()
+        now = self.now()
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute(
@@ -275,7 +275,7 @@ class SQLiteWorkflowStore:
             for step_name, participant_id in assignments:
                 db.execute(
                     "INSERT INTO workflow_items VALUES (?, ?, ?, ?, 'blocked', ?, NULL, NULL)",
-                    (str(uuid4()), instance_id, step_name, participant_id, _now()),
+                    (str(uuid4()), instance_id, step_name, participant_id, self.now()),
                 )
             db.execute(
                 "INSERT INTO workflow_instance_contracts VALUES (?, ?, ?)",
@@ -347,7 +347,7 @@ class SQLiteWorkflowStore:
         with self.connect() as db:
             db.execute(
                 "INSERT INTO workflow_items VALUES (?, ?, ?, ?, 'blocked', ?, NULL, NULL)",
-                (item_id, instance_id, step_name, participant_id, _now()),
+                (item_id, instance_id, step_name, participant_id, self.now()),
             )
         return item_id
 
@@ -389,7 +389,7 @@ class SQLiteWorkflowStore:
             db.execute(
                 "INSERT INTO workflow_executor_resolutions VALUES (?, ?, ?, ?) "
                 "ON CONFLICT(work_item_id) DO NOTHING",
-                (work_item_id, kind, encoded, _now()),
+                (work_item_id, kind, encoded, self.now()),
             )
             saved = db.execute(
                 "SELECT kind, options FROM workflow_executor_resolutions WHERE work_item_id = ?",
@@ -457,7 +457,7 @@ class SQLiteWorkflowStore:
                 if anchor is None:
                     db.execute(
                         "INSERT OR IGNORE INTO workflow_clock_starts VALUES (?, ?, ?)",
-                        (item["instance_id"], item["step_name"], _now()),
+                        (item["instance_id"], item["step_name"], self.now()),
                     )
                     started = db.execute(
                         "SELECT started_at FROM workflow_clock_starts WHERE instance_id = ? AND step_name = ?",
@@ -498,7 +498,7 @@ class SQLiteWorkflowStore:
                     status = 'pending', payload = excluded.payload,
                     created_at = excluded.created_at
                 """,
-                (str(uuid4()), item_id, json.dumps(payload), _now()),
+                (str(uuid4()), item_id, json.dumps(payload), self.now()),
             )
             self._event(
                 db,
@@ -536,7 +536,7 @@ class SQLiteWorkflowStore:
                 ).fetchone()
                 if (
                     deadline is None
-                    or deadline["due_at"] > _now()
+                    or deadline["due_at"] > self.now()
                     or json.loads(deadline["config"])["on_expiry"] != "skip"
                 ):
                     db.rollback()
@@ -544,7 +544,7 @@ class SQLiteWorkflowStore:
                 self._record_deadline_action(db, item, "skip")
             db.execute(
                 "UPDATE workflow_items SET status = ?, completed_at = ? WHERE id = ?",
-                ("superseded" if superseded else "skipped", _now(), item_id),
+                ("superseded" if superseded else "skipped", self.now(), item_id),
             )
             db.execute(
                 "UPDATE workflow_outbox SET status = 'cancelled' WHERE work_item_id = ? AND status = 'pending'",
@@ -566,6 +566,11 @@ class SQLiteWorkflowStore:
 
     @staticmethod
     def now():
+        """UTC ISO time; host adapters may override this per store instance.
+
+        All journal timestamps, deadlines and lease decisions use this clock.
+        The default retains the context-local rehearsal clock.
+        """
         return _now()
 
     def release_ready(self, item_id, config):
@@ -577,7 +582,7 @@ class SQLiteWorkflowStore:
                 (item_id,),
             ).fetchone()
             if saved:
-                return saved["ready_at"] <= _now()
+                return saved["ready_at"] <= self.now()
             item = db.execute(
                 "SELECT instance_id FROM workflow_items WHERE id = ?", (item_id,)
             ).fetchone()
@@ -606,7 +611,7 @@ class SQLiteWorkflowStore:
                 {"work_item_id": item_id, "ready_at": ready_at},
             )
             db.commit()
-            return ready_at <= _now()
+            return ready_at <= self.now()
 
     def waiting_releases(self, instance_id, *, due=False):
         return self.rows(
@@ -615,7 +620,7 @@ class SQLiteWorkflowStore:
             "WHERE i.instance_id = ? AND i.status = 'blocked' "
             + ("AND r.ready_at <= ? " if due else "")
             + "ORDER BY r.ready_at, i.id",
-            (instance_id, _now()) if due else (instance_id,),
+            (instance_id, self.now()) if due else (instance_id,),
         )
 
     def deadline(self, item_id):
@@ -640,18 +645,18 @@ class SQLiteWorkflowStore:
             "SELECT i.* FROM workflow_items i JOIN workflow_deadlines d ON d.work_item_id = i.id "
             "WHERE i.instance_id = ? AND d.due_at <= ? AND i.status IN ('ready', 'in_progress') "
             "ORDER BY d.due_at, i.id",
-            (instance_id, _now()),
+            (instance_id, self.now()),
         )
 
     def _record_deadline_action(self, db, item, kind):
         db.execute(
             "INSERT INTO workflow_deadline_actions VALUES (?, ?, ?)",
-            (item["id"], kind, _now()),
+            (item["id"], kind, self.now()),
         )
         db.execute(
             "UPDATE workflow_attempts SET status = 'abandoned', error_kind = 'deadline_expired', finished_at = ? "
             "WHERE work_item_id = ? AND status = 'running'",
-            (_now(), item["id"]),
+            (self.now(), item["id"]),
         )
         self._event(
             db,
@@ -859,7 +864,7 @@ class SQLiteWorkflowStore:
                 "WHERE outbox.id = ? AND outbox.status = 'pending' "
                 "AND instances.status = 'running' "
                 "AND items.status IN ('ready', 'in_progress')",
-                (token, _now(), outbox_id),
+                (token, self.now(), outbox_id),
             ).rowcount
         return token if changed else None
 
@@ -908,7 +913,7 @@ class SQLiteWorkflowStore:
                 VALUES (?, ?, ?, ?, 'waiting', ?, NULL)
                 ON CONFLICT(provider, work_item_id) DO NOTHING
                 """,
-                (provider, work_item_id, resource_id, delivery_id, _now()),
+                (provider, work_item_id, resource_id, delivery_id, self.now()),
             )
 
     def external_tasks(
@@ -927,20 +932,20 @@ class SQLiteWorkflowStore:
         with self.connect() as db:
             db.execute(
                 "UPDATE workflow_external_tasks SET status = ?, completed_at = ? WHERE provider = ? AND work_item_id = ?",
-                (status, _now(), provider, work_item_id),
+                (status, self.now(), provider, work_item_id),
             )
 
     def mark_opened(self, item_id: str) -> None:
         with self.connect() as db:
             db.execute(
                 "UPDATE workflow_items SET status = 'in_progress', opened_at = COALESCE(opened_at, ?) WHERE id = ? AND status IN ('ready', 'in_progress')",
-                (_now(), item_id),
+                (self.now(), item_id),
             )
 
     def start_attempt(self, item_id: str, *, lease_seconds: float) -> dict[str, Any]:
         if lease_seconds <= 0:
             raise ValueError("lease duration must be positive")
-        now = datetime.now(timezone.utc)
+        now = datetime.fromisoformat(self.now())
         expires = now + timedelta(seconds=lease_seconds)
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -1021,7 +1026,7 @@ class SQLiteWorkflowStore:
                 UPDATE workflow_attempts SET status = ?, error_kind = ?,
                     error_message = ?, finished_at = ? WHERE id = ?
                 """,
-                (status, error_kind, error_message, _now(), attempt_id),
+                (status, error_kind, error_message, self.now(), attempt_id),
             )
             self._event(
                 db,
@@ -1125,11 +1130,11 @@ class SQLiteWorkflowStore:
                 return False
             db.execute(
                 "UPDATE workflow_items SET status = 'failed', completed_at = ? WHERE id = ?",
-                (_now(), item_id),
+                (self.now(), item_id),
             )
             db.execute(
                 "UPDATE workflow_instances SET status = 'failed', completed_at = ? WHERE id = ?",
-                (_now(), item["instance_id"]),
+                (self.now(), item["instance_id"]),
             )
             self._event(
                 db,
@@ -1143,7 +1148,7 @@ class SQLiteWorkflowStore:
     def recover_items(self, instance_id: str, *, max_attempts: int) -> list[str]:
         """Requeue abandoned deliveries and attempts whose leases have expired."""
         recovered: list[str] = []
-        now = datetime.now(timezone.utc).isoformat()
+        now = self.now()
         for item in self.items(instance_id):
             if item["status"] not in ("ready", "in_progress"):
                 continue
@@ -1214,7 +1219,7 @@ class SQLiteWorkflowStore:
                     json.dumps(dict(survey)),
                     json.dumps(dict(shared_state)),
                     json.dumps(dict(state_versions)),
-                    _now(),
+                    self.now(),
                 ),
             )
             if inserted.rowcount:
@@ -1274,7 +1279,7 @@ class SQLiteWorkflowStore:
                     canonical_data(display),
                     canonical_data(shared_state),
                     canonical_data(state_versions),
-                    _now(),
+                    self.now(),
                 ),
             )
         return self.observation(item_id, identifier)
@@ -1355,12 +1360,12 @@ class SQLiteWorkflowStore:
                     item_id,
                     idempotency_key,
                     json.dumps(dict(answers)),
-                    _now(),
+                    self.now(),
                 ),
             )
             db.execute(
                 "UPDATE workflow_items SET status = 'completed', completed_at = ? WHERE id = ?",
-                (_now(), item_id),
+                (self.now(), item_id),
             )
             self._event(
                 db,
@@ -1380,7 +1385,7 @@ class SQLiteWorkflowStore:
                 if attempt is not None and attempt["status"] == "running":
                     db.execute(
                         "UPDATE workflow_attempts SET status = 'succeeded', finished_at = ? WHERE id = ?",
-                        (_now(), attempt["id"]),
+                        (self.now(), attempt["id"]),
                     )
                     self._event(
                         db,
@@ -1482,7 +1487,7 @@ class SQLiteWorkflowStore:
                 "SELECT due_at, config FROM workflow_deadlines WHERE work_item_id = ?",
                 (item_id,),
             ).fetchone()
-            expired = deadline is not None and deadline["due_at"] <= _now()
+            expired = deadline is not None and deadline["due_at"] <= self.now()
             if deadline_expired:
                 if (
                     not expired
@@ -1501,7 +1506,7 @@ class SQLiteWorkflowStore:
                     attempt is None
                     or attempt["work_item_id"] != item_id
                     or attempt["status"] != "running"
-                    or attempt["lease_expires_at"] <= _now()
+                    or attempt["lease_expires_at"] <= self.now()
                 ):
                     raise ValueError("submission attempt does not own a current lease")
             elif db.execute(
@@ -1513,7 +1518,7 @@ class SQLiteWorkflowStore:
                 )
             db.execute(
                 "INSERT INTO workflow_submission_intents VALUES (?, ?, ?, ?, ?)",
-                (item_id, idempotency_key, encoded, attempt_id, _now()),
+                (item_id, idempotency_key, encoded, attempt_id, self.now()),
             )
             if observation_id is not None:
                 db.execute(
@@ -1575,7 +1580,7 @@ class SQLiteWorkflowStore:
                 return False
             changed = db.execute(
                 "UPDATE workflow_instances SET status = 'completed', completed_at = ? WHERE id = ? AND status = 'running'",
-                (_now(), instance_id),
+                (self.now(), instance_id),
             ).rowcount
             if changed:
                 self._event(db, instance_id, "workflow.completed", {})
@@ -1595,11 +1600,14 @@ class SQLiteWorkflowStore:
             )
         ]
 
-    @staticmethod
     def _event(
-        db: sqlite3.Connection, instance_id: str, kind: str, payload: Mapping[str, Any]
+        self,
+        db: sqlite3.Connection,
+        instance_id: str,
+        kind: str,
+        payload: Mapping[str, Any],
     ) -> None:
         db.execute(
             "INSERT INTO workflow_events(instance_id, kind, payload, created_at) VALUES (?, ?, ?, ?)",
-            (instance_id, kind, json.dumps(dict(payload)), _now()),
+            (instance_id, kind, json.dumps(dict(payload)), self.now()),
         )
