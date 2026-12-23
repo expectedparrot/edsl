@@ -1398,20 +1398,93 @@ def register(humanize: click.Group) -> None:
     @click.argument("human_survey_uuid")
     @click.option("--page", default=1, type=int, help="Page number.")
     @click.option("--page_size", default=50, type=int, help="Results per page.")
-    def humanize_respondents(human_survey_uuid, page, page_size):
-        """List human survey respondents."""
+    @click.option("--all", "all_pages", is_flag=True, help="Fetch every page and return one list.")
+    @click.option(
+        "--status",
+        default=None,
+        help="Comma-separated response statuses to keep: not_started, in_progress, completed, expired.",
+    )
+    @click.option(
+        "--updated-since",
+        default=None,
+        help="Keep respondents with response activity at or after this ISO 8601 time (naive times are UTC).",
+    )
+    def humanize_respondents(human_survey_uuid, page, page_size, all_pages, status, updated_since):
+        """List human survey respondents with their status and response timestamps.
+
+        Each respondent has agent_index, respondent_uuid, url, response_status,
+        started_at, completed_at and last_activity_at. To poll for changes, pass the
+        time of your previous read as --updated-since.
+        """
         try:
             from edsl.coop import Coop
 
-            output(jsonable(Coop().get_human_survey_respondents(
+            coop = Coop()
+            if all_pages:
+                respondents = coop._get_all_human_survey_respondents(
+                    human_survey_uuid,
+                    page_size=page_size,
+                    status=status,
+                    updated_since=updated_since,
+                )
+                output(jsonable({"respondents": respondents, "total": len(respondents)}))
+                return
+            output(jsonable(coop.get_human_survey_respondents(
                 human_survey_uuid,
                 page=page,
                 page_size=page_size,
+                status=status,
+                updated_since=updated_since,
             )))
         except SystemExit:
             raise
         except Exception as e:
             error("HUMANIZE_ERROR", str(e), exit_code=EXIT_REMOTE)
+
+
+    def _respondent_link_change(action, human_survey_uuid, respondent_uuids, agent_indexes):
+        if not respondent_uuids and not agent_indexes:
+            _humanize_usage_error("Supply --respondent or --agent-index at least once.")
+        try:
+            from edsl.coop import Coop
+
+            method = getattr(Coop(), f"{action}_human_survey_respondent_links")
+            output(jsonable(method(
+                human_survey_uuid,
+                respondent_uuids=list(respondent_uuids),
+                agent_indexes=list(agent_indexes),
+            )))
+        except SystemExit:
+            raise
+        except Exception as e:
+            error("HUMANIZE_ERROR", str(e), exit_code=EXIT_REMOTE)
+
+
+    @humanize.command("expire-links")
+    @click.argument("human_survey_uuid")
+    @click.option("--respondent", "respondent_uuids", multiple=True, help="Respondent uuid. Repeat for several.")
+    @click.option("--agent-index", "agent_indexes", multiple=True, type=int, help="Agent-list index. Repeat for several.")
+    def humanize_expire_links(human_survey_uuid, respondent_uuids, agent_indexes):
+        """Expire respondents' personal links.
+
+        A visit to an expired link shows the survey as closed; someone already
+        partway through can still finish. Completed respondents are unchanged.
+        Nothing changes unless every named respondent belongs to the survey.
+        """
+        _respondent_link_change("expire", human_survey_uuid, respondent_uuids, agent_indexes)
+
+
+    @humanize.command("reopen-links")
+    @click.argument("human_survey_uuid")
+    @click.option("--respondent", "respondent_uuids", multiple=True, help="Respondent uuid. Repeat for several.")
+    @click.option("--agent-index", "agent_indexes", multiple=True, type=int, help="Agent-list index. Repeat for several.")
+    def humanize_reopen_links(human_survey_uuid, respondent_uuids, agent_indexes):
+        """Reopen expired personal links.
+
+        A respondent with an attempt underway returns to in_progress, anyone else
+        to not_started.
+        """
+        _respondent_link_change("reopen", human_survey_uuid, respondent_uuids, agent_indexes)
 
 
     @humanize.command("links")
@@ -3318,7 +3391,7 @@ def register(humanize: click.Group) -> None:
     @humanize_callbacks.command("create")
     @click.argument("human_survey_uuid")
     @click.option("--name", required=True, help="Callback name.")
-    @click.option("--type", "callback_type", help="Callback event type. Defaults to human_survey.answer_matched with --question; use human_survey.response_submitted to check the final answer.")
+    @click.option("--type", "callback_type", help="Callback event type: human_survey_respondent.started, human_survey_respondent.completed, human_survey_respondent.response_submitted, human_survey.response_submitted or human_survey.answer_matched. Defaults to human_survey.answer_matched with --question; use human_survey.response_submitted to check the final answer.")
     @click.option("--callback-url", "--webhook-url", multiple=True, help="POST matching events to this HTTPS URL. Repeat for multiple destinations.")
     @click.option("--question", help="Question name for an answer callback.")
     @click.option("--equals", help="Match this exact answer.")

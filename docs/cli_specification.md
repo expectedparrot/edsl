@@ -696,6 +696,10 @@ edsl humanize schema set <human_survey_uuid> --clear-javascript rating
 edsl humanize custom-js-access
 edsl humanize email-access
 edsl humanize respondents <human_survey_uuid> --page 1 --page_size 50
+edsl humanize respondents <human_survey_uuid> --all --status in_progress,completed
+edsl humanize respondents <human_survey_uuid> --updated-since 2026-06-01T12:00:00Z
+edsl humanize expire-links <human_survey_uuid> --agent-index 3 --agent-index 5
+edsl humanize reopen-links <human_survey_uuid> --respondent <respondent_uuid>
 edsl humanize events <human_survey_uuid> --limit 50
 edsl humanize events <human_survey_uuid> --all --output events.jsonl
 edsl humanize events <human_survey_uuid> --all --after <next_cursor> --output new.jsonl
@@ -714,6 +718,7 @@ edsl humanize deliveries wait <human_survey_uuid> <delivery_uuid> --timeout 60
 edsl humanize schedules create-one-time <human_survey_uuid> --name "Invite" --run_at 2026-07-05T12:00:00Z
 edsl humanize schedules create-cron <human_survey_uuid> --name "Weekly" --cron_expression "0 9 * * MON" --timezone America/New_York --max_jobs 4
 edsl humanize callbacks create <human_survey_uuid> --name "Transcript" --type human_survey_respondent.completed
+edsl humanize callbacks create <human_survey_uuid> --name "Started" --type human_survey_respondent.started --webhook-url https://example.org/hooks/survey
 edsl humanize callbacks list <human_survey_uuid>
 ```
 

@@ -33,10 +33,13 @@ from .exceptions import CoopServerResponseError
 from .coop_humanize_notifications import (
     HumanSurveyNotificationHandler,
 )
+from .webhooks import WebhookVerificationError, verify_webhook
 
 __all__ = [
     "Coop",
     "HumanSurveyNotificationHandler",
+    "verify_webhook",
+    "WebhookVerificationError",
     "EDSLObject",
     "ObjectType",
     "VisibilityType",

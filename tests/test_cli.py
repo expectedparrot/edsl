@@ -4180,6 +4180,8 @@ class TestHumanizeCli:
             "paper",
             "respondents",
             "links",
+            "expire-links",
+            "reopen-links",
             "events",
             "interactions",
             "assistant",
@@ -5947,10 +5949,13 @@ class TestHumanizeCli:
                 assert css == ".survey { color: red; }"
                 return {"message": "updated"}
 
-            def get_human_survey_respondents(self, human_survey_uuid, page=1, page_size=50):
+            def get_human_survey_respondents(
+                self, human_survey_uuid, page=1, page_size=50, status=None, updated_since=None
+            ):
                 assert human_survey_uuid == "human-survey-uuid"
                 assert page == 2
                 assert page_size == 5
+                assert (status, updated_since) == (None, None)
                 return {"respondents": [{"respondent_uuid": "resp-uuid"}], "page": page}
 
         monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
@@ -5974,6 +5979,76 @@ class TestHumanizeCli:
         assert json.loads(schema_result.output)["data"]["humanize_schema"]["questions"]["q0"]["optional"] is True
         assert json.loads(css_result.output)["data"]["message"] == "updated"
         assert json.loads(respondents_result.output)["data"]["respondents"][0]["respondent_uuid"] == "resp-uuid"
+
+    def test_humanize_respondents_filters_and_all_pages(self, monkeypatch):
+        import edsl.coop
+
+        calls = []
+
+        class FakeCoop:
+            def get_human_survey_respondents(self, human_survey_uuid, **kwargs):
+                calls.append(("page", kwargs))
+                return {"respondents": [{"agent_index": 3}], "total": 1}
+
+            def _get_all_human_survey_respondents(self, human_survey_uuid, **kwargs):
+                calls.append(("all", kwargs))
+                return [{"agent_index": 1}, {"agent_index": 2}]
+
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+        since = "2026-06-01T12:00:00Z"
+        filtered = CliRunner().invoke(
+            cli_module.app,
+            ["humanize", "respondents", "human-survey-uuid", "--status", "in_progress,completed", "--updated-since", since],
+        )
+        everything = CliRunner().invoke(
+            cli_module.app,
+            ["humanize", "respondents", "human-survey-uuid", "--all", "--page_size", "10", "--status", "completed"],
+        )
+
+        assert filtered.exit_code == 0, filtered.output
+        assert everything.exit_code == 0, everything.output
+        assert calls == [
+            ("page", {"page": 1, "page_size": 50, "status": "in_progress,completed", "updated_since": since}),
+            ("all", {"page_size": 10, "status": "completed", "updated_since": None}),
+        ]
+        assert json.loads(everything.output)["data"] == {
+            "respondents": [{"agent_index": 1}, {"agent_index": 2}],
+            "total": 2,
+        }
+
+    def test_humanize_expire_and_reopen_links(self, monkeypatch):
+        import edsl.coop
+
+        calls = []
+
+        class FakeCoop:
+            def expire_human_survey_respondent_links(self, human_survey_uuid, **kwargs):
+                calls.append(("expire", human_survey_uuid, kwargs))
+                return {"changed": [{"agent_index": 3}], "unchanged": []}
+
+            def reopen_human_survey_respondent_links(self, human_survey_uuid, **kwargs):
+                calls.append(("reopen", human_survey_uuid, kwargs))
+                return {"changed": [], "unchanged": []}
+
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+        expired = CliRunner().invoke(
+            cli_module.app,
+            ["humanize", "expire-links", "hs", "--agent-index", "3", "--agent-index", "5", "--respondent", "resp-1"],
+        )
+        reopened = CliRunner().invoke(
+            cli_module.app, ["humanize", "reopen-links", "hs", "--agent-index", "3"]
+        )
+        empty = CliRunner().invoke(cli_module.app, ["humanize", "expire-links", "hs"])
+
+        assert expired.exit_code == 0, expired.output
+        assert reopened.exit_code == 0, reopened.output
+        assert json.loads(expired.output)["data"]["changed"] == [{"agent_index": 3}]
+        assert calls == [
+            ("expire", "hs", {"respondent_uuids": ["resp-1"], "agent_indexes": [3, 5]}),
+            ("reopen", "hs", {"respondent_uuids": [], "agent_indexes": [3]}),
+        ]
+        assert empty.exit_code != 0
+        assert "--agent-index" in empty.output
 
     def _js_survey_path(self, tmp_path):
         from edsl.questions import QuestionCompute, QuestionFreeText
