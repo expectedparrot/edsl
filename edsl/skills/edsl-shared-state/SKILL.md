@@ -13,3 +13,5 @@ Attach state reads, questions and writes in execution order. Pass a typed answer
 For human respondents, publish the survey with `ep humanize create` and read its state with `ep humanize state current UUID` or `ep humanize state events UUID`. Some question types and settings can't be combined with shared state. See [human surveys](references/human-surveys.md) first.
 
 [Machine definitions and scopes](references/machines-and-scopes.md) · [Survey execution and provenance](references/survey-execution.md) · [Human surveys](references/human-surveys.md) · [Worked examples](references/examples.md) · [CLI validation and simulation](references/cli.md). For respondent-level branching and recovery see `edsl:edsl-orchestration`.
+
+For multi-agent conversations or follow-up surveys with private prior answers, use the runnable examples in `edsl:edsl-orchestration` (`ep skills show edsl-orchestration --reference references/rounds.md`).

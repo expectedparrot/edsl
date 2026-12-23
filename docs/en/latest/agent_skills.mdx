@@ -57,9 +57,9 @@ ep search "survey routing" --kind skill
 
 Positional search returns a ranked `data.results` list. Each hit includes its
 `kind`, `name`, `description`, `source`, and a runnable `next_command`.
-For the museum study you might read the AI visibility playbook to design the
-study and the Aivis package guide to run it. Local skills and packages work
-offline. Authentication enables hosted playbooks and object search. Check
+For the museum study, use the AI answer visibility playbook to plan the panel,
+run it through EDSL and track mentions across waves. Local skills and packages
+work offline. Authentication enables hosted playbooks and object search. Check
 `warnings` for skipped or inaccessible sources.
 
 The initial playbook source is `johnjhorton/research-agent`. Show your
@@ -86,7 +86,7 @@ filters, pagination, and `data.objects` response.
 
 ## Find method-specific packages
 
-`ep skills search "forecasting scoring probabilities"` returns Vorhersage in
+`ep skills search "forecasting scoring probabilities"` returns Predict in
 `data.packages`. Search the local catalog with a package name, a method, or a
 few words describing the task. When there is no full match, the CLI can suggest
 packages that share several query terms, giving more weight to distinctive words.

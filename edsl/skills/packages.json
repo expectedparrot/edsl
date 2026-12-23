@@ -30,21 +30,6 @@
     "installed_guide_command": "conversation guide"
   },
   {
-    "name": "Aivis",
-    "description": "Track how often AI models mention or recommend a brand alongside its competitors. Repeat a set of prompts over time and measure share of voice, sentiment and citation influence.",
-    "methods": [
-      "AI visibility",
-      "brand visibility",
-      "share of voice",
-      "brand mentions"
-    ],
-    "repository": "https://github.com/expectedparrot/aivis",
-    "readme_url": "https://raw.githubusercontent.com/expectedparrot/aivis/HEAD/README.md",
-    "guide_url": "https://raw.githubusercontent.com/expectedparrot/aivis/HEAD/README.md",
-    "installed_guide_command": "aivis guide",
-    "installed_next_command": "aivis next"
-  },
-  {
     "name": "Ariel",
     "description": "Split rent and assign rooms from housemates’ valuations. Check that rents add up and nobody prefers someone else’s room at its assigned price. Also allocate indivisible goods, chores, credit or shared fares.",
     "methods": [
@@ -78,21 +63,6 @@
     "installed_next_command": "bewley next"
   },
   {
-    "name": "Bower",
-    "description": "Plan a stakeholder study around a business hypothesis. Tailor interview questions to each stakeholder, collect human or simulated responses, and trace findings to the supporting interviews.",
-    "methods": [
-      "stakeholder interviews",
-      "stakeholder analysis",
-      "stakeholder research",
-      "hypothesis-driven interviews"
-    ],
-    "repository": "https://github.com/expectedparrot/bower",
-    "readme_url": "https://raw.githubusercontent.com/expectedparrot/bower/HEAD/README.md",
-    "guide_url": "https://raw.githubusercontent.com/expectedparrot/bower/HEAD/README.md",
-    "installed_guide_command": "bower guide",
-    "installed_next_command": "bower next"
-  },
-  {
     "name": "Dewey",
     "description": "Conduct a literature review from a collection of papers. Follow citation trails, screen studies for inclusion, extract evidence into a matrix, and trace synthesis claims back to findings.",
     "methods": [
@@ -108,22 +78,6 @@
     "guide_url": "https://raw.githubusercontent.com/expectedparrot/dewey/HEAD/README.md",
     "installed_guide_command": "dewey guide",
     "installed_next_command": "dewey next"
-  },
-  {
-    "name": "Flyvbjerg",
-    "description": "Forecast from historical results for comparable projects. Build a reference class from past cases, record sources and missing observations, and use the resulting distribution as an outside view of a new estimate.",
-    "methods": [
-      "reference class forecasting",
-      "outside view",
-      "historical benchmarking",
-      "comparable project estimates",
-      "reference class distribution"
-    ],
-    "repository": "https://github.com/expectedparrot/flyvbjerg",
-    "readme_url": "https://raw.githubusercontent.com/expectedparrot/flyvbjerg/HEAD/README.md",
-    "guide_url": "https://raw.githubusercontent.com/expectedparrot/flyvbjerg/HEAD/PRACTICE.md",
-    "installed_guide_command": "flyvbjerg guide",
-    "installed_next_command": "flyvbjerg next"
   },
   {
     "name": "Green",
@@ -150,21 +104,6 @@
     "installed_next_command": "green next"
   },
   {
-    "name": "Golden",
-    "description": "Help a consumer compare products. Elicit preferences and constraints, collect sourced product information, then compare utility against price and see how sensitive the decision is to the inputs.",
-    "methods": [
-      "consumer decision",
-      "preference interviews",
-      "product comparison",
-      "utility versus price"
-    ],
-    "repository": "https://github.com/expectedparrot/golden",
-    "readme_url": "https://raw.githubusercontent.com/expectedparrot/golden/HEAD/README.md",
-    "guide_url": "https://raw.githubusercontent.com/expectedparrot/golden/HEAD/README.md",
-    "installed_guide_command": "golden guide",
-    "installed_next_command": "golden next"
-  },
-  {
     "name": "Helmer",
     "description": "Run a Delphi panel in repeated rounds. Collect expert estimates, return anonymous group feedback alongside each expert’s previous answer, and track consensus, revisions and disagreement.",
     "methods": [
@@ -181,37 +120,6 @@
     "installed_next_command": "helmer next"
   },
   {
-    "name": "Ishikawa",
-    "description": "Investigate why a problem occurs. Build a fishbone diagram of candidate causes, follow chains of why questions, and track evidence and corrective actions for each explanation.",
-    "methods": [
-      "fishbone diagram",
-      "root cause analysis",
-      "cause and effect diagram",
-      "cause investigation"
-    ],
-    "repository": "https://github.com/expectedparrot/ishikawa",
-    "readme_url": "https://raw.githubusercontent.com/expectedparrot/ishikawa/HEAD/README.md",
-    "guide_url": "https://raw.githubusercontent.com/expectedparrot/ishikawa/HEAD/README.md",
-    "installed_guide_command": "ishikawa guide",
-    "installed_next_command": "ishikawa next"
-  },
-  {
-    "name": "Kahn",
-    "description": "Use two-axis scenario planning to build a matrix of four plausible futures. Turn critical uncertainties into narratives and compare how a policy or strategy performs across those futures.",
-    "methods": [
-      "scenario planning",
-      "scenario matrix",
-      "four futures",
-      "strategic scenarios",
-      "two by two scenario matrix"
-    ],
-    "repository": "https://github.com/expectedparrot/kahn",
-    "readme_url": "https://raw.githubusercontent.com/expectedparrot/kahn/HEAD/README.md",
-    "guide_url": "https://raw.githubusercontent.com/expectedparrot/kahn/HEAD/kahn/docs_content/agent-workflow.md",
-    "installed_guide_command": "kahn guide",
-    "installed_next_command": "kahn next"
-  },
-  {
     "name": "Katz",
     "description": "Review successive versions of an academic manuscript. Anchor findings to a section and Git revision, track which concerns were resolved, and produce a review report.",
     "methods": [
@@ -224,22 +132,6 @@
     "guide_url": "https://raw.githubusercontent.com/expectedparrot/katz/HEAD/src/katz/docs_content/workflow.md",
     "installed_guide_command": "katz guide",
     "installed_next_command": "katz next"
-  },
-  {
-    "name": "Langley",
-    "description": "Compare rival explanations using an evidence matrix. Score observations for consistency with competing hypotheses, identify contradicting evidence, and test how the ranking changes when a key observation is challenged.",
-    "methods": [
-      "analysis of competing hypotheses",
-      "ACH",
-      "hypothesis comparison",
-      "evidence matrix",
-      "diagnostic evidence"
-    ],
-    "repository": "https://github.com/expectedparrot/langley",
-    "readme_url": "https://raw.githubusercontent.com/expectedparrot/langley/HEAD/README.md",
-    "guide_url": "https://raw.githubusercontent.com/expectedparrot/langley/HEAD/README.md",
-    "installed_guide_command": "langley guide",
-    "installed_next_command": "langley next"
   },
   {
     "name": "MCDA",
@@ -258,21 +150,6 @@
     "installed_next_command": "mcda next"
   },
   {
-    "name": "Niles",
-    "description": "Maintain contact records, interaction notes and follow-up tasks for a team. Connect intake surveys to relationship histories and review proposed updates before applying them.",
-    "methods": [
-      "contact management",
-      "CRM",
-      "relationship management",
-      "contact follow-up"
-    ],
-    "repository": "https://github.com/expectedparrot/niles",
-    "readme_url": "https://raw.githubusercontent.com/expectedparrot/niles/HEAD/README.md",
-    "guide_url": "https://raw.githubusercontent.com/expectedparrot/niles/HEAD/AGENTS.md",
-    "installed_guide_command": "niles guide",
-    "installed_next_command": "niles next"
-  },
-  {
     "name": "Oneheart",
     "description": "Design and run Concordia social simulations. Define agent roles, treatments and outcome measurements, generate pilot code, and export results from experiments on interacting agents.",
     "methods": [
@@ -288,19 +165,24 @@
     "installed_next_command": "oneheart next"
   },
   {
-    "name": "Premortem",
-    "description": "Ask stakeholders to imagine a project has failed and explain what went wrong. Map failure modes into a causal graph, prioritize mitigations, and record open research questions.",
+    "name": "Predict",
+    "description": "Forecast binary events and map conditional probabilities. Record evidence, forecast each branch, combine the estimates and score sub-forecasts when outcomes resolve.",
     "methods": [
-      "pre-mortem",
-      "prospective hindsight",
-      "failure modes",
-      "project risk workshop"
+      "probability forecasting",
+      "binary event forecasting",
+      "event probabilities",
+      "forecast evaluation",
+      "conditional forecasting",
+      "condition mapping",
+      "sub-forecasts",
+      "event networks",
+      "forecaster disagreement"
     ],
-    "repository": "https://github.com/expectedparrot/premortem",
-    "readme_url": "https://raw.githubusercontent.com/expectedparrot/premortem/HEAD/README.md",
-    "guide_url": "https://raw.githubusercontent.com/expectedparrot/premortem/HEAD/AGENT.md",
-    "installed_guide_command": "premortem guide",
-    "installed_next_command": "premortem next"
+    "repository": "https://github.com/expectedparrot/predict",
+    "readme_url": "https://raw.githubusercontent.com/expectedparrot/predict/HEAD/README.md",
+    "guide_url": "https://raw.githubusercontent.com/expectedparrot/predict/HEAD/docs/AGENT_GUIDE.md",
+    "installed_guide_command": "predict guide",
+    "installed_next_command": "predict next"
   },
   {
     "name": "Pruefung",
@@ -426,21 +308,6 @@
     "installed_next_command": "uxtest next"
   },
   {
-    "name": "Vorhersage",
-    "description": "Forecast whether an event will occur. Record evidence and probability estimates, revise them as new information arrives, then evaluate forecasts against observed outcomes.",
-    "methods": [
-      "probability forecasting",
-      "binary event forecasting",
-      "event probabilities",
-      "forecast evaluation"
-    ],
-    "repository": "https://github.com/expectedparrot/vorhersage",
-    "readme_url": "https://raw.githubusercontent.com/expectedparrot/vorhersage/HEAD/README.md",
-    "guide_url": "https://raw.githubusercontent.com/expectedparrot/vorhersage/HEAD/docs/AGENT_GUIDE.md",
-    "installed_guide_command": "vorhersage guide",
-    "installed_next_command": "vorhersage next"
-  },
-  {
     "name": "Voting",
     "description": "Compare social choice rules and voting methods on the same ranked ballots. Aggregate preferences, count first choices, simulate instant-runoff elimination, and identify Condorcet winners from pairwise contests. Check how the choice of rule changes the result.",
     "methods": [
@@ -475,23 +342,6 @@
     "guide_url": "https://raw.githubusercontent.com/expectedparrot/zugunruhe/HEAD/README.md",
     "installed_guide_command": "zugunruhe guide",
     "installed_next_command": "zugunruhe next"
-  },
-  {
-    "name": "Zwicky",
-    "description": "Explore a design space by combining values across dimensions. Mark incompatible combinations with cross-consistency judgments, generate feasible configurations, and compare the remaining concepts.",
-    "methods": [
-      "morphological analysis",
-      "design space",
-      "morphological box",
-      "cross-consistency assessment",
-      "incompatible combinations",
-      "configuration space"
-    ],
-    "repository": "https://github.com/expectedparrot/zwicky",
-    "readme_url": "https://raw.githubusercontent.com/expectedparrot/zwicky/HEAD/README.md",
-    "guide_url": "https://raw.githubusercontent.com/expectedparrot/zwicky/HEAD/AGENTS.md",
-    "installed_guide_command": "zwicky guide",
-    "installed_next_command": "zwicky next"
   },
   {
     "name": "Zwill",

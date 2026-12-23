@@ -1,5 +1,5 @@
 {
-  "name": "Research Agent",
+  "name": "Research Playbooks",
   "purpose": "Research methods and playbooks for the EDSL research agent.",
   "items": [
     {
@@ -50,6 +50,14 @@
         "research-interview-design",
         "methods-ai-interview"
       ]
+    },
+    {
+      "alias": "stakeholder-interviews",
+      "title": "Test a proposal with stakeholder interviews",
+      "description": "Plan stakeholder interviews to test a proposal or business hypothesis. Tailor probes to each role and compare supporting and contradictory evidence across groups.",
+      "file": "playbooks/stakeholder-interviews.md",
+      "group": "Design and pretest a study",
+      "macaw_skills": []
     },
     {
       "alias": "conjoint-tradeoffs",
@@ -176,13 +184,21 @@
     },
     {
       "alias": "premortem",
-      "title": "Run a prospective failure review",
-      "description": "Imagine a specific plan has failed, identify causal paths, and turn preventable failures into actions with owners.",
+      "title": "Conduct a premortem",
+      "description": "Facilitate a premortem before a launch, investment or commitment. Elicit independent failure accounts, map mechanisms, score risks and design decision tests with named owners.",
       "file": "playbooks/premortem.md",
       "group": "Make decisions under uncertainty",
       "macaw_skills": [
         "research-premortem"
       ]
+    },
+    {
+      "alias": "root-cause-analysis",
+      "title": "Investigate a problem with a fishbone diagram",
+      "description": "Investigate an observed problem with root cause analysis, a fishbone diagram and five whys. Compare suspected causes and plan tests that can rule them out.",
+      "file": "playbooks/root-cause-analysis.md",
+      "group": "Make decisions under uncertainty",
+      "macaw_skills": []
     },
     {
       "alias": "strategic-scenarios",
@@ -205,6 +221,14 @@
       ]
     },
     {
+      "alias": "reference-class-forecasting",
+      "title": "Forecast from comparable past cases",
+      "description": "Use reference class forecasting to estimate a duration, cost or outcome from comparable historical projects. Show how case selection and missing data affect the forecast.",
+      "file": "playbooks/reference-class-forecasting.md",
+      "group": "Make decisions under uncertainty",
+      "macaw_skills": []
+    },
+    {
       "alias": "numerical-estimate",
       "title": "Estimate an uncertain quantity",
       "description": "Estimate an amount, count, or duration by decomposing it into quantities with units and uncertainty.",
@@ -217,7 +241,7 @@
     {
       "alias": "weighted-decision",
       "title": "Compare fixed options on explicit criteria",
-      "description": "Help a decision owner compare a fixed shortlist when several objectives matter and trade-offs could change the choice.",
+      "description": "Compare a fixed shortlist using hard requirements, evidence and weighted criteria. Use this for a product comparison, a purchase or another decision with trade-offs.",
       "file": "playbooks/weighted-decision.md",
       "group": "Make decisions under uncertainty",
       "macaw_skills": [
@@ -229,6 +253,14 @@
       "title": "Prepare a meeting around the decision",
       "description": "Prepare a meeting, decision, retrospective or status check. Gather independent participant input, identify blockers and disagreements, and turn the findings into a pre-read, a timed agenda or a recommendation to skip the meeting.",
       "file": "playbooks/meeting-preparation.md",
+      "group": "Collective choices and evidence reviews",
+      "macaw_skills": []
+    },
+    {
+      "alias": "contact-follow-up",
+      "title": "Track contacts and follow-up commitments",
+      "description": "Organize a private contact list, interaction notes and follow-up tasks. Identify overdue commitments and prepare the next conversation.",
+      "file": "playbooks/contact-follow-up.md",
       "group": "Collective choices and evidence reviews",
       "macaw_skills": []
     },
@@ -293,7 +325,7 @@
     {
       "alias": "product-design-space",
       "title": "Generate viable product configurations",
-      "description": "Generate feasible combinations of product design choices when there is no fixed shortlist yet. Surface constraints, competing objectives, and which prototypes to test.",
+      "description": "Use morphological analysis to generate feasible product configurations, check design constraints and choose contrasting prototypes to test.",
       "file": "playbooks/product-design-space.md",
       "group": "Explore products, conversations, and model behavior",
       "macaw_skills": [
@@ -324,7 +356,7 @@
     {
       "alias": "ai-answer-visibility",
       "title": "Measure mentions in model answers",
-      "description": "Track mentions or recommendations of an organization across a defined panel of prompts, models, and dates.",
+      "description": "Measure AI answer visibility, brand mentions, recommendations and citations across a repeatable panel of prompts, models and dates.",
       "file": "playbooks/ai-answer-visibility.md",
       "group": "Explore products, conversations, and model behavior",
       "macaw_skills": [
