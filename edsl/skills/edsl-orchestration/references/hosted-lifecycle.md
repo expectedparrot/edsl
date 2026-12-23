@@ -34,8 +34,9 @@ Each command returns the normal JSON envelope. Check `status` and `warnings`.
 
 An `.ep` export produces a private FileTree snapshot containing the full
 `run.json`, separate `definition.json` and `presentation.json`, a `README.md`
-index, and an offline `protocol.html` flow diagram. The diagram describes the
-saved design, not the realized run. No model calls or publication occur. Use a
+index, an offline `protocol.html` flow diagram, and `run.html` for recorded
+answers and execution evidence. The protocol diagram describes the saved design;
+the run review shows the saved assignments and their outcomes. No model calls or publication occur. Use a
 new `.ep` path for each snapshot; existing packages are not overwritten. Other
 output suffixes retain the JSON export behavior. `--format json|filetree` can
 make the choice explicit; FileTree requires `.ep`.
@@ -49,6 +50,32 @@ ep file-trees materialize completed-run.ep --output completed-run
 Analyze accepted `items[].answers` together with item status and timeout
 attribution. Rejected execution replies, skipped tasks, and missing answers
 remain in `run.json`; the package does not turn them into synthetic Results rows.
+
+## Review a saved run
+
+Open the materialized `run.html`, or generate a standalone review from an older
+FileTree or JSON export:
+
+```sh
+ep orchestration hosted review --file completed-run.ep --output review.html
+```
+
+This command is local, requires a new `.html` output path, and makes no model
+calls. The assignment matrix follows protocol order, shows prerequisite
+connections, and labels human, LLM, timeout, and unanswered records. Scripted
+test executions are marked. Select a cell to inspect accepted answers, frozen
+forms, submission observations, deadline evidence, and accepted/rejected attempts.
+Other views expose executions, run events, state journals, operator interventions,
+and the remaining run metadata. Search filters the current view; journal versions
+belong to their individual states, not a global event ordering.
+
+The HTML retains the full exported evidence, including prompts and private state,
+so share it with the same care as the source package. Saved forms, model text,
+and custom presentation code are displayed as inert text. The review does not
+execute experiment rules, replay the run, infer unrecorded attention, or establish
+provider authorship. It checks the export format, definition fingerprint and
+counts; it is an inspector, not a complete evidence audit. Use `hosted results`
+for the additional selected-assignment and accepted-response checks described below.
 
 ## Analyze recorded work items
 

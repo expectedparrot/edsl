@@ -41,6 +41,7 @@ def run_file_tree(record, run_id):
     """Retain the complete export and add a protocol walkthrough and file index."""
     from edsl import FileTree
     from edsl.workflows.explain import render_html
+    from edsl.workflows.hosted_review import render_run_html
 
     experiment = validate_run_record(record, run_id)
     counts = Counter(item["status"] for item in record["items"])
@@ -68,6 +69,7 @@ Saved run status: <code>{cell(record["status"])}</code>.
 | [run.json](run.json) | Complete server export: accepted answers, frozen forms, observations, executions, rejected late responses, state events, interventions, and timer evidence. |
 | [definition.json](definition.json) | The saved experiment rules, participants, and execution plan, copied from the export. |
 | [presentation.json](presentation.json) | Saved presentation sidecar; `null` if none was configured. |
+| [run.html](run.html) | Offline assignment matrix with dependencies, accepted answers, observations, executions, journals, and interventions. |
 | [protocol.html](protocol.html) | Offline flow diagram and expandable explanation of the saved protocol. This describes the design, not the realized path or outcomes. |
 
 ## Using the evidence
@@ -104,6 +106,7 @@ and shared through the ordinary FileTree commands.
             "run.json": encoded(record),
             "definition.json": encoded(record["definition"]),
             "presentation.json": encoded(record.get("presentation")),
+            "run.html": render_run_html(record),
             "protocol.html": render_html(experiment),
         }
     )

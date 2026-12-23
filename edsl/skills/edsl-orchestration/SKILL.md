@@ -28,7 +28,10 @@ with `ep run` and submit their Results using `hosted submit`.
 Use `hosted jobs` for paginated cost/acceptance evidence. Use `hosted links` and
 `hosted replace-link` to recover a human seat with a guarded, private receipt.
 Use `hosted export RUN_UUID --output run.ep` for a FileTree containing the full
-run evidence and an offline protocol walkthrough; choose a new path per snapshot.
+run evidence, an offline protocol walkthrough, and an interactive run review;
+choose a new path per snapshot. Use `hosted review --file run.ep --output run.html`
+to inspect an existing JSON or FileTree export offline, including accepted answers,
+timeout defaults, recorded displays, model evidence, and interventions.
 Use `hosted results --file run.ep --step 'STEP_PATTERN' --output choices.ep` to
 project compatible steps locally. Keep status/source columns when analyzing
 choices: rows include unanswered assignments and explicitly labelled timeouts.

@@ -331,6 +331,24 @@ def register_hosted_commands(group):
         write_json(output_path, saved)
         return {"id": str(run_id), "status": saved["status"], "path": str(output_path)}
 
+    @hosted.command("review")
+    @click.option(
+        "--file",
+        "file_path",
+        required=True,
+        type=click.Path(exists=True, path_type=Path),
+    )
+    @click.option(
+        "--output", "output_path", required=True, type=click.Path(path_type=Path)
+    )
+    @guarded
+    def review(file_path, output_path):
+        """Render saved JSON/FileTree run evidence as an offline HTML review."""
+        from edsl.workflows.hosted_results import read_run_export
+        from edsl.workflows.hosted_review import save_run_html
+
+        return save_run_html(read_run_export(file_path), output_path)
+
     @hosted.command("results")
     @click.option(
         "--file",
