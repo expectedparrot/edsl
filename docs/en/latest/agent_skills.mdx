@@ -25,21 +25,26 @@ agent to read; EDSL does not execute skill instructions or scripts.
 
 ## Install the routing skill
 
-The `edsl-harness` skill tells a harness when and how to search the installed
+The `expectedparrot` skill tells a harness when and how to search the installed
 EDSL catalog, suggests a starting layout for new EDSL projects, and routes
 method-specific requests to the Expected Parrot package directory. Install
 only this router into a harness's skill directory:
 
 ```bash
-ep skills install --target .agents/skills --skill edsl-harness
+ep skills install --target .agents/skills --skill expectedparrot
 ```
+
+Add `--executable "$(command -v ep)"` to record this installation's `ep` in the
+copied skill, for harnesses whose shell PATH does not include it. The harness
+installer does this for you and installs the router in your user skill
+directory, so it is available in every project.
 
 Use repeatable `--skill` flags to install other selected skills when you want
 them natively available to the harness:
 
 ```bash
 ep skills install --target .agents/skills \
-  --skill edsl-harness \
+  --skill expectedparrot \
   --skill edsl-surveys
 ```
 

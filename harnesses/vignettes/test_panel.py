@@ -27,7 +27,7 @@ class PanelTest(unittest.TestCase):
                         dict(
                             tool_call_id="a",
                             function_name="bash",
-                            arguments=dict(command="ep skills show edsl-harness"),
+                            arguments=dict(command="ep skills show expectedparrot"),
                         ),
                         dict(
                             tool_call_id="b",
@@ -45,7 +45,7 @@ class PanelTest(unittest.TestCase):
                             dict(
                                 source_call_id="a",
                                 content=json.dumps(
-                                    dict(status="ok", data=dict(name="edsl-harness"))
+                                    dict(status="ok", data=dict(name="expectedparrot"))
                                 ),
                             ),
                         ]
@@ -76,6 +76,23 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(models, {"test"})
         self.assertEqual(tokens["totalTokens"], 45)
         self.assertNotIn("private", json.dumps(transcript))
+        (self.path / "tool-calls.json").write_text(json.dumps(calls))
+        (self.path / "transcript.jsonl").write_text(
+            "\n".join(map(json.dumps, transcript))
+        )
+        self.assertTrue(report.router_first(self.path))
+
+    def test_historical_router(self):
+        self.trace = json.loads(json.dumps(self.trace).replace("expectedparrot", "edsl-harness"))
+        calls, transcript, *_ = self.read()
+        (self.path / "tool-calls.json").write_text(json.dumps(calls))
+        (self.path / "transcript.jsonl").write_text("\n".join(map(json.dumps, transcript)))
+        self.assertTrue(report.router_first(self.path))
+
+    def test_router_counts_when_shown_as_markdown(self):
+        result = self.trace["steps"][1]["observation"]["results"][1]
+        result["content"] = "# expectedparrot\n\nExpected Parrot (EDSL) for research..."
+        calls, transcript, *_ = self.read()
         (self.path / "tool-calls.json").write_text(json.dumps(calls))
         (self.path / "transcript.jsonl").write_text(
             "\n".join(map(json.dumps, transcript))

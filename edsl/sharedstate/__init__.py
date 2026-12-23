@@ -1,6 +1,8 @@
 """Declarative, scoped shared state for coordinated surveys."""
 
 from .exceptions import (
+    SharedStateAuthoringError,
+    StateCheckError,
     MachineValidationError,
     UnsupportedCapabilityError,
     CommandRejected,
@@ -67,6 +69,7 @@ from .dsl import (
     expr,
     field,
     filter_items,
+    sort_items,
     let,
     fold,
     iterate,
@@ -97,6 +100,8 @@ from .rust_compiler import RustCompiler
 
 __all__ = [
     "balanced_allocator",
+    "SharedStateAuthoringError",
+    "StateCheckError",
     "seeded_integer",
     "seeded_order",
     "decimal_units",
@@ -160,6 +165,7 @@ __all__ = [
     "expr",
     "field",
     "filter_items",
+    "sort_items",
     "let",
     "fold",
     "iterate",

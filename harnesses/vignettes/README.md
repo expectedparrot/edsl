@@ -48,7 +48,7 @@ python3 harnesses/vignettes/run.py prepare harnesses/vignettes/runs/catalog-prev
 
 ## What is measured
 
-- The Codex developer instruction loads `ep skills show edsl-harness` before work. The user sees the original research request. The agent can use the CLI or Python. Neither the rubric nor the intended question type is added to the request.
+- The Codex developer instruction loads `ep skills show expectedparrot` before work. The user sees the original research request. The agent can use the CLI or Python. Neither the rubric nor the intended question type is added to the request.
 - Each trial uses a separate container. Follow-ups resume the same session. Scheduled inputs arrive after a checkpoint. Archived job cases use the existing loopback fixture and record the requests. No real respondents are contacted.
 - Harbor's `captured` reward only confirms file collection. **Read `report.md` and `scores.csv` in the output folder for performance.** The grade command rebuilds the original evidence format under `records/`. The original evaluator reopens artifacts, probes behavior, and gives the transcript, observations, and files to its independent Pi judge. The judge awards full or zero credit per criterion. The catalog defines no universal pass threshold.
 - Some checks use Docker to replay submitted programs against controls. Keep the original image and checkout available for grading. Run only trusted catalog code. Keep `runs/` private because it contains prompts, model logs, submitted files, and private grading material.
