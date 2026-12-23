@@ -63,7 +63,7 @@ def guarded(function):
         except Timeout:
             error(
                 "WORKER_BUSY",
-                "Another command is using this claim directory",
+                "Another command is using this output path",
                 exit_code=EXIT_USAGE,
             )
         except (ValueError, KeyError, TypeError, OSError) as exc:
