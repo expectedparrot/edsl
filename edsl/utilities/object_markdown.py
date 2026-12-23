@@ -183,6 +183,27 @@ def _groups(obj):
         return "FileStore", "", [("Files", [_plain(obj)])]
     if isinstance(obj, Prompt):
         return "Prompt", "", [("Lines", str(obj).splitlines())]
+    from ..sharedstate import SharedStateMap
+
+    if isinstance(obj, SharedStateMap):
+        machine = obj.machine
+
+        def type_name(expr):
+            return expr.args[0] if getattr(expr, "op", None) == "type" and expr.args else str(expr)
+
+        summary = _fields({
+            "State id": obj.state_id,
+            "Description": obj.description or "—",
+            "Machine": f"{obj.machine_name} ({machine.name})",
+            "Fields": "; ".join(f"{name}: {type_name(f.type)}, starts {f.initial!r}"
+                                for name, f in machine.fields.items()),
+            "View": ", ".join(machine.view) or "—",
+        })
+        commands = [
+            {"command": name, "inputs": ", ".join(f"{k}: {type_name(t)}" for k, t in c.inputs.items()) or "—"}
+            for name, c in machine.commands.items()
+        ]
+        return "SharedStateMap", summary, [("Commands", commands)]
     for cls, title, kind in (
         (AgentList, "AgentList", "Agents"),
         (ScenarioList, "ScenarioList", "Scenarios"),
@@ -218,6 +239,8 @@ def _section(obj, kind, items, indices, question_options):
         return _fields(items[0])
     if kind == "Scenarios":
         return _rows("Scenario", ((n, _plain(row)) for n, row in entries))
+    if kind == "Commands":
+        return _rows("Command", ((n, row) for n, row in entries))
     if kind == "Members":
         return _rows("Member", ((n, row.to_dict()) for n, row in entries))
     if kind == "Paths":

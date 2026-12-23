@@ -280,7 +280,11 @@ GIT_OBJECT_MODULES = {
     "ResearchAgentSession": "edsl.research_agent_sessions",
     "ScenarioList": "edsl.scenarios",
     "ModelList": "edsl.language_models",
+    "SharedStateMap": "edsl.sharedstate",
 }
+
+# Package types that load locally but that Expected Parrot does not accept yet.
+LOCAL_ONLY_GIT_OBJECTS = frozenset({"SharedStateMap"})
 
 
 def load_git_object(path: Path, *, sync_coop: bool = True, ref: str = "HEAD"):
@@ -295,7 +299,7 @@ def load_git_object(path: Path, *, sync_coop: bool = True, ref: str = "HEAD"):
     error(
         "UNSUPPORTED_OBJECT",
         f"Object package type does not support push: {class_name or 'unknown'}",
-        suggestion="Currently supported package types: Survey, AgentList, Jobs, Evaluation, Results, ScenarioList, ModelList, Collection, FileTree, ResearchAgentSession. Prompts use JSON files instead.",
+        suggestion="Currently supported package types: Survey, AgentList, Jobs, Evaluation, Results, ScenarioList, ModelList, Collection, FileTree, ResearchAgentSession, SharedStateMap. Prompts use JSON files instead.",
         exit_code=EXIT_USAGE,
     )
 
@@ -439,6 +443,10 @@ def deserialize_openable_json(data, *, preview=False):
         from edsl.collections import Collection
 
         return Collection.from_dict(data)
+    if class_name == "SharedStateMap":
+        from edsl.sharedstate import SharedStateMap
+
+        return SharedStateMap.from_dict(data)
     if preview:
         if class_name == "Agent":
             from edsl.agents import Agent
@@ -463,7 +471,7 @@ def deserialize_openable_json(data, *, preview=False):
     error(
         "UNSUPPORTED_OBJECT",
         f"Unsupported or missing edsl_class_name in JSON: {class_name or 'unknown'}",
-        suggestion="Expected a serialized Survey, AgentList, Jobs, Results, ScenarioList, ModelList, Collection, FileTree, ResearchAgentSession, or Prompt.",
+        suggestion="Expected a serialized Survey, AgentList, Jobs, Results, ScenarioList, ModelList, Collection, FileTree, ResearchAgentSession, SharedStateMap, or Prompt.",
         exit_code=EXIT_USAGE,
     )
 

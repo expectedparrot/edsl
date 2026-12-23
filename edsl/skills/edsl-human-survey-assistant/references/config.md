@@ -53,14 +53,12 @@ With `can_fill_answers` on: `multiple_choice`, `likert_five`, `yes_no`,
 For `edit`, it always fills in the whole revised text, starting from `text_to_edit`,
 never just the changes.
 
-It explains, but never fills:
+The assistant can explain these items but cannot fill them.
 
-- date, date and time, demand, dict, drawing, dropdown and side by side questions,
-  file uploads and interviews (the chat isn't shown on interview pages);
-- questions the server answers itself, such as compute and image generation;
-- questions with two options (or matrix rows, or distribution outcomes) that read the
-  same, since a filled answer couldn't say which it meant;
-- questions set to `fillable: False`.
+- Date, date and time, demand, dict, drawing, dropdown and side by side questions, file uploads and interviews. Chat is hidden on interview pages.
+- Questions the server answers itself, such as compute, random draws, AI-text detection and image generation.
+- Questions with identical labels for two options, matrix rows or distribution outcomes. The label alone cannot identify the intended choice.
+- Questions set to `fillable: False`.
 
 ## Limits
 
