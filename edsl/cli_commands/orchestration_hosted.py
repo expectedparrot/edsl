@@ -199,6 +199,29 @@ def register_hosted_commands(group):
         write_json(output_path, saved)
         return {"id": str(run_id), "status": saved["status"], "path": str(output_path)}
 
+    @hosted.command("jobs")
+    @click.argument("run_id", type=click.UUID)
+    @click.option("--page", default=1, type=click.IntRange(min=1), show_default=True)
+    @click.option(
+        "--page-size", default=25, type=click.IntRange(1, 100), show_default=True
+    )
+    @click.option("--output", "output_path", type=click.Path(path_type=Path))
+    @server_option
+    @guarded
+    def jobs(run_id, page, page_size, output_path, url):
+        """Inspect managed job receipts and recorded costs, one page at a time."""
+        ledger = HostedClient(url).jobs(run_id, page=page, page_size=page_size)
+        if output_path is None:
+            return ledger
+        write_json(output_path, ledger)
+        return {
+            "id": str(run_id),
+            "path": str(output_path),
+            "page": ledger["page"],
+            "total": ledger["total"],
+            "summary": ledger["summary"],
+        }
+
     @hosted.command("intervene")
     @click.argument("run_id", type=click.UUID)
     @click.argument("action", type=click.Choice(["pause", "resume", "retry"]))

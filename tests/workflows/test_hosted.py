@@ -94,6 +94,40 @@ def invoke(*args):
     return parsed["data"]
 
 
+def test_jobs_ledger_preserves_pagination_cost_unknowns_and_saved_output(
+    tmp_path, monkeypatch
+):
+    client = HostedClient.__new__(HostedClient)
+    run_id = str(uuid4())
+    paths = []
+    ledger = {
+        "run_id": run_id,
+        "page": 2,
+        "page_size": 17,
+        "total": 18,
+        "jobs": [{"recorded_cost_credits": None}, {"recorded_cost_credits": 0}],
+        "summary": {"recorded_cost_credits": 0, "jobs_with_recorded_cost": 1},
+    }
+
+    def request(method, path, payload=None):
+        assert method == "GET" and payload is None
+        paths.append(path)
+        return ledger
+
+    monkeypatch.setattr(client, "request", request)
+    monkeypatch.setattr(cli, "HostedClient", lambda url: client)
+    assert invoke("jobs", run_id, "--page", 2, "--page-size", 17) == ledger
+    path = tmp_path / "jobs.json"
+    receipt = invoke("jobs", run_id, "--page", 2, "--page-size", 17, "--output", path)
+    assert json.loads(path.read_text()) == ledger
+    assert "jobs" not in receipt and receipt["summary"] == ledger["summary"]
+    assert paths == [f"experiment-runs/{run_id}/jobs?page=2&page_size=17"] * 2
+    for page, size in [(0, 25), (1, 101), (True, 25)]:
+        with pytest.raises(ValueError):
+            client.jobs(run_id, page=page, page_size=size)
+    assert len(paths) == 2
+
+
 def test_result_matches_claim_and_retains_actual_prompts(interview):
     execution, results = interview
     payload = settlement_for(execution, results)
@@ -112,9 +146,9 @@ def test_result_mismatch_rejected(interview, change):
     if change == "agent":
         execution["request"]["agent"]["traits"]["position"] = 2
     elif change == "survey":
-        execution["request"]["survey"]["questions"][0][
-            "question_text"
-        ] = "A different choice"
+        execution["request"]["survey"]["questions"][0]["question_text"] = (
+            "A different choice"
+        )
     elif change == "model":
         execution["request"]["executor"]["options"]["parameters"] = {"temperature": 0.9}
     elif change == "missing_response":

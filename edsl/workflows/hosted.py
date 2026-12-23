@@ -97,6 +97,19 @@ class HostedClient:
             {"claim_id": identifier(claim_id)},
         )
 
+    def jobs(self, run_id, *, page=1, page_size=25):
+        if (
+            type(page) is not int
+            or page < 1
+            or type(page_size) is not int
+            or not 1 <= page_size <= 100
+        ):
+            raise ValueError("Use page >= 1 and page_size between 1 and 100")
+        return self.request(
+            "GET",
+            f"experiment-runs/{identifier(run_id)}/jobs?page={page}&page_size={page_size}",
+        )
+
     def intervene(self, run_id, request):
         return self.request(
             "POST", f"experiment-runs/{identifier(run_id)}/interventions", request

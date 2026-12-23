@@ -9,9 +9,22 @@ ep orchestration hosted publish --file experiment.json --output deployment.json
 ep orchestration hosted launch DEPLOYMENT_UUID --output run.json
 ep orchestration hosted status RUN_UUID
 ep orchestration hosted export RUN_UUID --output completed-run.json
+ep orchestration hosted jobs RUN_UUID --page 1 --page-size 25 --output jobs-page-1.json
 ```
 
 Each command returns the normal JSON envelope. Check `status` and `warnings`.
+
+`hosted jobs` reads the owner's managed job ledger: participant/step, remote job
+status, answer acceptance receipt, and recorded cost in Coopr credits. Without
+`--output`, the selected page is returned in `data`; with it, the page is saved
+privately and stdout contains its path, page number, total count and summary.
+Repeat with successive `--page` values to collect more jobs (maximum page size
+100). Summary totals cover the run, not only the page. Each response has its own
+`snapshot_at`; pages read while execution continues may reflect different times.
+Queued estimates are excluded from cost totals. Null means no recorded terminal
+cost is available; zero means a zero amount was recorded. These are live job-log
+amounts, not a final invoice. Remote completion and answer acceptance are separate:
+a result arriving after a pause or deadline may be retained without accepting it.
 Add `--url http://localhost:8000` to **each** command for a development host.
 Publication accepts an optional `--presentation presentation.json`.
 For example, build an asset market and its browser desk entirely with CLI commands:
