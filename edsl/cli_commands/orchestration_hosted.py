@@ -1,0 +1,294 @@
+"""CLI transport for Coopr's fixed-seat experiment host."""
+
+import json
+import sys
+from contextlib import redirect_stdout
+from functools import wraps
+from io import StringIO
+from pathlib import Path
+from uuid import uuid4
+
+import click
+from filelock import FileLock, Timeout
+
+from edsl.cli_shared import (
+    EXIT_AUTH,
+    EXIT_NOT_FOUND,
+    EXIT_REMOTE,
+    EXIT_USAGE,
+    EXIT_VALIDATION,
+    error,
+    load_results_object,
+    output,
+    read_json_file,
+    save_edsl_object,
+)
+from edsl.workflows.hosted import (
+    HostedClient,
+    HostedError,
+    job_for,
+    read_claim,
+    settlement_for,
+    write_json,
+)
+
+
+def guarded(function):
+    @wraps(function)
+    def invoke(*args, **kwargs):
+        captured = StringIO()
+        try:
+            # Lower-level EDSL package/model discovery must not corrupt stdout.
+            with redirect_stdout(captured):
+                data = function(*args, **kwargs)
+            warnings = (
+                [captured.getvalue().strip()] if captured.getvalue().strip() else []
+            )
+            output(data, warnings=warnings)
+        except SystemExit:
+            # Existing CLI helpers print their own JSON error before exiting.
+            sys.stdout.write(captured.getvalue())
+            raise
+        except HostedError as exc:
+            code = {
+                401: EXIT_AUTH,
+                403: EXIT_AUTH,
+                404: EXIT_NOT_FOUND,
+                409: EXIT_VALIDATION,
+                422: EXIT_VALIDATION,
+            }.get(exc.status, EXIT_REMOTE)
+            error("HOSTED_EXPERIMENT_ERROR", str(exc), exit_code=code)
+        except Timeout:
+            error(
+                "WORKER_BUSY",
+                "Another command is using this claim directory",
+                exit_code=EXIT_USAGE,
+            )
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
+
+    return invoke
+
+
+def register_hosted_commands(group):
+    @group.group("hosted")
+    def hosted():
+        """Publish and operate experiments on a compatible Coopr host."""
+
+    def server_option(function):
+        return click.option(
+            "--url", help="Coopr origin; defaults to the active EDSL environment."
+        )(function)
+
+    @hosted.command("publish")
+    @click.option("--file", "file_path", required=True, type=click.Path(exists=True))
+    @click.option("--presentation", type=click.Path(exists=True))
+    @click.option(
+        "--output", "output_path", required=True, type=click.Path(path_type=Path)
+    )
+    @server_option
+    @guarded
+    def publish(file_path, presentation, output_path, url):
+        from .orchestration import _load_experiment
+
+        if output_path.exists():
+            raise ValueError("Choose a new publication receipt path")
+        definition = _load_experiment(file_path).to_dict()
+        client = HostedClient(url)
+        receipt = client.publish(
+            definition, read_json_file(presentation) if presentation else None
+        )
+        write_json(output_path, {"server": client.url, **receipt})
+        return {"id": receipt["id"], "path": str(output_path)}
+
+    @hosted.command("launch")
+    @click.argument("deployment_id", type=click.UUID)
+    @click.option(
+        "--output", "output_path", required=True, type=click.Path(path_type=Path)
+    )
+    @server_option
+    @guarded
+    def launch(deployment_id, output_path, url):
+        client = HostedClient(url)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        with FileLock(str(output_path) + ".lock", timeout=0):
+            if output_path.exists():
+                saved = json.loads(output_path.read_text())
+                if saved.get("server") != client.url or saved.get(
+                    "deployment_id"
+                ) != str(deployment_id):
+                    raise ValueError(
+                        "Launch receipt belongs to another deployment/server"
+                    )
+                if "run" in saved:
+                    return {
+                        "id": saved["run_id"],
+                        "path": str(output_path),
+                        "reused": True,
+                    }
+            else:
+                saved = {
+                    "server": client.url,
+                    "deployment_id": str(deployment_id),
+                    "run_id": str(uuid4()),
+                }
+                write_json(output_path, saved)
+            receipt = client.launch(deployment_id, saved["run_id"])
+            write_json(output_path, {**saved, "run": receipt})
+        return {
+            "id": saved["run_id"],
+            "path": str(output_path),
+            "created": receipt["created"],
+            "participant_link_count": len(receipt["participant_links"]),
+        }
+
+    @hosted.command("status")
+    @click.argument("run_id", type=click.UUID)
+    @server_option
+    @guarded
+    def status(run_id, url):
+        return HostedClient(url).status(run_id)
+
+    @hosted.command("export")
+    @click.argument("run_id", type=click.UUID)
+    @click.option(
+        "--output", "output_path", required=True, type=click.Path(path_type=Path)
+    )
+    @server_option
+    @guarded
+    def export(run_id, output_path, url):
+        saved = HostedClient(url).status(run_id, export=True)
+        write_json(output_path, saved)
+        return {"id": str(run_id), "status": saved["status"], "path": str(output_path)}
+
+    @hosted.command("claim")
+    @click.argument("run_id", type=click.UUID)
+    @click.option(
+        "--output",
+        "root",
+        required=True,
+        type=click.Path(path_type=Path, file_okay=False),
+    )
+    @server_option
+    @guarded
+    def claim(run_id, root, url):
+        """Save one frozen LLM interview as Jobs; makes no model calls."""
+        client = HostedClient(url)
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        root.chmod(0o700)
+        path = root / "claim.json"
+        with FileLock(str(root / ".lock"), timeout=0):
+            if path.exists():
+                saved = read_claim(path, client)
+                if saved["run_id"] != str(run_id):
+                    raise ValueError("Claim directory belongs to another run")
+            else:
+                if any(p.name != ".lock" for p in root.iterdir()):
+                    raise ValueError("Choose an empty claim directory")
+                saved = {
+                    "type": "hosted_experiment_claim",
+                    "version": 1,
+                    "server": client.url,
+                    "run_id": str(run_id),
+                    "claim_id": str(uuid4()),
+                }
+                write_json(path, saved)
+            reply = client.claim(run_id, saved["claim_id"])
+            write_json(path, {**saved, "reply": reply})
+            job_path = root / "job.ep"
+            if reply["state"] == "claimed" and not job_path.exists():
+                save_edsl_object(
+                    job_for(reply["execution"]), str(job_path), sync_coop=False
+                )
+        return {
+            "state": reply["state"],
+            "claim": str(path),
+            "job": str(job_path) if job_path.exists() else None,
+        }
+
+    @hosted.command("heartbeat")
+    @click.option(
+        "--claim",
+        "claim_path",
+        required=True,
+        type=click.Path(exists=True, path_type=Path),
+    )
+    @server_option
+    @guarded
+    def heartbeat(claim_path, url):
+        client = HostedClient(url)
+        saved = read_claim(claim_path, client)
+        return client.heartbeat(saved["run_id"], saved["claim_id"])
+
+    @hosted.command("submit")
+    @click.option(
+        "--claim",
+        "claim_path",
+        required=True,
+        type=click.Path(exists=True, path_type=Path),
+    )
+    @click.option(
+        "--results", "results_path", required=True, type=click.Path(exists=True)
+    )
+    @server_option
+    @guarded
+    def submit(claim_path, results_path, url):
+        """Validate saved Results, archive the submission, and settle one attempt."""
+        client = HostedClient(url)
+        with FileLock(str(claim_path.parent / ".lock"), timeout=0):
+            saved = read_claim(claim_path, client)
+            execution = saved["reply"]["execution"]
+            if not execution or execution["id"] != saved["claim_id"]:
+                raise ValueError("Claim does not contain an assigned interview")
+            results = load_results_object(results_path, sync_coop=False)
+            payload = settlement_for(execution, results)
+            payload_path = claim_path.parent / "submission.json"
+            if (
+                payload_path.exists()
+                and json.loads(payload_path.read_text()) != payload
+            ):
+                raise ValueError("This claim already has a different saved submission")
+            write_json(payload_path, payload)
+            receipt = client.settle(saved["run_id"], saved["claim_id"], payload)
+            write_json(claim_path.parent / "receipt.json", receipt)
+        return receipt
+
+    @hosted.command("fail")
+    @click.option(
+        "--claim",
+        "claim_path",
+        required=True,
+        type=click.Path(exists=True, path_type=Path),
+    )
+    @click.option(
+        "--kind",
+        required=True,
+        type=click.Choice(
+            [
+                "provider_timeout",
+                "provider_unavailable",
+                "rate_limited",
+                "invalid_answer",
+                "provider_auth",
+                "invalid_model",
+                "insufficient_balance",
+                "executor_error",
+            ]
+        ),
+    )
+    @server_option
+    @guarded
+    def fail(claim_path, kind, url):
+        """Record an executor failure; the host enforces its bounded retry policy."""
+        client = HostedClient(url)
+        with FileLock(str(claim_path.parent / ".lock"), timeout=0):
+            saved = read_claim(claim_path, client)
+            payload = {
+                "outcome": "failed",
+                "answers": None,
+                "error_kind": kind,
+                "evidence": {"source": "owner_worker", "calls": []},
+            }
+            receipt = client.settle(saved["run_id"], saved["claim_id"], payload)
+            write_json(claim_path.parent / "receipt.json", receipt)
+        return receipt

@@ -138,6 +138,9 @@ def register(app: click.Group) -> None:
     from .orchestration_live import register_live_commands
 
     register_live_commands(orchestration_group)
+    from .orchestration_hosted import register_hosted_commands
+
+    register_hosted_commands(orchestration_group)
     from .orchestration_templates import register_template_commands
 
     register_template_commands(orchestration_group)

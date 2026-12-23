@@ -18,4 +18,10 @@ Use `--expect-status skipped` or `--expect-answers` to check the recorded outcom
 
 For experimental-economics games, run `ep orchestration templates list`, `show NAME`, `build NAME --parameters JSON --output FILE` and `rehearse NAME --output DIR`. These expand data-only templates into a `WorkflowExperiment` and rehearse payoffs and information exposure without model calls. Supply a new template as a JSON path instead of writing Python callbacks. Declare `participant_history` to recall a recipient's own earlier answers (`ep orchestration set-history`). Use `serve` for local browser delivery to human, scripted and LLM participants.
 
+For a compatible Coopr host, `ep orchestration hosted` publishes definitions,
+launches fixed-seat runs, exports records, and claims frozen LLM interviews as
+Jobs packages. Run the saved job with `ep run`, then submit its Results using
+`hosted submit`. Read the [hosted lifecycle](references/hosted-lifecycle.md) before
+execution; claims expire and model work uses the active inference environment.
+
 [Incremental CLI authoring](references/cli-authoring.md) · [CLI lifecycle](references/cli-lifecycle.md) · [Authoring and durable execution](references/authoring-and-execution.md) · [Worked examples](references/examples.md). Shared machine state uses `edsl:edsl-shared-state`. Project sign-offs use `edsl:edsl-workflow-gates`.

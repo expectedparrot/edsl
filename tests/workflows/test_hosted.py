@@ -1,0 +1,245 @@
+"""Coopr CLI transport and saved-interview checks; no real service calls."""
+
+import copy
+import json
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+from click.testing import CliRunner
+from filelock import FileLock
+
+from edsl import Agent, Model, QuestionMultipleChoice
+from edsl.__main__ import app
+from edsl.cli_commands import orchestration_hosted as cli
+from edsl.workflows.hosted import HostedClient, HostedError, settlement_for
+
+
+@pytest.fixture
+def interview():
+    survey = QuestionMultipleChoice(
+        question_name="action",
+        question_text="Choose.",
+        question_options=["Opera", "Football"],
+    ).to_survey()
+    agent = Agent(name="one", traits={"position": 1})
+    results = (
+        survey.by(agent)
+        .by(Model("test", canned_response="Opera"))
+        .run(
+            disable_remote_inference=True,
+            disable_remote_cache=True,
+            cache=False,
+            progress_bar=False,
+            print_exceptions=False,
+        )
+    )
+    return {
+        "id": str(uuid4()),
+        "request": {
+            "survey": survey.to_dict(),
+            "agent": agent.to_dict(),
+            "executor": {
+                "kind": "llm",
+                "options": {"model": "test", "service": "test"},
+            },
+        },
+        "receipt": None,
+    }, results
+
+
+class FakeClient:
+    url = "http://localhost:9999"
+
+    def __init__(self, url=None):
+        pass
+
+    def launch(self, deployment_id, run_id):
+        return {
+            "id": str(run_id),
+            "created": True,
+            "participant_links": [{"path": "/play#token=private"}],
+        }
+
+    def claim(self, run_id, claim_id):
+        self.execution["id"] = claim_id
+        return {"state": "claimed", "execution": self.execution}
+
+    def settle(self, run_id, execution_id, response):
+        type(self).submissions.append(response)
+        return {
+            "id": execution_id,
+            "accepted": True,
+            "reason": None,
+            "run_status": "running",
+        }
+
+    def heartbeat(self, run_id, execution_id):
+        return {"id": execution_id, "lease_expires_at": "later"}
+
+
+@pytest.fixture
+def fake(monkeypatch, interview):
+    FakeClient.execution = copy.deepcopy(interview[0])
+    FakeClient.submissions = []
+    monkeypatch.setattr(cli, "HostedClient", FakeClient)
+    return FakeClient
+
+
+def invoke(*args):
+    result = CliRunner().invoke(app, ["orchestration", "hosted", *map(str, args)])
+    assert result.exit_code == 0, (result.output, result.exception)
+    parsed = json.loads(result.output)
+    assert parsed["status"] == "ok", parsed
+    return parsed["data"]
+
+
+def test_result_matches_claim_and_retains_actual_prompts(interview):
+    execution, results = interview
+    payload = settlement_for(execution, results)
+    assert payload["answers"] == {"action": "Opera"}
+    assert payload["evidence"]["source"] == "scripted_test"
+    call = payload["evidence"]["calls"][0]
+    assert "Choose." in call["user_prompt"]
+    assert "Opera" in call["response"]
+
+
+@pytest.mark.parametrize(
+    "change", ["agent", "survey", "model", "missing_response", "row_count"]
+)
+def test_result_mismatch_rejected(interview, change):
+    execution, results = interview
+    if change == "agent":
+        execution["request"]["agent"]["traits"]["position"] = 2
+    elif change == "survey":
+        execution["request"]["survey"]["questions"][0][
+            "question_text"
+        ] = "A different choice"
+    elif change == "model":
+        execution["request"]["executor"]["options"]["parameters"] = {"temperature": 0.9}
+    elif change == "missing_response":
+        results[0]["raw_model_response"].clear()
+    else:
+        results.data.append(results[0])
+    with pytest.raises(ValueError):
+        settlement_for(execution, results)
+
+
+def test_claim_saves_job_results_submit_retry_and_private_files(
+    tmp_path, fake, interview
+):
+    run_id = str(uuid4())
+    root = tmp_path / "work"
+    data = invoke("claim", run_id, "--output", root)
+    assert data["state"] == "claimed"
+    job = Path(data["job"])
+    assert job.suffix == ".ep" and job.is_file()
+    claim = Path(data["claim"])
+    first_id = json.loads(claim.read_text())["claim_id"]
+    assert invoke("claim", run_id, "--output", root)["job"] == str(job)
+    assert json.loads(claim.read_text())["claim_id"] == first_id
+    result_path = tmp_path / "results.ep"
+    interview[1].git.save(result_path, sync_coop=False)
+    receipt = invoke("submit", "--claim", claim, "--results", result_path)
+    assert receipt["accepted"]
+    assert invoke("submit", "--claim", claim, "--results", result_path) == receipt
+    assert fake.submissions[0] == fake.submissions[1]
+    assert (root / "submission.json").is_file()
+    assert claim.stat().st_mode & 0o077 == 0
+    assert invoke("heartbeat", "--claim", claim)["id"] == first_id
+
+
+def test_launch_retry_reuses_id_and_preserves_secret_links(tmp_path, fake, monkeypatch):
+    path = tmp_path / "launch.json"
+    deployment_id = str(uuid4())
+    first = invoke("launch", deployment_id, "--output", path)
+    saved = json.loads(path.read_text())
+
+    def no_second_launch(*args, **kwargs):
+        raise AssertionError("Completed launch should read the saved receipt")
+
+    monkeypatch.setattr(fake, "launch", no_second_launch)
+    retry = invoke("launch", deployment_id, "--output", path)
+    assert retry["id"] == first["id"]
+    assert retry["reused"]
+    assert "#token=private" not in json.dumps(first)
+    assert json.loads(path.read_text()) == saved
+    assert path.stat().st_mode & 0o077 == 0
+
+
+def test_lost_claim_ack_reuses_saved_request_id(tmp_path, fake, monkeypatch):
+    root = tmp_path / "claim"
+    run_id = str(uuid4())
+    original = fake.claim
+    ids = []
+
+    def lost(self, run_id, claim_id):
+        ids.append(claim_id)
+        raise HostedError("Reply lost")
+
+    monkeypatch.setattr(fake, "claim", lost)
+    result = CliRunner().invoke(
+        app, ["orchestration", "hosted", "claim", run_id, "--output", str(root)]
+    )
+    assert result.exit_code == 6
+    assert json.loads(result.output)["status"] == "error"
+    assert json.loads((root / "claim.json").read_text())["claim_id"] == ids[0]
+    monkeypatch.setattr(fake, "claim", original)
+    invoke("claim", run_id, "--output", root)
+    assert fake.execution["id"] == ids[0]
+
+
+def test_claim_directory_is_locked(tmp_path, fake):
+    with FileLock(str(tmp_path / ".lock")):
+        result = CliRunner().invoke(
+            app,
+            [
+                "orchestration",
+                "hosted",
+                "claim",
+                str(uuid4()),
+                "--output",
+                str(tmp_path),
+            ],
+        )
+    assert result.exit_code == 2
+    assert json.loads(result.output)["error"]["code"] == "WORKER_BUSY"
+
+
+def test_invalid_definition_still_returns_json_envelope(tmp_path, fake):
+    source = tmp_path / "bad.json"
+    source.write_text('{"type":"wrong"}')
+    result = CliRunner().invoke(
+        app,
+        [
+            "orchestration",
+            "hosted",
+            "publish",
+            "--file",
+            str(source),
+            "--output",
+            str(tmp_path / "out.json"),
+        ],
+    )
+    assert result.exit_code == 5
+    assert json.loads(result.output)["status"] == "error"
+
+
+def test_transport_disallows_redirects_and_redacts_request_failures(monkeypatch):
+    import requests
+
+    from edsl.coop import Coop
+
+    monkeypatch.setattr(Coop, "__init__", lambda self, **kwargs: None)
+    monkeypatch.setattr(Coop, "has_api_key", True)
+    monkeypatch.setattr(Coop, "headers", {"Authorization": "Bearer secret"})
+    monkeypatch.setattr(Coop, "api_url", "https://host.example", raising=False)
+
+    def request(*args, **kwargs):
+        assert kwargs["allow_redirects"] is False
+        raise requests.ConnectionError("Bearer secret")
+
+    monkeypatch.setattr(requests, "request", request)
+    with pytest.raises(HostedError) as exc:
+        HostedClient().status(str(uuid4()))
+    assert "secret" not in str(exc.value)
