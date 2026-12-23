@@ -389,3 +389,15 @@ def test_model_error_returning_after_expiry_preserves_timeout_outcome(
         assert active(run, "b")["step"] == "feedback"
     finally:
         run.close()
+
+
+def test_timeout_receipt_is_own_only_and_contains_no_hidden_answers(tmp_path, clock):
+    run = LiveWorkflow(experiment(action="answer"), tmp_path)
+    try:
+        a = active(run, "a")
+        run.submit("a", a["id"], {"number": 7})
+        clock(10)
+        assert run.snapshot("a")["timeout_summary"] == {}
+        assert run.snapshot("b")["timeout_summary"] == {"answer": 1}
+    finally:
+        run.close()

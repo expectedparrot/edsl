@@ -13,6 +13,7 @@ input[type=number],textarea,select{box-sizing:border-box;width:100%;padding:12px
 textarea{min-height:110px}.option{display:block;padding:8px 0}input[type=radio],input[type=checkbox]{margin-right:10px}
 button{background:#125b60;color:white;border:0;border-radius:6px;padding:12px 24px;font:inherit;cursor:pointer}
 button:disabled{opacity:.5;cursor:wait}#error{color:#a22727;white-space:pre-wrap}#connection{color:#5e6c73;font-size:14px}
+#timeout-notice{border-left:3px solid #986e26;background:#fff8eb;padding:10px 14px;margin-top:16px;font-size:14px}#timeout-notice p{margin:3px 0}
 .hint{font-size:14px;color:#596d78}.question-instructions{margin:0 0 12px;font-size:14px}.question-instructions summary{cursor:pointer;color:#125b60}.question-instructions p{white-space:pre-wrap;max-height:260px;overflow:auto;margin:8px 0;font-weight:400;overflow-wrap:anywhere}#identity{color:#596d78}
 .round-result{padding:4px 0 24px}.round-result h2{font-size:24px;margin:0 0 20px}.payoff-summary{border-left:4px solid #125b60;background:#edf5f3;border-radius:0 10px 10px 0;padding:20px 24px}.payoff-label{margin:0;color:#486d73;font-size:15px}.payoff-amount{margin:4px 0;line-height:1.2;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}.payoff-amount strong{font-size:52px;letter-spacing:-.03em}.payoff-amount span{font-size:20px;color:#486d73}.result-note{font-size:14px;color:#596d78;margin:12px 0 0}.acknowledgement{margin:0 0 24px;white-space:pre-wrap}form.ack-form{margin:0}form.ack-form button{min-width:160px}
 .outcome{padding-bottom:20px}.outcome .round-label{display:inline-block;background:#edf5f3;color:#125b60;padding:4px 10px;border-radius:5px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.06em}.outcome h2{font-size:30px;line-height:1.2;margin:14px 0 22px;letter-spacing:-.025em}.outcome-players{display:grid;grid-template-columns:1fr 1fr;gap:14px}.outcome-player{border:1px solid #d3dfe1;border-radius:10px;padding:18px;background:#f7f9fa}.outcome-player:first-child{background:#edf5f3;border-color:#b6d2cd}.outcome-player .player-label{margin:0;color:#596d78;font-size:13px}.outcome-player h3{font-size:25px;margin:4px 0 16px;line-height:1.3;overflow-wrap:anywhere}.earned{border-top:1px solid #cddcdd;padding-top:12px;display:flex;gap:6px;align-items:baseline;flex-wrap:wrap}.earned strong{font-size:27px;line-height:1.2}.earned span{font-size:14px;color:#596d78}.outcome-explanation{font-size:16px;margin:20px 0 22px}.outcome-matrix{width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed;font-size:14px}.outcome-matrix caption{text-align:left;font-weight:650;margin-bottom:10px}.outcome-matrix th,.outcome-matrix td{text-align:center;padding:12px 8px;border-bottom:1px solid #d7e0e4}.outcome-matrix th{font-size:12px;color:#596d78;font-weight:600}.outcome-matrix th[scope=row]{text-align:left}.outcome-matrix td{color:#839197}.outcome-matrix .realized{background:#125b60;color:white;border-radius:8px;border-color:#125b60;font-weight:700}.realized span{display:block;font-size:10px;letter-spacing:.03em;font-weight:500;text-transform:uppercase}.outcome-key{font-size:12px;color:#596d78;margin:8px 0 0}@media(max-width:520px){.outcome h2{font-size:25px}.outcome-players{gap:10px}.outcome-player{padding:14px 12px}.outcome-player h3{font-size:22px}.outcome-matrix th,.outcome-matrix td{padding:10px 5px}}
@@ -32,12 +33,14 @@ button:disabled{opacity:.5;cursor:wait}#error{color:#a22727;white-space:pre-wrap
 <dialog id="game-guide" class="game-guide" aria-labelledby="guide-title"><h2 id="guide-title">Before you play</h2><div id="guide-text"></div><button id="guide-close" type="button">Start playing</button></dialog>
 <div id="turn-status" class="turn-status" role="status" hidden></div>
 <section id="game-progress" class="scoreboard" aria-label="Running score and game history" hidden></section>
+<section id="timeout-notice" role="status" aria-label="Time limit record" hidden></section>
 <main><div id="content" aria-live="polite">Connecting…</div><p id="error" role="alert"></p></main>
 <p id="connection" role="status"></p>
 <script>
 const content=document.querySelector('#content'),error=document.querySelector('#error');
 let displayed=null,busy=false,observationId=null,generation=0,dueAt=null,serverOffset=0,releasing=false;
 let progressKey=null;
+let timeoutKey=null;
 const observedTableRows=new Map(),observationNotices=new Map(),newRowStarts=new Map();
 let guideKey=null,guideSeen=false;
 const guideDialog=document.querySelector('#game-guide'),guideButton=document.querySelector('#guide-button');
@@ -194,6 +197,16 @@ async function api(path,options={}){
   return data;
 }
 function render(data){
+  const summary=data.timeout_summary??{},notice=document.querySelector('#timeout-notice');
+  const nextTimeoutKey=JSON.stringify(summary);
+  if(timeoutKey!==nextTimeoutKey){
+    timeoutKey=nextTimeoutKey;notice.replaceChildren();notice.hidden=!summary.answer&&!summary.skip;
+    if(!notice.hidden){
+      node('strong','Time limit record',notice);
+      if(summary.answer)node('p','The experiment applied its default answer for '+summary.answer+' timed task'+(summary.answer===1?'':'s')+'. These were automatic defaults, not submitted choices.',notice);
+      if(summary.skip)node('p',summary.skip+' timed task'+(summary.skip===1?' was':'s were')+' skipped without an answer when time expired.',notice);
+    }
+  }
   document.querySelector('#title').textContent=data.title;
   document.querySelector('#identity').textContent='Participant: '+data.participant;
   renderExperience(data);

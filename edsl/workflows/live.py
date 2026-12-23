@@ -378,6 +378,15 @@ class LiveWorkflow:
                 )
             if self.coordinator.has_timers:
                 result["server_time"] = self.store.now()
+                actions = self.store.rows(
+                    "SELECT a.kind, COUNT(*) AS n FROM workflow_deadline_actions a "
+                    "JOIN workflow_items i ON i.id = a.work_item_id "
+                    "WHERE i.instance_id = ? AND i.participant_id = ? GROUP BY a.kind",
+                    (self.instance_id, participant),
+                )
+                # Operational receipts for this participant only. Do not expose
+                # other seats' defaults, answers, question text or hidden history.
+                result["timeout_summary"] = {row["kind"]: row["n"] for row in actions}
             if self.coordinator.has_releases:
                 upcoming = [
                     row["ready_at"]
