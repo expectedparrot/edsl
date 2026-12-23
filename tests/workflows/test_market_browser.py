@@ -23,7 +23,9 @@ def test_market_order_ticket_and_watch(tmp_path, width):
     run = LiveWorkflow(exp, tmp_path / "run", presentation=market_presentation(exp))
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
-    server = uvicorn.Server(uvicorn.Config(create_live_app(run), log_level="error"))
+    server = uvicorn.Server(
+        uvicorn.Config(create_live_app(run), loop="asyncio", log_level="error")
+    )
     thread = threading.Thread(target=lambda: server.run(sockets=[sock]), daemon=True)
     thread.start()
     try:
