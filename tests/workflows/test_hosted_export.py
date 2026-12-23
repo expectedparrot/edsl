@@ -2,6 +2,7 @@
 
 import copy
 import json
+import re
 from uuid import uuid4
 
 import pytest
@@ -151,3 +152,36 @@ def test_mislabeled_format_is_rejected_before_contacting_server(
     assert result.exit_code == 5
     assert json.loads(result.output)["status"] == "error"
     assert not output.exists()
+
+
+def test_practice_transcripts_have_separate_offline_views_and_exact_json(
+    record, tmp_path
+):
+    child = copy.deepcopy(record)
+    child["id"] = str(uuid4())
+    record["admission"] = {
+        "participants": [
+            {
+                "participant_id": "Learner <A>|",
+                "practice_run_id": child["id"],
+                "completed_at": None,
+            }
+        ]
+    }
+    record["practice_runs"] = [child]
+    tree = run_file_tree(record, record["id"])
+    path = f"practice/{child['id']}"
+    assert json.loads(tree[f"{path}/run.json"]) == child
+    embedded = re.search(
+        r'<script type="application/json" id="run-data">(.*?)</script>',
+        tree[f"{path}/run.html"],
+        re.DOTALL,
+    )[1]
+    assert json.loads(embedded)["record"] == child
+    assert f"({path}/run.html)" in tree["README.md"]
+    assert "Learner &lt;A&gt;&#124;" in tree["README.md"]
+    tree.materialize(tmp_path / "practice")
+    assert json.loads((tmp_path / "practice" / path / "run.json").read_text()) == child
+    record["practice_runs"] = []
+    with pytest.raises(ValueError, match="admission assignments"):
+        run_file_tree(record, record["id"])

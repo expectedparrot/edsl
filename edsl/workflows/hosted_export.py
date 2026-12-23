@@ -101,16 +101,48 @@ and shared through the ordinary FileTree commands.
     def encoded(value):
         return json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
 
-    return FileTree(
-        {
-            "README.md": readme,
-            "run.json": encoded(record),
-            "definition.json": encoded(record["definition"]),
-            "presentation.json": encoded(record.get("presentation")),
-            "run.html": render_run_html(record),
-            "protocol.html": render_html(experiment),
-        }
-    )
+    contents = {
+        "README.md": readme,
+        "run.json": encoded(record),
+        "definition.json": encoded(record["definition"]),
+        "presentation.json": encoded(record.get("presentation")),
+        "run.html": render_run_html(record),
+        "protocol.html": render_html(experiment),
+    }
+    admission = record.get("admission")
+    if admission:
+        children = record.get("practice_runs", [])
+        assigned = admission["participants"]
+        expected = [s["practice_run_id"] for s in assigned]
+        actual = [c["id"] for c in children]
+        if len(set(actual)) != len(actual) or sorted(actual) != sorted(expected):
+            raise ValueError("Practice exports do not match the admission assignments")
+        rows = []
+        by_id = {s["practice_run_id"]: s for s in assigned}
+        for child in children:
+            child_id = identifier(child["id"])
+            child_experiment = validate_run_record(child, child_id)
+            if child.get("admission") or child.get("practice_runs"):
+                raise ValueError("Nested practice admission is not supported")
+            directory = f"practice/{child_id}"
+            contents[f"{directory}/run.json"] = encoded(child)
+            contents[f"{directory}/run.html"] = render_run_html(child)
+            contents[f"{directory}/protocol.html"] = render_html(child_experiment)
+            seat = by_id[child_id]
+            rows.append(
+                f"| {cell(seat['participant_id'])} | {cell(seat.get('completed_at') or 'Pending')} | "
+                f"[Review]({directory}/run.html) · [JSON]({directory}/run.json) · [Protocol]({directory}/protocol.html) |"
+            )
+        contents["README.md"] += (
+            "\n## Required practice\n\n"
+            "Each human has an isolated practice run. The main experiment waits for every "
+            "learner to complete all declared assignments. These transcripts record practice "
+            "answers and state changes separately from main-game outcomes.\n\n"
+            "| Participant | Completed at | Evidence |\n| --- | --- | --- |\n"
+            + "\n".join(rows)
+            + "\n"
+        )
+    return FileTree(contents)
 
 
 def save_run_file_tree(record, run_id, path):

@@ -323,10 +323,30 @@ export/review commands preserve practice evidence and label scripted actions.
 Do not attach a separate market/matrix presentation: the definition already
 declares the practice renderer. A replacement participant link preserves it.
 
-This currently hosts practice as its own run. A configured `--return-url` is an
-optional link shown after completion; it is not a server-enforced prerequisite
-for another game. Automatic per-seat tutorial assignment and admission to a
-linked main experiment still need their own hosted lifecycle.
+To make completion a prerequisite for a main run:
+
+```sh
+ep orchestration hosted launch MAIN_DEPLOYMENT_UUID \
+  --practice-deployment PRACTICE_DEPLOYMENT_UUID --output session.json
+```
+
+Both published definitions must belong to the same owner. Coopr creates a private
+practice run for each human, reached through their main-game link. The main game
+starts only after every learner completes all declared tutorial assignments;
+its clocks and automatic turns do not begin during practice. Practice requires
+literal partners and untimed steps, with at most 2,000 combined child assignments.
+There is no dropout timeout or completion waiver. The launch receipt preserves
+this policy across retries and rejects changes to it.
+
+Refresh and replacement of a main-game participant link retain practice progress.
+The main run's monitor shows completion per seat. Full exports include every
+practice transcript; FileTree packages provide separate JSON and offline HTML
+reviews under `practice/RUN_UUID/`. These are separate runs, not main-game outcome
+rows. Use the saved practice JSON with `hosted results` to analyze compatible
+practice steps explicitly.
+
+A standalone `--return-url` is only a link. In linked admission the host uses its
+own return path, and entering that path early cannot bypass the completion check.
 
 ## Audited operator recovery
 

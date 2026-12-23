@@ -558,3 +558,56 @@ def test_automation_is_opt_in_and_saves_cumulative_budget_request(
         app, ["orchestration", "hosted", *[v for v in args if v != "--enabled"]]
     )
     assert missing.exit_code != 0 and len(seen) == 2
+
+
+def test_practice_launch_keeps_policy_across_lost_ack_and_rejects_downgrade(
+    tmp_path, fake, monkeypatch
+):
+    path = tmp_path / "launch.json"
+    deployment, practice = str(uuid4()), str(uuid4())
+    calls = []
+
+    def launch(self, deployment_id, run_id, *, practice_deployment_id):
+        calls.append((str(deployment_id), run_id, practice_deployment_id))
+        if len(calls) == 1:
+            raise HostedError("Reply lost")
+        return {"id": run_id, "created": False, "participant_links": []}
+
+    monkeypatch.setattr(fake, "launch", launch)
+    args = [
+        "orchestration",
+        "hosted",
+        "launch",
+        deployment,
+        "--practice-deployment",
+        practice,
+        "--output",
+        str(path),
+    ]
+    first = CliRunner().invoke(app, args)
+    assert first.exit_code == 6
+    saved = json.loads(path.read_text())
+    assert saved["practice_deployment_id"] == practice
+    second = CliRunner().invoke(app, args)
+    assert second.exit_code == 0, second.output
+    assert calls[0] == calls[1]
+    assert calls[0][2] == practice
+    assert CliRunner().invoke(app, args).exit_code == 0
+    assert len(calls) == 2
+    for bad in [[], ["--practice-deployment", str(uuid4())]]:
+        rejected = CliRunner().invoke(
+            app,
+            [
+                "orchestration",
+                "hosted",
+                "launch",
+                deployment,
+                "--output",
+                str(path),
+                *bad,
+            ],
+        )
+        assert rejected.exit_code == 5
+        assert "different practice" in rejected.output
+    assert len(calls) == 2
+    assert path.stat().st_mode & 0o077 == 0

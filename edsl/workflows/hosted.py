@@ -111,11 +111,14 @@ class HostedClient:
             raise HostedError("Coopr returned an invalid validation report")
         return report
 
-    def launch(self, deployment_id, run_id):
+    def launch(self, deployment_id, run_id, *, practice_deployment_id=None):
+        body = {"run_id": identifier(run_id)}
+        if practice_deployment_id is not None:
+            body["practice_deployment_id"] = identifier(practice_deployment_id)
         return self.request(
             "POST",
             f"experiments/{identifier(deployment_id)}/runs",
-            {"run_id": identifier(run_id)},
+            body,
         )
 
     def status(self, run_id, export=False):

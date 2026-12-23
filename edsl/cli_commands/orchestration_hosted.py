@@ -171,10 +171,16 @@ def register_hosted_commands(group):
     @click.option(
         "--output", "output_path", required=True, type=click.Path(path_type=Path)
     )
+    @click.option(
+        "--practice-deployment",
+        type=click.UUID,
+        help="Require a separate guided-practice run for every human before starting.",
+    )
     @server_option
     @guarded
-    def launch(deployment_id, output_path, url):
+    def launch(deployment_id, output_path, url, practice_deployment):
         client = HostedClient(url)
+        practice_id = str(practice_deployment) if practice_deployment else None
         output_path.parent.mkdir(parents=True, exist_ok=True)
         with FileLock(str(output_path) + ".lock", timeout=0):
             if output_path.exists():
@@ -184,6 +190,10 @@ def register_hosted_commands(group):
                 ) != str(deployment_id):
                     raise ValueError(
                         "Launch receipt belongs to another deployment/server"
+                    )
+                if saved.get("practice_deployment_id") != practice_id:
+                    raise ValueError(
+                        "Launch receipt has a different practice admission policy"
                     )
                 if "run" in saved:
                     return {
@@ -195,10 +205,15 @@ def register_hosted_commands(group):
                 saved = {
                     "server": client.url,
                     "deployment_id": str(deployment_id),
+                    "practice_deployment_id": practice_id,
                     "run_id": str(uuid4()),
                 }
                 write_json(output_path, saved)
-            receipt = client.launch(deployment_id, saved["run_id"])
+            receipt = client.launch(
+                deployment_id,
+                saved["run_id"],
+                **({"practice_deployment_id": practice_id} if practice_id else {}),
+            )
             write_json(output_path, {**saved, "run": receipt})
         return {
             "id": saved["run_id"],
