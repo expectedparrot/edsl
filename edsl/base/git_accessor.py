@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
+import tempfile
 import weakref
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,6 +44,36 @@ class GitObjectSpec:
         if name.endswith(self.package_suffix):
             return name[: -len(self.package_suffix)]
         return path.stem
+
+
+# Where a package keeps the Coop time of a sync that needed no commit. It is
+# inside the git folder, so it is never tracked, pushed, pulled or cloned, and
+# it travels inside the ``.ep``. Beside the time it holds the SHA-256 of the
+# checkout's ``coop_info.json`` when the time was recorded; the record counts
+# only while that file has the same bytes.
+COOP_SYNC_FILE = Path(".git") / "edsl" / "coop_sync.json"
+
+# Types whose package files hold everything Coop holds for the object, and
+# whose writer only writes files, so it can run in a scratch folder. Others (a
+# Results package is written without its cache; a ResearchAgentSession writer
+# runs git in its target folder) always take the committing path.
+_TYPES_WHOLE_IN_PACKAGE = frozenset(
+    {"Survey", "AgentList", "ScenarioList", "ModelList", "Jobs"}
+)
+
+# Coop metadata a person sets. A difference here is committed to
+# ``coop_info.json`` even when the content is the same; times and versions
+# that Coop moves on its own are not.
+_COOP_KEYS_A_PERSON_SETS = (
+    "uuid",
+    "alias",
+    "alias_url",
+    "url",
+    "owner_username",
+    "object_type",
+    "description",
+    "visibility",
+)
 
 
 class GitPushError(RuntimeError):
@@ -698,6 +730,13 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         expected_parrot_url: Optional[str] = None,
         message: str = "",
     ) -> dict | None:
+        """Bring in Coop's version when its time differs from the recorded one.
+
+        When writing Coop's object over what is committed at HEAD would change
+        nothing (a git pull brought the edit), no commit is made: a commit
+        holding only the new time would make the next git pull diverge. The
+        time goes in ``COOP_SYNC_FILE`` instead, one record per package.
+        """
         coop_info = self._read_coop_info()
         if coop_info is None:
             return None
@@ -705,19 +744,174 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             expected_parrot_url=expected_parrot_url,
             coop_info=coop_info,
         )
-        if not self._coop_remote_is_newer(remote_info, coop_info):
+        remote_updated = remote_info.get("last_updated_ts")
+        if remote_updated is None:
             return None
+        # One last-synced time, as on main: a record that counts replaces the
+        # tracked time, which is then the time of an older sync.
+        last_synced = None
+        if self._spec.object_type in _TYPES_WHOLE_IN_PACKAGE:
+            last_synced = self._read_coop_sync_time()
+        if last_synced is None:
+            last_synced = coop_info.get("last_updated_ts")
+        if remote_updated == last_synced:
+            return None
+        local_info = dict(coop_info)
         coop_info.update(remote_info)
         identifier = self._coop_identifier(coop_info)
         loaded = type(self._instance).pull(
             identifier, expected_parrot_url=expected_parrot_url
         )
+        if (
+            isinstance(remote_updated, str)
+            and not any(
+                key in remote_info and remote_info[key] != local_info.get(key)
+                for key in _COOP_KEYS_A_PERSON_SETS
+            )
+            # The comparison looks at HEAD. A checkout that is dirty for a
+            # reason of its own takes main's path, whose commit cleans it.
+            and not gitpkg.status_lines(
+                self._bound_worktree_path(), error_cls=self._spec.error_cls
+            )
+            and self._coop_object_changes_nothing(loaded)
+            and self._record_coop_sync_time(remote_updated)
+        ):
+            # As on main, the object in memory becomes Coop's; only the
+            # commit is left out.
+            self._spec.refresh(self._instance, loaded)
+            worktree_path = self._bound_worktree_path()
+            return {
+                "status": "unchanged",
+                "path": str(self.path),
+                "commit": gitpkg.head_commit(
+                    worktree_path, error_cls=self._spec.error_cls
+                ),
+                "branch": gitpkg.current_branch(
+                    worktree_path, error_cls=self._spec.error_cls
+                ),
+                "message": "no changes",
+            }
         self._spec.refresh(self._instance, loaded)
         return self._save_overwriting_package(
             self.path,
             message=message or f"Coop sync {self._spec.object_type}",
             coop_info=coop_info,
         )
+
+    def _read_coop_sync_time(self) -> str | None:
+        """The recorded time, or None. The file is data from a package that may
+        not be trusted: only JSON strings are accepted, for equality checks.
+
+        The record counts only for the ``coop_info.json`` it was recorded
+        against: once that file's bytes differ (a Coop pull from another
+        server, a git pull that brought another copy's push), it is ignored.
+        """
+        try:
+            record = json.loads(
+                (self._bound_worktree_path() / COOP_SYNC_FILE).read_text(
+                    encoding="utf-8"
+                )
+            )
+            value = record.get("last_updated_ts")
+            recorded_against = record.get("coop_info_sha256")
+            if not isinstance(value, str) or not isinstance(recorded_against, str):
+                return None
+            if recorded_against != self._coop_info_sha256():
+                return None
+        except Exception:
+            return None
+        return value
+
+    def _coop_info_sha256(self) -> str:
+        """SHA-256 of the bytes of the checkout's ``coop_info.json``."""
+        return hashlib.sha256(
+            (self._bound_worktree_path() / "coop_info.json").read_bytes()
+        ).hexdigest()
+
+    def _record_coop_sync_time(self, last_updated_ts: str) -> bool:
+        """Store Coop's time exactly as returned; False if it cannot be stored."""
+        try:
+            sync_path = self._bound_worktree_path() / COOP_SYNC_FILE
+            sync_path.parent.mkdir(parents=True, exist_ok=True)
+            sync_path.write_text(
+                json.dumps(
+                    {
+                        "last_updated_ts": last_updated_ts,
+                        "coop_info_sha256": self._coop_info_sha256(),
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            self._pack_archive()
+        except Exception:
+            return False
+        return True
+
+    def _coop_object_changes_nothing(self, coop_object) -> bool:
+        """Whether main's sync commit would hold nothing but the new time.
+
+        The files committed at HEAD are put in a scratch folder, Coop's
+        object is written over them as the sync writes into the checkout, and
+        git says what staging that would change. Git runs with its work tree,
+        index and new objects all in the scratch folder, so the package's
+        checkout, index, HEAD and refs are not touched. Not counted as a
+        change: the generated ``README.md`` and ``edsl_version`` in the
+        package's top-level ``manifest.json`` (any other ``manifest.json`` is
+        content). ``coop_info.json`` is not written here; the caller checks
+        its person-set keys. Any failure counts as a change.
+        """
+        if self._spec.object_type not in _TYPES_WHOLE_IN_PACKAGE:
+            return False
+        try:
+            worktree_path = self._bound_worktree_path()
+            git_dir = (worktree_path / ".git").resolve()
+            with tempfile.TemporaryDirectory(prefix="edsl-coop-sync-") as scratch:
+                # The package's own directory name: a writer may record it.
+                package = Path(scratch).resolve() / "package" / worktree_path.name
+                objects = Path(scratch).resolve() / "objects"
+                package.mkdir(parents=True)
+                objects.mkdir()
+                env = {
+                    "GIT_DIR": str(git_dir),
+                    "GIT_WORK_TREE": str(package),
+                    "GIT_INDEX_FILE": str(Path(scratch).resolve() / "index"),
+                    "GIT_OBJECT_DIRECTORY": str(objects),
+                    "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(git_dir / "objects"),
+                }
+
+                def git(*args: str) -> str:
+                    return gitpkg.git(package, *args, capture=True, env=env)
+
+                # A committed symlink or submodule entry is never written out.
+                for entry in git("ls-tree", "-r", "-z", "--full-tree", "HEAD").split(
+                    "\0"
+                ):
+                    if entry and entry.split(" ", 1)[0] not in ("100644", "100755"):
+                        return False
+                git("read-tree", "HEAD")
+                git("checkout-index", "-a")
+                self._spec.write(package, coop_object)
+                gitpkg.record_object_uuid(package)
+                git("add", "-A", "-f", "--", ".")
+                changed = git("diff-index", "--cached", "--name-only", "-z", "HEAD")
+                for name in filter(None, changed.split("\0")):
+                    if name == "README.md":
+                        continue
+                    if name == "manifest.json":
+                        before = json.loads(git("cat-file", "blob", f"HEAD:{name}"))
+                        after = json.loads((package / name).read_text(encoding="utf-8"))
+                        before.pop("edsl_version", None)
+                        after.pop("edsl_version", None)
+                        # Compared as JSON text: Python says True == 1.
+                        if json.dumps(before, sort_keys=True) == json.dumps(
+                            after, sort_keys=True
+                        ):
+                            continue
+                    return False
+                return True
+        except Exception:
+            return False
 
     def _write_coop_info_and_commit(
         self, coop_info: Mapping[str, Any], *, message: str
@@ -742,6 +936,12 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         self.path = path
         if coop_info is not None:
             self._write_coop_info(coop_info)
+            # This commit carries Coop's time, so it replaces the record even
+            # when coop_info.json comes out byte for byte the same.
+            try:
+                (worktree_path / COOP_SYNC_FILE).unlink(missing_ok=True)
+            except OSError:
+                pass  # no file there to read a record from
         gitpkg.record_object_uuid(worktree_path)
         for key, value in extra_info.items():
             if key.isidentifier():

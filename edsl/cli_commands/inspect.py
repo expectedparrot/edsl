@@ -555,6 +555,17 @@ def _summary(obj, sample: int | None) -> dict:
                     directory_count=len(obj.directories))
     elif class_name == "Collection":
         data.update(name=obj.name, purpose=obj.purpose, sample=[item.to_dict() for item in obj.items[:sample]])
+    elif class_name == "SharedStateMap":
+        machine = obj.machine
+        data.update(
+            state_id=obj.state_id,
+            description=obj.description,
+            machine_name=obj.machine_name,
+            machine=machine.name,
+            fields=sorted(machine.fields),
+            commands=sorted(machine.commands),
+            views=sorted(machine.view),
+        )
     elif class_name == "Prompt":
         data.update(_prompt_summary(obj))
     else:

@@ -19,6 +19,7 @@ from edsl.cli_shared import (
     EXIT_VALIDATION,
     error,
     jsonable,
+    LOCAL_ONLY_GIT_OBJECTS,
     load_git_object,
     load_openable_json,
     output,
@@ -335,6 +336,13 @@ objects that have no package format, such as prompts. Other regular files
                 )
 
             obj = load_git_object(source_path)
+            if type(obj).__name__ in LOCAL_ONLY_GIT_OBJECTS:
+                error(
+                    "UNSUPPORTED_OBJECT",
+                    f"{type(obj).__name__} packages can't be pushed to Expected Parrot yet.",
+                    suggestion="Keep the package local: save, tag, diff, and load versions with its .git methods.",
+                    exit_code=EXIT_USAGE,
+                )
             if not hasattr(obj, "git"):
                 error(
                     "UNSUPPORTED_OBJECT",
@@ -558,7 +566,7 @@ objects that have no package format, such as prompts. Other regular files
                         message=f"Pull {source_path.name} from Expected Parrot"
                     )
                     binding = obj.git._read_coop_info()
-                changed = info is not None or obj.git.commit != before
+                changed = obj.git.commit != before
             output(
                 {
                     "object_type": type(obj).__name__,

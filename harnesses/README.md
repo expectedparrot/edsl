@@ -1,10 +1,12 @@
 # EDSL agent setup by harness
 
 EDSL ships task-specific, version-matched skills with the Python package. A
-harness does not need a second copy of every EDSL skill. Install the small
-`edsl-harness` routing skill; it teaches the agent to search and load only the
-EDSL guidance that matches the current task, using the active package's `ep`
-CLI.
+harness does not need a second copy of every EDSL skill. The installer adds
+only the small `expectedparrot` skill to your agent's user skills, so it is
+available in every session. Its description makes the agent load it for surveys,
+simulated respondents, data labeling and related research tasks; it then
+searches and loads only the EDSL guidance that matches the current task, using
+the installed package's `ep` CLI.
 
 See the [Harbor survey-authoring benchmark](vignettes/README.md) for researcher requests, saved-object checks and the current baseline.
 
@@ -79,27 +81,29 @@ the retrieved results count in `data.meta.remote_job.wait.result_count`.
 
 ## When someone pastes the README prompt into a running agent
 
-Start with `ep skills show edsl-harness`. If it returns `status: ok`, use the guidance in that response and proceed to the user's task. After a terminal install, the launched agent already has the skill and the matching `ep` on its path.
+Run the installer command from the prompt as given, without `--launch`, since the session is already running. It installs EDSL or updates an existing installation, so it is safe to run either way. If it starts `ep auth login`, let the user complete the browser sign-in.
 
-If `ep` or its skill is missing, check the shared launcher at `"${XDG_DATA_HOME:-$HOME/.local/share}/edsl/harness-venv/bin/ep"`. If setup is needed, run the installer below for the named agent with `--setup user` and omit `--launch` inside an existing session. Use the shared executable for the rest of the session.
+Then use the shared executable, `"${XDG_DATA_HOME:-$HOME/.local/share}/edsl/harness-venv/bin/ep"`, for the rest of the session unless `ep` on PATH is the same file. Run `ep skills show expectedparrot` and follow its guidance. The harness discovers the newly installed skill only in new sessions.
 
-When setup succeeds, tell the user EDSL is ready. If they included a research task, continue with that task.
+When setup succeeds, tell the user EDSL is ready and that new sessions will load the `expectedparrot` skill on their own. If they included a research task, continue with that task.
 
 ## Installing the agent from a terminal
 
-Run the installer once for your agent. By default, the installer manages one copy of EDSL for your account and makes the skills available across projects. It creates a launcher at `~/.local/bin/ep` if that name is free. Include `~/.local/bin` on your shell’s PATH to run `ep` from any folder. Rerun the installer to update the shared copy.
+Run the installer once for your agent. By default, the installer manages one copy of EDSL for your account and installs the `expectedparrot` skill for all projects. The installed skill records the path of that copy's `ep`, for agents whose shell does not have `~/.local/bin` on PATH. It creates a launcher at `~/.local/bin/ep` (or `$XDG_BIN_HOME/ep`) if that name is free. For Claude Code it honors `CLAUDE_CONFIG_DIR`, installing the skill in that directory's `skills` folder. Include `~/.local/bin` on your shell’s PATH to run `ep` from any folder. Rerun the installer to update the shared copy.
 
 Use `--setup` if you want to choose the installation scope explicitly.
 
 | Choice | What the agent discovers | Where EDSL lives |
 | --- | --- | --- |
+| `--setup user` (default) | A copy of the single skill `expectedparrot` in the harness's user skill directory; it looks up other guidance with `ep` | `$XDG_DATA_HOME/edsl/harness-venv`, defaulting to `~/.local/share/edsl/harness-venv` |
+| `--setup full` | All bundled skills, linked in the harness's user skill directory | The same shared environment |
 | `--setup project` | All bundled skills, linked in this project's harness skill directory | `.edsl-venv` in this project |
-| `--setup user` (default) | All bundled skills, linked in the harness's user skill directory | `$XDG_DATA_HOME/edsl/harness-venv`, defaulting to `~/.local/share/edsl/harness-venv` |
-| `--setup router` | A copy of the single user skill `edsl-harness`, which looks up guidance with `ep` | The active virtual environment or the project's `.edsl-venv` |
+
+`--setup router` is accepted as an earlier name for `--setup user`. The default setup removes links that an earlier full install of the same EDSL environment left in the user skill directory, and an earlier `edsl-harness` copy or link, so the agent sees one EDSL skill.
 
 For example, `bash harnesses/install.sh antigravity --setup project --launch` sets up the current project and opens Antigravity. It supports macOS, Linux, and WSL.
 
-Linked skills track updates in their chosen environment. Rerun the same installer command after an upgrade to pick up new or retired skills, then start a fresh agent session. If a destination already holds a copy or a link to another environment, the installer identifies the conflict. Move the conflicting entries outside the discovery directory before retrying. Older user-level copies may also appear alongside project skills.
+Linked skills (`full` and `project`) track updates in their chosen environment. Rerun the same installer command after an upgrade to pick up new or retired skills, then start a fresh agent session. If a destination already holds a copy or a link to another environment, the installer identifies the conflict. Move the conflicting entries outside the discovery directory before retrying. Older user-level copies may also appear alongside project skills.
 
 The installer installs or updates EDSL from GitHub (`main` by default, or
 `EDSL_REQUIREMENT` when supplied). It installs base EDSL; provider SDKs can be
@@ -217,10 +221,10 @@ Muse Code and Vibe also discover project skills in `.agents/skills` after you tr
 
 If the harness accepts project instructions, add a short pointer such as:
 
-> For EDSL tasks, use the `edsl-harness` skill. It routes you to the installed
+> For EDSL tasks, use the `expectedparrot` skill. It routes you to the installed
 > EDSL version's relevant skills and package guidance.
 
-With router setup, rerun the installer to refresh the routing skill. With fx, a linked skill outside its trusted directories may require configuring a skill symlink authority. See the [fx troubleshooting guide](https://fx.sh/docs/using-fx/troubleshooting).
+With the default setup, rerun the installer to refresh the `expectedparrot` skill after an upgrade. With fx, a linked skill outside its trusted directories may require configuring a skill symlink authority. See the [fx troubleshooting guide](https://fx.sh/docs/using-fx/troubleshooting).
 
 ## Amp, Kiro CLI, and Cline
 
@@ -229,7 +233,7 @@ With router setup, rerun the installer to refresh the routing skill. With fx, a 
 Paste into Amp:
 
 ```text
-Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md to set up EDSL for Amp.
+Set up EDSL for Amp: run `curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- amp` and let me complete the Expected Parrot sign-in in my browser if it asks. Then run `ep skills show expectedparrot` with the installed `ep` (`~/.local/share/edsl/harness-venv/bin/ep` if `ep` is not on PATH) and follow its guidance. Details: https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md
 ```
 
 To install and launch from your terminal:
@@ -243,7 +247,7 @@ curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/
 Paste into Kiro CLI:
 
 ```text
-Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md to set up EDSL for Kiro CLI.
+Set up EDSL for Kiro CLI: run `curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- kiro` and let me complete the Expected Parrot sign-in in my browser if it asks. Then run `ep skills show expectedparrot` with the installed `ep` (`~/.local/share/edsl/harness-venv/bin/ep` if `ep` is not on PATH) and follow its guidance. Details: https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md
 ```
 
 To install and launch from your terminal:
@@ -257,7 +261,7 @@ curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/
 Paste into Cline:
 
 ```text
-Run `ep skills show edsl-harness` and follow its guidance. If the command or skill is missing, use https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md to set up EDSL for Cline.
+Set up EDSL for Cline: run `curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/install.sh | bash -s -- cline` and let me complete the Expected Parrot sign-in in my browser if it asks. Then run `ep skills show expectedparrot` with the installed `ep` (`~/.local/share/edsl/harness-venv/bin/ep` if `ep` is not on PATH) and follow its guidance. Details: https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/README.md
 ```
 
 To install and launch from your terminal, with npm installed:
@@ -268,7 +272,7 @@ curl -fsSL https://raw.githubusercontent.com/expectedparrot/edsl/main/harnesses/
 
 ## Project layout
 
-The `edsl-harness` skill gives a conservative starting layout for new EDSL work
+The `expectedparrot` skill gives a conservative starting layout for new EDSL work
 and points to the more specific `edsl-study-files` skill. For a larger research
 workflow, use the relevant package's scaffold and conventions instead. Start
 by inspecting the workspace and preserve its existing organization.

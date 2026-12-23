@@ -240,7 +240,7 @@ def skills(ctx: click.Context):
     """Discover and install version-matched EDSL skills."""
     if ctx.invoked_subcommand is None:
         # The router's Task | Skill table is shared with agents that load it directly.
-        router = (SKILLS_ROOT / "edsl-harness" / "SKILL.md").read_text(encoding="utf-8")
+        router = (SKILLS_ROOT / ROUTER / "SKILL.md").read_text(encoding="utf-8")
         routes = re.findall(r"^\|[ \t]*([^|\n]+?)\s*\|[ \t]*`(edsl-[\w-]+)`[ \t]*\|$", router, re.M)
         output({
             "tasks": [
@@ -498,8 +498,18 @@ def _catalog_package(name: str) -> dict | None:
     return next((p for p in _package_catalog() if p["name"].casefold() == name.casefold()), None)
 
 
+# Earlier names still resolve, so saved prompts and installed copies keep working.
+LEGACY_NAMES = {"edsl-harness": "expectedparrot"}
+ROUTER = "expectedparrot"
+
+
+def _canonical_name(name: str) -> str:
+    name = name.removeprefix("edsl:")
+    return LEGACY_NAMES.get(name, name)
+
+
 def _bundled_skill(name: str) -> dict | None:
-    canonical = name.removeprefix("edsl:")
+    canonical = _canonical_name(name)
     return next((s for s in _skills() if s["name"] == canonical), None)
 
 
@@ -525,14 +535,14 @@ def package_guide(name: str, human: bool):
 
 
 @click.command("guide")
-@click.argument("name", required=False, default="edsl-harness")
+@click.argument("name", required=False, default=ROUTER)
 @click.option("--human", is_flag=True, help="Print the guide as Markdown.")
 @click.pass_context
 def guide(ctx, name: str, human: bool):
-    """Start here: read the EDSL harness guide, or another skill's or package's guide.
+    """Start here: read the Expected Parrot guide, or another skill's or package's guide.
 
-    With no NAME this prints the edsl-harness overview, which routes each kind
-    of task to the right command or skill. NAME works as in 'ep skills guide'.
+    With no NAME this prints the expectedparrot overview, which routes each
+    kind of task to the right command or skill. NAME works as in 'ep skills guide'.
 
     \b
     Examples:
@@ -568,10 +578,17 @@ def _show_package_guide(package: dict, human: bool):
 @click.argument("name")
 @click.option("--reference", "reference_path", help="Return one linked reference by its bundle-relative path.")
 @click.option("--script", "script_path", help="Return one bundled script by its bundle-relative path.")
-@click.option("--human", is_flag=True, help="Print fetched content as readable text instead of JSON.")
+@click.option("--json", "json_output", is_flag=True, help="Return the JSON envelope instead of Markdown.")
+@click.option("--human", is_flag=True, hidden=True, help="Markdown is the default; accepted for older prompts.")
 @click.option("--html", "html_output", is_flag=True, help="Render linked skill Markdown to a temporary HTML file and open it.")
-def show_skill(name: str, reference_path: str | None, script_path: str | None, human: bool, html_output: bool):
-    """Read a bundled skill or resource, or a public package’s workflow guide."""
+def show_skill(name: str, reference_path: str | None, script_path: str | None, json_output: bool, human: bool, html_output: bool):
+    """Read a bundled skill or resource, or a public package’s workflow guide.
+
+    Prints Markdown, the form agents read guidance in; --json returns the envelope.
+    """
+    if sum((json_output, human, html_output)) > 1:
+        error("USAGE_ERROR", "--json, --human and --html cannot be combined.", "Choose one output format.", EXIT_USAGE)
+    human = not (json_output or html_output)
     skill = _bundled_skill(name)
     if skill is None:
         package = _catalog_package(name)
@@ -584,8 +601,6 @@ def show_skill(name: str, reference_path: str | None, script_path: str | None, h
         _show_package_guide(package, human)
         return
     name = skill["name"]
-    if human and html_output:
-        error("USAGE_ERROR", "--human and --html cannot be used together.", "Choose one output format.", EXIT_USAGE)
     selected_options = [reference_path, script_path]
     if sum(value is not None for value in selected_options) > 1:
         error("USAGE_ERROR", "--reference and --script cannot be combined.", "Choose one skill resource.", EXIT_USAGE)
@@ -671,12 +686,17 @@ def show_skill(name: str, reference_path: str | None, script_path: str | None, h
 @click.option("--target", required=True, type=click.Path(path_type=Path, file_okay=False), help="Directory in which to install each skill bundle.")
 @click.option("--skill", "skill_names", multiple=True, help="Install only this skill; repeat to install more than one. Defaults to all bundled skills.")
 @click.option("--link", is_flag=True, help="Link skill directories to this EDSL installation.")
+@click.option("--executable", type=click.Path(path_type=Path, dir_okay=False),
+              help="Record this ep executable in copied skills, for agents whose shell PATH lacks it.")
 @click.option("--human", is_flag=True, help="Print readable text instead of JSON.")
-def install_skills(target: Path, skill_names: tuple[str, ...], link: bool, human: bool):
+def install_skills(target: Path, skill_names: tuple[str, ...], link: bool, executable: Path | None, human: bool):
     """Install or update selected bundled skill files under TARGET."""
+    if link and executable is not None:
+        error("USAGE_ERROR", "--executable applies only to copied skills.",
+              "Omit --link to copy the skills, or omit --executable.", EXIT_USAGE)
     available = _skills()
     by_name = {skill["name"]: skill for skill in available}
-    selected_names = list(dict.fromkeys(skill_names))
+    selected_names = list(dict.fromkeys(_canonical_name(name) for name in skill_names))
     unknown = [name for name in selected_names if name not in by_name]
     if unknown:
         error(
@@ -691,13 +711,22 @@ def install_skills(target: Path, skill_names: tuple[str, ...], link: bool, human
     target.mkdir(parents=True, exist_ok=True)
     for skill in selected:
         dest = target / skill["name"]
-        if dest.is_symlink() and dest.readlink() == skill["path"] and link:
+        if dest.is_symlink() and dest.readlink() == skill["path"]:
             continue
         if dest.is_symlink() or (link and dest.exists()):
             error("SKILL_CONFLICT", f"Skill already exists at {dest}.",
                   "Move the existing entry to a backup directory and rerun the command.",
                   exit_code=EXIT_USAGE)
+        if not link and dest.exists() and not dest.is_dir():
+            error("USAGE_ERROR", f"Cannot install over non-directory: {dest}", "Choose a directory target without conflicting files.", EXIT_USAGE)
 
+    removed = _remove_legacy_entries(target) if any(s["name"] in LEGACY_NAMES.values() for s in selected) else []
+    if not link:
+        # Copying replaces an earlier linked install from this EDSL, so its other skills stop loading.
+        for dest in sorted(target.iterdir()):
+            if dest.is_symlink() and dest.readlink().parent == SKILLS_ROOT:
+                dest.unlink()
+                removed.append(str(dest))
     installed = []
     for skill in selected:
         destination = target / skill["name"]
@@ -705,11 +734,11 @@ def install_skills(target: Path, skill_names: tuple[str, ...], link: bool, human
             if not destination.is_symlink():
                 destination.symlink_to(skill["path"], target_is_directory=True)
         elif destination.exists():
-            if not destination.is_dir():
-                error("USAGE_ERROR", f"Cannot install over non-directory: {destination}", "Choose a directory target without conflicting files.", EXIT_USAGE)
             shutil.copytree(skill["path"], destination, dirs_exist_ok=True)
         else:
             shutil.copytree(skill["path"], destination)
+        if executable is not None:
+            _record_executable(destination / "SKILL.md", executable)
         installed.append(str(destination))
     if link and not selected_names:
         # Clean up only links into this installation whose bundle was removed.
@@ -723,7 +752,39 @@ def install_skills(target: Path, skill_names: tuple[str, ...], link: bool, human
                 dest.unlink()
     if human:
         click.echo(f"Installed {len(installed)} skills into {target.resolve()}")
+        for path in removed:
+            click.echo(f"Removed earlier skill {path}")
         for path in installed:
             click.echo(f"- {path}")
     else:
-        output({"target": str(target.resolve()), "installed": installed})
+        output({"target": str(target.resolve()), "installed": installed, "removed": removed})
+
+
+def _remove_legacy_entries(target: Path) -> list[str]:
+    """Remove earlier EDSL installs of a renamed skill, leaving anything else in place."""
+    removed = []
+    for old_name in LEGACY_NAMES:
+        entry = target / old_name
+        if entry.is_symlink():
+            # A link is ours if it pointed into some EDSL skills directory.
+            if entry.readlink().parent.name == "skills" and entry.readlink().name == old_name:
+                entry.unlink()
+                removed.append(str(entry))
+        elif entry.is_dir():
+            skill_file = entry / "SKILL.md"
+            if skill_file.is_file() and re.search(
+                rf"^name:\s*{re.escape(old_name)}\s*$", skill_file.read_text(encoding="utf-8"), re.M
+            ):
+                shutil.rmtree(entry)
+                removed.append(str(entry))
+    return removed
+
+
+def _record_executable(skill_file: Path, executable: Path) -> None:
+    path = executable.expanduser().absolute()
+    note = (
+        f"\n## This installation\n\nRun `ep` as shown above. Only if the `ep` command is not found, "
+        f"use this installation's full path, `{path}`, in its place. Write the path into each "
+        "command directly rather than through a shell variable.\n"
+    )
+    skill_file.write_text(skill_file.read_text(encoding="utf-8").rstrip("\n") + "\n" + note, encoding="utf-8")
