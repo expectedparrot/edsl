@@ -92,11 +92,18 @@ def test_flow_templates_state_and_compute(tmp_path):
 
 
 def test_shared_state_persists_between_runs_unless_fresh(tmp_path):
-    play(LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path))
-    page = play(LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path), name="Bo")
+    def visit(name, **options):
+        run = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path, **options)
+        try:
+            return play(run, name=name)
+        finally:
+            run.close()
+
+    visit("Ada")
+    page = visit("Bo")
     assert page["shared_state"]["board"]["plays"] == 2
 
-    page = play(LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path, fresh_state=True), name="Cy")
+    page = visit("Cy", fresh_state=True)
     assert page["shared_state"]["board"]["plays"] == 1
 
 
@@ -195,7 +202,7 @@ def test_draw_once_and_count_browser_characters(tmp_path):
 
 def test_unicode_hook_route(server, tmp_path):
     survey = Survey([QuestionFreeText(question_name="café", question_text="Name?")])
-    server.run = LocalHumanizeRun(survey, output_dir=tmp_path)
+    server.run = LocalHumanizeRun(survey, output_dir=tmp_path / "unicode")
     status, _, script = request(server, server.prefix + "hooks/caf%C3%A9.js")
     assert status == 200 and "Hooks" in script
 
@@ -206,6 +213,7 @@ def test_state_paths_and_history_are_isolated(tmp_path):
         assert run._state_path(state_id).parent == run.state_dir
     page = play(run)
     run.submit(page["response_uuid"], "comments", "complete")
+    run.close()
     fresh = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path, fresh_state=True)
     assert not fresh.responses_path.exists()
     archive, = tmp_path.glob("previous-*")
@@ -540,8 +548,12 @@ def test_export_results_and_event_summary_cli(tmp_path):
     finish(run, "Ada", 420)
 
     runner = CliRunner()
-    result = runner.invoke(app, ["humanize", "serve-local", str(survey_path), "--output", str(out),
-                                 "--schema", _schema_file(tmp_path), "--export-results"])
+    export = ["humanize", "serve-local", str(survey_path), "--output", str(out),
+              "--schema", _schema_file(tmp_path), "--export-results"]
+    busy = runner.invoke(app, export)
+    assert "Another local run" in json.loads(busy.output)["error"]["message"]
+    run.close()
+    result = runner.invoke(app, export)
     assert result.exit_code == 0, result.output
     saved = json.loads(result.output)["data"]["results"]
     assert saved["responses"] == 1 and (out / "results.ep").exists()
@@ -555,6 +567,51 @@ def test_export_results_and_event_summary_cli(tmp_path):
 
     state = runner.invoke(app, ["results", "state", "--file", str(out / "results.ep")])
     assert json.loads(state.output)["data"]["binding_count"] == 1
+
+
+def test_one_run_at_a_time_uses_an_output_folder(tmp_path):
+    first = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path)
+    finish(first)
+    before = first.events_path.read_text()
+    for options in ({}, {"fresh_state": True}):
+        with pytest.raises(LocalRunError, match="Another local run"):
+            LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path, **options)
+    assert first.events_path.read_text() == before and not list(tmp_path.glob("previous-*"))
+
+    first.close()
+    second = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path)
+    finish(second, "Bo")
+    assert len(second.events()) == 2
+
+
+def test_results_leave_out_responses_to_other_questions(tmp_path):
+    def answer(text, value):
+        run = LocalHumanizeRun(Survey([QuestionFreeText(question_name="q", question_text=text)]), output_dir=tmp_path)
+        if value:
+            run.submit(run.start()["response_uuid"], "q", value)
+        return run
+
+    answer("Old wording?", "old").close()
+    empty = answer("New wording?", None)
+    with pytest.raises(LocalRunError, match="1 from another version"):
+        empty.save_results()
+    empty.close()
+
+    run = answer("New wording?", "new")
+    assert [row.answer["q"] for row in run.results()] == ["new"]
+    saved = run.save_results()
+    assert (saved["responses"], saved["other_version_responses"]) == (1, 1)
+    assert len(run.responses_path.read_text().splitlines()) == 2
+
+
+def test_default_folder_keeps_version_suffixes(tmp_path):
+    from edsl.__main__ import app
+
+    for version in ("v1", "v2"):
+        path = tmp_path / f"pilot.{version}.json"
+        path.write_text(json.dumps(game_survey().to_dict()))
+        CliRunner().invoke(app, ["humanize", "serve-local", str(path), "--export-results"])
+    assert sorted(p.name for p in tmp_path.glob("*-local")) == ["pilot.v1-local", "pilot.v2-local"]
 
 
 def _schema_file(tmp_path):

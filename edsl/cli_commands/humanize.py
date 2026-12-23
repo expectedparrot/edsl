@@ -909,7 +909,9 @@ def register(humanize: click.Group) -> None:
         for name in optional_questions:
             schema.setdefault("questions", {}).setdefault(name, {})["optional"] = True
         survey_file = Path(survey_path)
-        folder = Path(output_dir) if output_dir else survey_file.with_name(survey_file.name.split(".")[0] + "-local")
+        folder = Path(output_dir) if output_dir else survey_file.with_name(
+            Path(survey_file.name.removesuffix(".gz")).stem + "-local"
+        )
         try:
             run = LocalHumanizeRun(survey, schema, output_dir=folder, fresh_state=fresh_state,
                                    script_files=script_files)
@@ -921,12 +923,15 @@ def register(humanize: click.Group) -> None:
             except LocalRunError as exc:
                 error("NO_RESPONSES", str(exc),
                       suggestion="Complete a response with 'ep humanize serve-local' first.", exit_code=EXIT_NOT_FOUND)
+            finally:
+                run.close()
             return
         try:
             from edsl.humanize_local.server import serve
 
             server = serve(run, port=port, open_browser=not no_browser)
         except Exception as exc:
+            run.close()
             error("RENDERER_UNAVAILABLE", f"Could not start the local survey: {exc}",
                   suggestion="The first run downloads Expected Parrot's respondent renderer; connect once, then it's cached.",
                   exit_code=EXIT_ERROR)
@@ -949,6 +954,8 @@ def register(humanize: click.Group) -> None:
                 click.echo(json.dumps({"status": "ok", "data": {"stopped": True, "results": saved}}, indent=2))
             except LocalRunError:
                 click.echo(json.dumps({"status": "ok", "data": {"stopped": True, "results": None}}, indent=2))
+            finally:
+                run.close()
 
     @humanize.command("preview")
     @click.option("--survey", "survey_path", required=True, type=click.Path(exists=True), help="Survey .ep, JSON, or package directory.")

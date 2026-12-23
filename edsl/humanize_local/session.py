@@ -108,7 +108,11 @@ class LocalHumanizeRun:
         script_files: dict[str, dict[str, str | Path]] | None = None,
     ):
         """``script_files`` maps question -> hook event -> a .js file. Those files
-        are read again for each new respondent, so edits need no restart."""
+        are read again for each new respondent, so edits need no restart.
+
+        The run holds ``output_dir`` until ``close()``, so two runs can't
+        overwrite each other's events."""
+        from edsl._data_contracts import definition_fingerprint
         from edsl.coop.coop_humanize_schema import (
             HumanizeSchemaValidationError,
             refuse_unsupported_state,
@@ -147,7 +151,37 @@ class LocalHumanizeRun:
         self.state_dir = self.output_dir / "state"
         if self.state_dir.is_symlink():
             raise LocalRunError("Local state directory cannot be a symbolic link.")
-        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        # Answers only make sense with the questions they were given to.
+        self.questions_hash = definition_fingerprint(
+            [question.to_dict(add_edsl_version=False) for question in survey.questions]
+        )
+        self._folder_lock = self._hold_folder()
+        try:
+            self._open_folder(fresh_state)
+        except BaseException:
+            self.close()
+            raise
+
+    def _hold_folder(self):
+        from filelock import FileLock, Timeout
+
+        lock = FileLock(str(self.output_dir / ".serve-local.lock"), timeout=0, thread_local=False)
+        try:
+            lock.acquire()
+        except Timeout:
+            raise LocalRunError(
+                f"Another local run is using {self.output_dir}. Stop it first (it saves its "
+                "results when it stops), or choose another output folder."
+            ) from None
+        return lock
+
+    def close(self) -> None:
+        """Let another run use the output folder."""
+        self._folder_lock.release()
+
+    def _open_folder(self, fresh_state: bool) -> None:
+        self.state_dir.mkdir(exist_ok=True)
         self.responses_path = self.output_dir / "responses.jsonl"
         self.events_path = self.output_dir / "events.jsonl"
         self._lock = threading.RLock()
@@ -553,6 +587,10 @@ class LocalHumanizeRun:
     # ---- Results ------------------------------------------------------------------
 
     def completed_records(self) -> list[dict]:
+        """Completed responses to this survey's current questions."""
+        return [r for r in self._saved_records() if r.get("questions_hash") == self.questions_hash]
+
+    def _saved_records(self) -> list[dict]:
         if not self.responses_path.exists():
             return []
         return [
@@ -588,7 +626,7 @@ class LocalHumanizeRun:
         return {"version": 1, "bindings": bindings} if bindings else None
 
     def results(self):
-        """Human Results for every completed local response, as hosted surveys return them."""
+        """Human Results for completed responses to the current questions, as hosted surveys return them."""
         with self._lock:
             return self._build_results()
 
@@ -597,6 +635,12 @@ class LocalHumanizeRun:
 
         records = self.completed_records()
         if not records:
+            others = len(self._saved_records())
+            if others:
+                raise LocalRunError(
+                    f"No completed local responses to these questions yet. {self.responses_path} "
+                    f"has {others} from another version of the survey."
+                )
             raise LocalRunError("No completed local responses yet.")
         rows = []
         for record in records:
@@ -636,10 +680,16 @@ class LocalHumanizeRun:
         target = Path(path) if path else self.output_dir / "results.ep"
         with self._lock:
             results = self._build_results()
+            left_out = len(self._saved_records()) - len(results)
             info = results.git.save(
                 target, sync_coop=False, allow_new_commit=True, message="local serve-local responses"
             )
-        return {"path": str(target), "responses": len(results), "commit": info.get("commit")}
+        return {
+            "path": str(target),
+            "responses": len(results),
+            "other_version_responses": left_out,
+            "commit": info.get("commit"),
+        }
 
     # ---- output -------------------------------------------------------------------
 
@@ -657,6 +707,7 @@ class LocalHumanizeRun:
     def _save_response(self, response: Response) -> None:
         record = {
             "response_uuid": response.response_uuid,
+            "questions_hash": self.questions_hash,
             "started_at": response.started_at,
             "completed_at": response.completed_at,
             "answers": response.answers,

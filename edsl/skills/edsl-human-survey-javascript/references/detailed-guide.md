@@ -147,7 +147,9 @@ info@expectedparrot.com.
     same fields as `ep humanize events`. Stopping the server (Ctrl-C) saves the
     completed responses as human Results in `results.ep`, with `agent.response_uuid`
     and the local shared-state history. `--export-results` does the same without
-    serving. `ep results event-summary`, `ep results state` and `ep results sql` then
+    serving. After you edit the questions, exports include only responses to the
+    current ones; `other_version_responses` counts the rest, which stay in
+    `responses.jsonl`. One run can use an output folder at a time. `ep results event-summary`, `ep results state` and `ep results sql` then
     work as on fielded data, so analysis code can be written before fielding.
   - **Not covered:** question types the offline renderer lacks, grouped pages,
     timing limits, assistants and respondent links.
