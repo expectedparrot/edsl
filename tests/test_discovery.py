@@ -155,3 +155,40 @@ def test_inspect_command_for_collection_hit(client):
     inspected = run(*hit["next_command"].split()[1:])["data"]
     assert inspected["name"] == "Methods"
     assert inspected["sample"][0]["object_uuid"] == BOOK
+
+
+def test_example_collection_routes_to_matching_playbooks(client):
+    from pathlib import Path
+    from uuid import NAMESPACE_URL, uuid5
+
+    base = Path(__file__).resolve().parents[1] / "example_playbook_collection"
+    catalog = json.loads((base / "collection.json").read_text())["items"]
+    metadata = {}
+    for item in catalog:
+        alias = item["alias"]
+        uid = str(uuid5(NAMESPACE_URL, alias))
+        assert uid not in metadata
+        assert (base / item["file"]).read_text().splitlines()[0] == "# " + item["title"]
+        metadata[uid] = {
+            "uuid": uid,
+            "object_type": "prompt",
+            "owner_username": "lab",
+            "alias": alias,
+            "description": item["description"],
+        }
+    client.pull.return_value = [
+        SimpleNamespace(object_uuid=uid, object_type="prompt") for uid in metadata
+    ]
+    client.get_metadata.side_effect = metadata.__getitem__
+    for query, expected in [
+        ("stakeholder interviews", "stakeholder-interviews"),
+        ("fishbone diagram", "root-cause-analysis"),
+        ("strategic scenarios", "strategic-scenarios"),
+        ("premortem", "premortem"),
+        ("competing hypotheses", "competing-hypotheses"),
+    ]:
+        result = run("search", query, "--collection", "lab/methods", "--kind", "playbook")
+        assert not result["warnings"]
+        first = result["data"]["results"][0]
+        assert first["name"] == expected
+        assert first["next_command"] == f"ep playbooks show lab/{expected}"

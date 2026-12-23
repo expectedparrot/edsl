@@ -6,4 +6,6 @@ Describe a concrete future failure and date without suggesting the cause. For a 
 
 For a library launching Sunday hours, imagine the trial ended early. A scheduler might point to staffing gaps while a patron points to unpredictable openings. Trace how one could cause the other. Flag where either explanation depends on an assumption.
 
-Return a short risk register. For each priority, name a leading indicator, an owner, a mitigation, and when to act. Where a risk rests on conjecture, propose a cheap check. Keep imagined outcomes clearly separate from incidents that already happened.
+Give each distinct failure mode an ID. Record causal links as pairs of IDs with a short mechanism, and flag any chain that depends on a single unverified link. Look for a shared upstream cause whose mitigation could interrupt several paths.
+
+Return the causal links and a short risk register. For each priority, name a leading indicator, an owner, a mitigation, and when to act. Where a risk rests on conjecture, propose a cheap check. Keep imagined outcomes clearly separate from incidents that already happened.

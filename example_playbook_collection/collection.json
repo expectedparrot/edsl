@@ -52,6 +52,14 @@
       ]
     },
     {
+      "alias": "stakeholder-interviews",
+      "title": "Test a proposal with stakeholder interviews",
+      "description": "Plan stakeholder interviews to test a proposal or business hypothesis. Tailor probes to each role and compare supporting and contradictory evidence across groups.",
+      "file": "playbooks/stakeholder-interviews.md",
+      "group": "Design and pretest a study",
+      "macaw_skills": []
+    },
+    {
       "alias": "conjoint-tradeoffs",
       "title": "Estimate trade-offs from repeated choices",
       "description": "Estimate trade-offs among product features from repeated choices between profiles whose attributes vary independently, such as price, speed, and tracking.",
@@ -183,6 +191,14 @@
       "macaw_skills": [
         "research-premortem"
       ]
+    },
+    {
+      "alias": "root-cause-analysis",
+      "title": "Investigate a problem with a fishbone diagram",
+      "description": "Investigate an observed problem with root cause analysis, a fishbone diagram and five whys. Compare suspected causes and plan tests that can rule them out.",
+      "file": "playbooks/root-cause-analysis.md",
+      "group": "Make decisions under uncertainty",
+      "macaw_skills": []
     },
     {
       "alias": "strategic-scenarios",

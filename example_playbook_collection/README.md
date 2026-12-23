@@ -13,6 +13,7 @@ Each Markdown file is a complete playbook that can be read directly or published
 - [Screen product concepts](playbooks/concept-screening.md)
 - [Find where a survey breaks down](playbooks/instrument-pretest.md)
 - [Design a semi-structured interview](playbooks/interview-guide.md)
+- [Test a proposal with stakeholder interviews](playbooks/stakeholder-interviews.md)
 - [Estimate trade-offs from repeated choices](playbooks/conjoint-tradeoffs.md)
 - [Compare prices for complete bundles](playbooks/bundle-pricing.md)
 - [Observe people attempting an interface task](playbooks/usability-study.md)
@@ -32,6 +33,7 @@ Each Markdown file is a complete playbook that can be read directly or published
 
 - [Compare explanations against diagnostic evidence](playbooks/competing-hypotheses.md)
 - [Run a prospective failure review](playbooks/premortem.md)
+- [Investigate a problem with a fishbone diagram](playbooks/root-cause-analysis.md)
 - [Stress-test a decision across plausible futures](playbooks/strategic-scenarios.md)
 - [Forecast a resolvable event](playbooks/event-forecast.md)
 - [Estimate an uncertain quantity](playbooks/numerical-estimate.md)
