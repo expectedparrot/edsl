@@ -394,16 +394,17 @@ def _results_input(*, check_exists=True):
 
 
 def register(results_group: click.Group) -> None:
-    from .results_analysis import agreement, classification, score, weights
     from .results_rake import rake
-
-    for command in (agreement, classification, score, weights):
-        results_group.add_command(command)
 
     results_group.add_command(rake)
     from .results_rate import results_rate
 
     results_group.add_command(results_rate)
+
+    from .results_analysis import agreement, classification, score, weights
+
+    for command in (agreement, classification, score, weights):
+        results_group.add_command(command)
 
     from .results_outcomes import outcomes
 
