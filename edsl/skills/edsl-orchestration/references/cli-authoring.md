@@ -18,6 +18,44 @@ strings are literal, and numeric/boolean/array/object values use JSON syntax.
 Duplicate keys, unknown names and invalid types fail before writing the output.
 The older `--parameters` object remains supported; overlapping keys are rejected.
 
+## Wait for human arrival before starting
+
+After building an experiment and choosing its human/automatic seats, add a
+readiness stage to a new saved definition:
+
+```sh
+ep orchestration add-readiness --file experiment.json --name arrival --output ready.json
+ep orchestration explain --file ready.json --output ready.html
+```
+
+Every human acknowledges **Ready** before any original starting step opens.
+Automatic seats receive no readiness assignment and make no readiness model call.
+The command materializes ordinary survey steps, all-assigned completion rules,
+and dependencies in the saved experiment. Its JSON receipt lists the readiness
+steps, their participants, and the original roots they gate. The walkthrough
+therefore shows the entire mechanism; the host needs no new runtime capability.
+Use `--text` to customize the acknowledgement instructions. Existing output files,
+step-name collisions, and definitions with no human participants are rejected.
+
+This is a run-wide barrier, including across groups. It has no automatic timeout
+or dropout rule: an absent human leaves the original tasks blocked. Existing
+relative deadlines and releases retain their offsets and anchors, which cannot
+start before readiness. The original questions, payoffs, state operations,
+information visibility, and participant history are preserved. Added steps count
+toward hosted admission limits and require answers in scripted rehearsals.
+
+Apply this after finalizing the roster and execution plan. If either changes,
+rebuild from the original definition and add readiness again. The saved gates
+describe the human assignments at construction time; they are ordinary data, not
+a dynamic rule that follows subsequent executor edits. `add-readiness` is also
+allowed in local `author batch` recipes.
+
+Generate presentation sidecars after adding readiness. The market preset emits
+version 2 when it includes plain acknowledgement steps; its renderer shows those
+questions and waiting receipts before revealing any market account panel. Existing
+market-only definitions continue to use presentation version 1. Hosts must support
+version 2 to serve that combination.
+
 ## Native steps and payoffs
 
 Create surveys with `ep surveys create`, then add participants and steps:

@@ -16,6 +16,78 @@ pytestmark = pytest.mark.skipif(
 
 
 @pytest.mark.parametrize("width", [1240, 390])
+def test_market_arrival_acknowledgement_reload_and_transition(tmp_path, width):
+    from edsl.workflows.readiness import add_readiness
+
+    playwright = pytest.importorskip("playwright.sync_api")
+    uvicorn = pytest.importorskip("uvicorn")
+    exp, _ = add_readiness(experiment(period_seconds=180), name="arrival")
+    run = LiveWorkflow(exp, tmp_path / "run", presentation=market_presentation(exp))
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    server = uvicorn.Server(
+        uvicorn.Config(create_live_app(run), loop="asyncio", log_level="error")
+    )
+    thread = threading.Thread(target=lambda: server.run(sockets=[sock]), daemon=True)
+    thread.start()
+    try:
+        until = time.monotonic() + 10
+        while not server.started and time.monotonic() < until:
+            time.sleep(0.01)
+        assert server.started
+        with playwright.sync_playwright() as p:
+            browser = p.chromium.launch()
+            page = browser.new_page(viewport={"width": width, "height": 940})
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(
+                f"http://127.0.0.1:{sock.getsockname()[1]}/join/{run.tokens[person(1)]}"
+            )
+            playwright.expect(
+                page.get_by_role("button", name="Ready", exact=True)
+            ).to_be_visible()
+            playwright.expect(page.locator("#metrics")).not_to_be_visible()
+            playwright.expect(
+                page.get_by_role("heading", name="Order book")
+            ).not_to_be_visible()
+            page.screenshot(path=str(tmp_path / "arrival.png"), full_page=True)
+            page.get_by_role("button", name="Ready", exact=True).click()
+            playwright.expect(page.locator("#arrivalCard")).to_contain_text(
+                "Your response is recorded"
+            )
+            page.reload()
+            playwright.expect(page.locator("#arrivalCard")).to_contain_text(
+                "Waiting for the other participants"
+            )
+            playwright.expect(
+                page.get_by_role("button", name="Ready", exact=True)
+            ).to_have_count(0)
+            page.screenshot(path=str(tmp_path / "arrival-waiting.png"), full_page=True)
+            for i in range(2, 5):
+                send(run, i, {"ready": "Ready"})
+            playwright.expect(
+                page.get_by_role("button", name="I’m ready to trade")
+            ).to_be_visible()
+            playwright.expect(page.locator("#arrivalCard")).not_to_be_visible()
+            playwright.expect(page.locator("#metrics")).to_be_visible()
+            page.get_by_role("button", name="I’m ready to trade").click()
+            for i in range(2, 5):
+                send(run, i, {"ready": "Ready"})
+            playwright.expect(
+                page.get_by_role("heading", name="Trade 1 unit")
+            ).to_be_visible()
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            assert not errors, errors
+            browser.close()
+    finally:
+        server.should_exit = True
+        thread.join(10)
+        sock.close()
+        if run.process_lock.is_locked:
+            run.close()
+
+
+@pytest.mark.parametrize("width", [1240, 390])
 def test_market_order_ticket_and_watch(tmp_path, width):
     playwright = pytest.importorskip("playwright.sync_api")
     uvicorn = pytest.importorskip("uvicorn")

@@ -73,7 +73,7 @@ def read_commands(path, bindings=None):
             or (
                 len(argv) >= 2
                 and argv[0] == "orchestration"
-                and argv[1] in {"validate", "explain", "context"}
+                and argv[1] in {"validate", "explain", "context", "add-readiness"}
             )
         )
         if not allowed or "--help" in argv:
