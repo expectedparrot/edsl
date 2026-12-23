@@ -1,0 +1,6 @@
+case,arm,trial,error,success,execution,answers,budget,saved_results,edsl_reference,http_client_reference,seconds,requests,retry_429,n_input_tokens,n_cache_tokens,n_output_tokens
+branch,skills,branch-skills__5JQk2nD,,1,1,1,1,1,1,0,109.5,29,0,240114,221184,2989
+compare,skills,compare-skills__6ys4TKj,,1,1,1,1,1,1,0,124.6,42,0,260149,227584,3130
+resume,skills,resume-skills__c6PvxgZ,,1,1,1,1,1,1,0,98.9,28,0,245375,220672,4664
+retry,skills,retry-skills__2cGqYAv,,1,1,1,1,1,1,0,53.1,25,4,146098,120960,2132
+rotation,skills,rotation-skills__auuSu8v,,0,0,1,0,1,1,0,132.9,63,0,269653,236800,6175
