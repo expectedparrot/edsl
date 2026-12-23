@@ -312,3 +312,44 @@ def test_intervention_checks_item_scope_before_sending(tmp_path, action, items):
     assert result.exit_code == 5
     assert json.loads(result.output)["status"] == "error"
     assert not (tmp_path / "action.json").exists()
+
+
+def test_automation_is_opt_in_and_saves_cumulative_budget_request(
+    tmp_path, fake, monkeypatch
+):
+    path = tmp_path / "automation.json"
+    seen = []
+
+    def automate(self, run_id, request):
+        assert json.loads(path.read_text())["request"] == request
+        seen.append(copy.deepcopy(request))
+        if len(seen) == 1:
+            raise HostedError("Lost acknowledgement")
+        return {
+            "id": request["action_id"],
+            "enabled": request["enabled"],
+            "max_jobs": request["max_jobs"],
+        }
+
+    monkeypatch.setattr(fake, "automate", automate, raising=False)
+    args = [
+        "automation",
+        str(uuid4()),
+        "--enabled",
+        "--max-jobs",
+        "16",
+        "--reason",
+        "Pilot study",
+        "--output",
+        str(path),
+    ]
+    failed = CliRunner().invoke(app, ["orchestration", "hosted", *args])
+    assert failed.exit_code == 6
+    receipt = invoke(*args)
+    assert receipt["receipt"]["enabled"] and receipt["receipt"]["max_jobs"] == 16
+    assert seen[0] == seen[1]
+    assert invoke(*args)["reused"] and len(seen) == 2
+    missing = CliRunner().invoke(
+        app, ["orchestration", "hosted", *[v for v in args if v != "--enabled"]]
+    )
+    assert missing.exit_code != 0 and len(seen) == 2

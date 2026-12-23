@@ -70,6 +70,44 @@ def guarded(function):
     return invoke
 
 
+def saved_intervention(client, run_id, request, output_path, submit):
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with FileLock(str(output_path) + ".lock", timeout=0):
+        if output_path.exists():
+            saved = json.loads(output_path.read_text())
+            if (
+                saved.get("server") != client.url
+                or saved.get("run_id") != str(run_id)
+                or {
+                    k: v
+                    for k, v in saved.get("request", {}).items()
+                    if k != "action_id"
+                }
+                != request
+            ):
+                raise ValueError(
+                    "Intervention receipt belongs to a different run, server or request"
+                )
+            if "receipt" in saved:
+                return {
+                    "path": str(output_path),
+                    "receipt": saved["receipt"],
+                    "reused": True,
+                }
+        else:
+            saved = {
+                "server": client.url,
+                "run_id": str(run_id),
+                "request": {"action_id": str(uuid4()), **request},
+            }
+            write_json(output_path, saved)
+        receipt = submit(run_id, saved["request"])
+        if receipt.get("id") != saved["request"]["action_id"]:
+            raise ValueError("Intervention receipt did not match the saved request ID")
+        write_json(output_path, {**saved, "receipt": receipt})
+    return {"path": str(output_path), "receipt": receipt, "reused": False}
+
+
 def register_hosted_commands(group):
     @group.group("hosted")
     def hosted():
@@ -198,43 +236,36 @@ def register_hosted_commands(group):
             "expected_status": expect_status,
             "item_ids": [str(item) for item in items],
         }
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        with FileLock(str(output_path) + ".lock", timeout=0):
-            if output_path.exists():
-                saved = json.loads(output_path.read_text())
-                if (
-                    saved.get("server") != client.url
-                    or saved.get("run_id") != str(run_id)
-                    or {
-                        k: v
-                        for k, v in saved.get("request", {}).items()
-                        if k != "action_id"
-                    }
-                    != request
-                ):
-                    raise ValueError(
-                        "Intervention receipt belongs to a different run, server or request"
-                    )
-                if "receipt" in saved:
-                    return {
-                        "path": str(output_path),
-                        "receipt": saved["receipt"],
-                        "reused": True,
-                    }
-            else:
-                saved = {
-                    "server": client.url,
-                    "run_id": str(run_id),
-                    "request": {"action_id": str(uuid4()), **request},
-                }
-                write_json(output_path, saved)
-            receipt = client.intervene(run_id, saved["request"])
-            if receipt.get("id") != saved["request"]["action_id"]:
-                raise ValueError(
-                    "Intervention receipt did not match the saved request ID"
-                )
-            write_json(output_path, {**saved, "receipt": receipt})
-        return {"path": str(output_path), "receipt": receipt, "reused": False}
+        return saved_intervention(
+            client, run_id, request, output_path, client.intervene
+        )
+
+    @hosted.command("automation")
+    @click.argument("run_id", type=click.UUID)
+    @click.option(
+        "--enabled/--disabled",
+        default=None,
+        required=True,
+        help="Allow or stop new Coopr-managed jobs; already dispatched jobs are still collected.",
+    )
+    @click.option(
+        "--max-jobs",
+        required=True,
+        type=click.IntRange(1, 2000),
+        help="Cumulative job reservation limit for this run, not a currency spending limit.",
+    )
+    @click.option("--reason", required=True)
+    @click.option(
+        "--output", "output_path", required=True, type=click.Path(path_type=Path)
+    )
+    @server_option
+    @guarded
+    def automation(run_id, enabled, max_jobs, reason, output_path, url):
+        if not reason.strip() or len(reason.strip()) > 1000:
+            raise ValueError("Give a reason of 1–1000 characters")
+        client = HostedClient(url)
+        request = {"enabled": enabled, "max_jobs": max_jobs, "reason": reason.strip()}
+        return saved_intervention(client, run_id, request, output_path, client.automate)
 
     @hosted.command("claim")
     @click.argument("run_id", type=click.UUID)

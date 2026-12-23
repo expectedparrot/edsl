@@ -19,7 +19,39 @@ file path. Retry launch using the same output file: the run UUID is saved before
 the request. If the server created a run but its initial response was lost, its
 tokens cannot be recovered; use the owner's seat-link API to rotate them.
 
-## Automatic LLM worker
+## Coopr-managed LLM worker
+
+On a host with the experiment Celery worker and sweep scheduler configured:
+
+```sh
+ep orchestration hosted automation RUN_UUID --enabled --max-jobs 20 \
+  --reason "Start bounded pilot" --output enable-worker.json
+ep orchestration hosted automation RUN_UUID --disabled --max-jobs 20 \
+  --reason "Stop new jobs" --output disable-worker.json
+```
+
+Enabling permits the host to submit private fresh jobs using the run owner's
+normal Coopr account and billing path. It can incur charges after the CLI exits.
+Launch alone does not enable it. `--max-jobs` bounds cumulative reserved managed
+jobs, including failed/cancelled reservations. It is not a currency limit or a
+count of provider requests, and does not reset on restart or reconfiguration.
+Increasing the cap requires a new explicit intervention. Owner-operated workers
+are independent of this cap.
+
+The output file saves the action ID before HTTP. Retry the same command/path
+after an interrupted reply; use a new path to change configuration. These actions
+appear in the owner audit history. Add the same `--url` to both commands when
+using a development host.
+
+Disabling prevents new dispatches while still collecting an in-flight job;
+valid answers from it can still advance the run. Pause the run to invalidate
+outstanding answers. Neither action cancels an already running provider job.
+The host reserves one job at a time per run and resumes saved jobs after restart.
+If dispatch acknowledgement is lost, it watches the same job rather than
+automatically resending it. A permanently queued `dispatch_unknown` job needs
+operator investigation. The owner monitor and export expose these states.
+
+## CLI-operated LLM worker
 
 ```sh
 ep orchestration hosted work RUN_UUID --output worker --execute
@@ -92,8 +124,9 @@ and distinguishes retryable errors from authentication/balance/model failures.
 Avoid re-running a paid job merely because a submission acknowledgement was lost;
 retry `submit` using the saved Results instead.
 
-Exports contain owner-submitted evidence, not independent proof of provider
-authorship. Test-service results are explicitly labelled `scripted_test`.
+Exports distinguish owner-submitted evidence from server-collected
+`coopr_worker` evidence; neither is independent proof of provider authorship.
+Test-service results are explicitly labelled `scripted_test`.
 The JSON run export is not yet a Results or FileTree package.
 
 ## Audited operator recovery

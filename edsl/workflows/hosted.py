@@ -102,6 +102,11 @@ class HostedClient:
             "POST", f"experiment-runs/{identifier(run_id)}/interventions", request
         )
 
+    def automate(self, run_id, request):
+        return self.request(
+            "POST", f"experiment-runs/{identifier(run_id)}/automation", request
+        )
+
     def heartbeat(self, run_id, execution_id):
         return self.request(
             "POST",
