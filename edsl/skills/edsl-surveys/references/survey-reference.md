@@ -1249,6 +1249,10 @@ The queue explicitly requests remote execution and reports failed, partially
 failed, or cancelled jobs in `error`. A partial failure can include answers
 from the runner even before a Results UUID is available. It does not fall back to local provider calls.
 
+Temporary connection and server errors are retried while polling and fetching.
+For any error after submission, `error.job_uuid` identifies the remote job. Check
+it with `ep jobs status <job_uuid>` before resubmitting, as it may still be running.
+
 Submit Jobs-like objects with `queue.submit(job, job_id="optional-id")` first.
 Queue shutdown waits for submitted jobs by default but does not cancel work
 already running remotely. The queue is process-local and is not a durable

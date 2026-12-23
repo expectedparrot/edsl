@@ -10,11 +10,26 @@ import time
 from typing import Iterator, NamedTuple, Optional
 from uuid import uuid4
 
+import requests
+
 from .remote_job_status import (
     TERMINAL_STATUSES,
     recover_runner_results,
     runner_results_available,
 )
+
+# Consecutive failures tolerated per request to the service. With the default
+# polling interval the backoff keeps retrying for several minutes.
+MAX_REQUEST_ATTEMPTS = 10
+MAX_RETRY_DELAY = 60.0
+
+
+def _is_transient(exc: Exception) -> bool:
+    """Whether a request may succeed if it is simply repeated."""
+    if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
+        return True
+    status_code = getattr(exc, "status_code", None)
+    return status_code in (408, 429) or (status_code or 0) >= 500
 
 
 class RemoteJobCompletion(NamedTuple):
@@ -26,7 +41,15 @@ class RemoteJobCompletion(NamedTuple):
 
 
 class RemoteJobError(RuntimeError):
-    """A remote job reached a terminal status other than ``completed``."""
+    """A submitted remote job failed, or its status or results were unavailable.
+
+    ``job_uuid`` identifies the job on the service, where it may still be
+    running. Use it to check the job or retrieve its results later.
+    """
+
+    def __init__(self, message: str, job_uuid: Optional[str] = None):
+        super().__init__(message)
+        self.job_uuid = job_uuid
 
 
 class RemoteJobQueue:
@@ -40,6 +63,11 @@ class RemoteJobQueue:
     does not stop other jobs. Failed, partially failed, and cancelled remote
     jobs produce an error completion; partial Results are included when the
     service has published them or made interview rows available on the runner.
+
+    Connection errors, timeouts, and temporary server errors are retried with
+    backoff while polling and fetching results. Submission is never retried,
+    because that could start the same job twice. Any error after submission is
+    a ``RemoteJobError`` whose ``job_uuid`` identifies the remote job.
 
     ``shutdown(wait=True)`` waits for already submitted remote jobs to finish;
     it does not cancel work running on the remote service.
@@ -92,32 +120,63 @@ class RemoteJobQueue:
             future = self._executor.submit(self._run_job, job, resolved_id)
             self._submitted_ids.add(resolved_id)
             self._futures[resolved_id] = future
-        future.add_done_callback(
-            lambda completed_future, identifier=resolved_id: self._on_done(
-                identifier, completed_future
-            )
-        )
         return resolved_id
 
-    def _run_job(self, job, job_id: str) -> RemoteJobCompletion:
+    def _run_job(self, job, job_id: str) -> None:
         try:
             results = job.run(background=True, offload_execution=True)
-            return self._wait_for_remote_job(job_id, results)
-        except Exception as exc:
-            return RemoteJobCompletion(job_id=job_id, error=exc)
+            completion = self._wait_for_remote_job(job_id, results)
+        except BaseException as exc:
+            # Every submitted item must produce one completion, or results()
+            # would wait forever.
+            completion = RemoteJobCompletion(job_id=job_id, error=exc)
+        # Record inside the task, not in a future callback: futures wake their
+        # waiters before running callbacks, so join() could return too early.
+        with self._lock:
+            self._completed_count += 1
+            self._completion_queue.put(completion)
+
+    def _request(self, call):
+        """Call the service, retrying failures that are likely temporary."""
+        delay = self.polling_interval
+        for attempt in range(1, MAX_REQUEST_ATTEMPTS + 1):
+            try:
+                return call()
+            except Exception as exc:
+                if attempt == MAX_REQUEST_ATTEMPTS or not _is_transient(exc):
+                    raise
+            time.sleep(delay)
+            delay = max(self.polling_interval, min(delay * 2, MAX_RETRY_DELAY))
 
     def _wait_for_remote_job(self, job_id: str, results) -> RemoteJobCompletion:
+        job_uuid = results.job_info.job_uuid
+        try:
+            return self._collect_remote_job(job_id, job_uuid, results)
+        except RemoteJobError:
+            raise
+        except Exception as exc:
+            raise RemoteJobError(
+                f"Could not retrieve remote job {job_uuid}, which may still be "
+                f"running: {exc}",
+                job_uuid=job_uuid,
+            ) from exc
+
+    def _collect_remote_job(
+        self, job_id: str, job_uuid: str, results
+    ) -> RemoteJobCompletion:
         """Poll remote status directly so every terminal state releases a worker."""
         from ..coop import Coop
         from .remote_inference import JobsRemoteInferenceHandler
 
-        job_uuid = results.job_info.job_uuid
         while True:
-            remote_job = JobsRemoteInferenceHandler.check_status(job_uuid)
+            remote_job = self._request(
+                lambda: JobsRemoteInferenceHandler.check_status(job_uuid)
+            )
             status = str(remote_job.get("status") or "").lower()
             if not status:
                 raise RemoteJobError(
-                    f"Remote job {job_uuid} status response did not include a status."
+                    f"Remote job {job_uuid} status response did not include a status.",
+                    job_uuid=job_uuid,
                 )
             if status in TERMINAL_STATUSES:
                 break
@@ -129,17 +188,22 @@ class RemoteJobQueue:
             message = f"Remote job {job_uuid} ended with status {status!r}."
             if details:
                 message += f" {details}"
-            error = RemoteJobError(message)
+            error = RemoteJobError(message, job_uuid=job_uuid)
 
         results_uuid = remote_job.get("results_uuid")
         if results_uuid:
-            remote_results = Coop().pull(results_uuid, expected_object_type="results")
+            remote_results = self._request(
+                lambda: Coop().pull(results_uuid, expected_object_type="results")
+            )
         elif runner_results_available(remote_job):
-            remote_results, results_uuid = recover_runner_results(Coop(), job_uuid)
+            remote_results, results_uuid = self._request(
+                lambda: recover_runner_results(Coop(), job_uuid)
+            )
         else:
             if error is None:
                 error = RemoteJobError(
-                    f"Remote job {job_uuid} completed without a results UUID."
+                    f"Remote job {job_uuid} completed without a results UUID.",
+                    job_uuid=job_uuid,
                 )
             return RemoteJobCompletion(job_id=job_id, error=error)
 
@@ -155,17 +219,6 @@ class RemoteJobQueue:
             results.results_uuid = results_uuid
 
         return RemoteJobCompletion(job_id=job_id, results=results, error=error)
-
-    def _on_done(self, job_id: str, future: Future) -> None:
-        try:
-            completion = future.result()
-        except BaseException as exc:
-            # Ensure every submitted item produces one completion, even if the
-            # worker exits with a BaseException outside the ordinary error path.
-            completion = RemoteJobCompletion(job_id=job_id, error=exc)
-        with self._lock:
-            self._completed_count += 1
-        self._completion_queue.put(completion)
 
     def get_completed(
         self, block: bool = True, timeout: Optional[float] = None
@@ -187,7 +240,7 @@ class RemoteJobQueue:
                 yield completion
 
     def join(self) -> None:
-        """Block until all currently submitted worker tasks have finished."""
+        """Block until every submitted job has finished and can be collected."""
         with self._lock:
             futures = list(self._futures.values())
         wait_futures(futures)

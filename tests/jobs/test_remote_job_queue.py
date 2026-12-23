@@ -2,8 +2,10 @@ from threading import Event
 from types import SimpleNamespace
 
 import pytest
+import requests
 
-from edsl.jobs import RemoteJobQueue
+from edsl.coop.exceptions import CoopServerResponseError
+from edsl.jobs import RemoteJobQueue, remote_job_queue
 from edsl.jobs.remote_inference import JobsRemoteInferenceHandler
 from edsl.jobs.remote_job_queue import RemoteJobError
 
@@ -254,3 +256,115 @@ def test_remote_job_queue_can_wait_after_nonblocking_shutdown(monkeypatch):
     release_job.set()
     queue.shutdown(wait=True)
     assert queue.completed_count == 1
+
+
+def fail_first(monkeypatch, owner, name, errors):
+    """Raise each error in turn, then defer to the original function."""
+    original = getattr(owner, name)
+    remaining = list(errors)
+    calls = []
+
+    def flaky(*args, **kwargs):
+        calls.append(args)
+        if remaining:
+            raise remaining.pop(0)
+        return original(*args, **kwargs)
+
+    wrapper = staticmethod(flaky) if owner is JobsRemoteInferenceHandler else flaky
+    monkeypatch.setattr(owner, name, wrapper)
+    return calls
+
+
+def run_one(job=None):
+    with RemoteJobQueue(max_workers=1, polling_interval=0.001) as queue:
+        queue.submit(job or FakeJob(), job_id="one")
+        return queue.get_completed(timeout=5)
+
+
+TEMPORARY_ERRORS = [
+    requests.ConnectionError("dropped"),
+    requests.Timeout("slow"),
+    CoopServerResponseError("unavailable", status_code=503),
+    CoopServerResponseError("rate limited", status_code=429),
+]
+
+
+def test_temporary_errors_while_polling_are_retried(monkeypatch):
+    patch_remote(monkeypatch)
+    calls = fail_first(
+        monkeypatch, JobsRemoteInferenceHandler, "check_status", TEMPORARY_ERRORS
+    )
+
+    completion = run_one()
+
+    assert completion.error is None
+    assert completion.results.data == ["complete"]
+    assert len(calls) == len(TEMPORARY_ERRORS) + 1
+
+
+def test_temporary_errors_while_fetching_results_are_retried(monkeypatch):
+    patch_remote(monkeypatch)
+    calls = fail_first(monkeypatch, FakeCoop, "pull", TEMPORARY_ERRORS)
+
+    completion = run_one()
+
+    assert completion.error is None
+    assert completion.results.data == ["complete"]
+    assert len(calls) == len(TEMPORARY_ERRORS) + 1
+
+
+def test_persistent_connection_failure_reports_remote_job(monkeypatch):
+    monkeypatch.setattr(remote_job_queue, "MAX_REQUEST_ATTEMPTS", 3)
+    patch_remote(monkeypatch)
+    calls = fail_first(
+        monkeypatch,
+        JobsRemoteInferenceHandler,
+        "check_status",
+        [requests.ConnectionError("down")] * 5,
+    )
+
+    completion = run_one()
+
+    assert len(calls) == 3
+    assert completion.results is None
+    assert isinstance(completion.error, RemoteJobError)
+    assert completion.error.job_uuid == "remote-job"
+    assert "remote-job" in str(completion.error)
+    assert isinstance(completion.error.__cause__, requests.ConnectionError)
+
+
+def test_permanent_error_is_not_retried(monkeypatch):
+    patch_remote(monkeypatch)
+    calls = fail_first(
+        monkeypatch,
+        JobsRemoteInferenceHandler,
+        "check_status",
+        [CoopServerResponseError("forbidden", status_code=403)],
+    )
+
+    completion = run_one()
+
+    assert len(calls) == 1
+    assert completion.error.job_uuid == "remote-job"
+
+
+def test_submission_is_not_retried(monkeypatch):
+    patch_remote(monkeypatch)
+    job = FakeJob(error=requests.ConnectionError("dropped"))
+    calls = fail_first(monkeypatch, job, "run", [])
+
+    completion = run_one(job)
+
+    assert len(calls) == 1
+    assert isinstance(completion.error, requests.ConnectionError)
+
+
+def test_join_waits_until_completions_are_recorded(monkeypatch):
+    patch_remote(monkeypatch)
+    for _ in range(50):
+        with RemoteJobQueue(max_workers=4, polling_interval=0.001) as queue:
+            for _ in range(4):
+                queue.submit(FakeJob())
+            queue.join()
+            assert queue.completed_count == 4
+            assert all(queue.get_completed(block=False) for _ in range(4))

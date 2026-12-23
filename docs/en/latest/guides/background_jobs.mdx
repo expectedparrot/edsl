@@ -45,7 +45,14 @@ partially failed job has answers on the runner, the queue can return those
 rows before the service publishes a Results UUID. An error for one job does not
 stop others. `shutdown()` waits for submitted work by default. It does not
 cancel jobs already running remotely. This helper is in-process orchestration,
-not a durable queue or retry system.
+not a durable queue.
+
+Brief connection problems and temporary server errors are retried while the
+queue checks a job or fetches its answers. If they persist, the job is reported
+with an `error`, but it may still be running remotely. After a job has been
+submitted, `error.job_uuid` holds its remote identifier, so you can check it with
+`ep jobs status <job_uuid>` instead of paying to run it again. The queue never
+resubmits a job.
 
 ## Submit from Python
 
