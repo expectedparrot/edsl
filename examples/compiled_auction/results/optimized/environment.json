@@ -1,0 +1,10 @@
+{
+  "python": "3.12.7 (main, Dec 16 2025, 13:19:19) [Clang 17.0.0 (clang-1700.0.13.3)]",
+  "platform": "macOS-15.7.7-arm64-arm-64bit",
+  "load_average_end": [
+    8.0244140625,
+    7.1826171875,
+    5.79052734375
+  ],
+  "edsl_commit": "b1d2e198239ab093fa73c3b70f8967872d056bd8"
+}

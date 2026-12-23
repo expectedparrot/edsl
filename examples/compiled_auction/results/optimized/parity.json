@@ -1,0 +1,10 @@
+{
+  "games": 24,
+  "state_events_per_game": 129,
+  "player_decisions_per_game": 64,
+  "exact_logical_match": true,
+  "excluded_identity_fields": [
+    "random workflow IDs",
+    "timestamps"
+  ]
+}
