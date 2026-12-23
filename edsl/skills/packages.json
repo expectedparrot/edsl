@@ -30,21 +30,6 @@
     "installed_guide_command": "conversation guide"
   },
   {
-    "name": "Aivis",
-    "description": "Track how often AI models mention or recommend a brand alongside its competitors. Repeat a set of prompts over time and measure share of voice, sentiment and citation influence.",
-    "methods": [
-      "AI visibility",
-      "brand visibility",
-      "share of voice",
-      "brand mentions"
-    ],
-    "repository": "https://github.com/expectedparrot/aivis",
-    "readme_url": "https://raw.githubusercontent.com/expectedparrot/aivis/HEAD/README.md",
-    "guide_url": "https://raw.githubusercontent.com/expectedparrot/aivis/HEAD/README.md",
-    "installed_guide_command": "aivis guide",
-    "installed_next_command": "aivis next"
-  },
-  {
     "name": "Ariel",
     "description": "Split rent and assign rooms from housemates’ valuations. Check that rents add up and nobody prefers someone else’s room at its assigned price. Also allocate indivisible goods, chores, credit or shared fares.",
     "methods": [
@@ -95,22 +80,6 @@
     "installed_next_command": "dewey next"
   },
   {
-    "name": "Flyvbjerg",
-    "description": "Forecast from historical results for comparable projects. Build a reference class from past cases, record sources and missing observations, and use the resulting distribution as an outside view of a new estimate.",
-    "methods": [
-      "reference class forecasting",
-      "outside view",
-      "historical benchmarking",
-      "comparable project estimates",
-      "reference class distribution"
-    ],
-    "repository": "https://github.com/expectedparrot/flyvbjerg",
-    "readme_url": "https://raw.githubusercontent.com/expectedparrot/flyvbjerg/HEAD/README.md",
-    "guide_url": "https://raw.githubusercontent.com/expectedparrot/flyvbjerg/HEAD/PRACTICE.md",
-    "installed_guide_command": "flyvbjerg guide",
-    "installed_next_command": "flyvbjerg next"
-  },
-  {
     "name": "Green",
     "description": "Design conjoint choice tasks or best-worst surveys and export EDSL fieldwork. Estimate trade-offs, willingness to pay and preference shares from respondents’ choices. Simulate how changing an attribute affects market share.",
     "methods": [
@@ -133,21 +102,6 @@
     "guide_url": "https://raw.githubusercontent.com/expectedparrot/green/HEAD/green/docs_content/workflow.md",
     "installed_guide_command": "green guide",
     "installed_next_command": "green next"
-  },
-  {
-    "name": "Golden",
-    "description": "Help a consumer compare products. Elicit preferences and constraints, collect sourced product information, then compare utility against price and see how sensitive the decision is to the inputs.",
-    "methods": [
-      "consumer decision",
-      "preference interviews",
-      "product comparison",
-      "utility versus price"
-    ],
-    "repository": "https://github.com/expectedparrot/golden",
-    "readme_url": "https://raw.githubusercontent.com/expectedparrot/golden/HEAD/README.md",
-    "guide_url": "https://raw.githubusercontent.com/expectedparrot/golden/HEAD/README.md",
-    "installed_guide_command": "golden guide",
-    "installed_next_command": "golden next"
   },
   {
     "name": "Helmer",
@@ -194,21 +148,6 @@
     "guide_url": "https://raw.githubusercontent.com/expectedparrot/mcda/HEAD/docs/manual.md",
     "installed_guide_command": "mcda guide",
     "installed_next_command": "mcda next"
-  },
-  {
-    "name": "Niles",
-    "description": "Maintain contact records, interaction notes and follow-up tasks for a team. Connect intake surveys to relationship histories and review proposed updates before applying them.",
-    "methods": [
-      "contact management",
-      "CRM",
-      "relationship management",
-      "contact follow-up"
-    ],
-    "repository": "https://github.com/expectedparrot/niles",
-    "readme_url": "https://raw.githubusercontent.com/expectedparrot/niles/HEAD/README.md",
-    "guide_url": "https://raw.githubusercontent.com/expectedparrot/niles/HEAD/AGENTS.md",
-    "installed_guide_command": "niles guide",
-    "installed_next_command": "niles next"
   },
   {
     "name": "Oneheart",
@@ -403,23 +342,6 @@
     "guide_url": "https://raw.githubusercontent.com/expectedparrot/zugunruhe/HEAD/README.md",
     "installed_guide_command": "zugunruhe guide",
     "installed_next_command": "zugunruhe next"
-  },
-  {
-    "name": "Zwicky",
-    "description": "Explore a design space by combining values across dimensions. Mark incompatible combinations with cross-consistency judgments, generate feasible configurations, and compare the remaining concepts.",
-    "methods": [
-      "morphological analysis",
-      "design space",
-      "morphological box",
-      "cross-consistency assessment",
-      "incompatible combinations",
-      "configuration space"
-    ],
-    "repository": "https://github.com/expectedparrot/zwicky",
-    "readme_url": "https://raw.githubusercontent.com/expectedparrot/zwicky/HEAD/README.md",
-    "guide_url": "https://raw.githubusercontent.com/expectedparrot/zwicky/HEAD/AGENTS.md",
-    "installed_guide_command": "zwicky guide",
-    "installed_next_command": "zwicky next"
   },
   {
     "name": "Zwill",

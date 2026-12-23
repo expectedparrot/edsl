@@ -186,6 +186,11 @@ def test_example_collection_routes_to_matching_playbooks(client):
         ("strategic scenarios", "strategic-scenarios"),
         ("premortem", "premortem"),
         ("competing hypotheses", "competing-hypotheses"),
+        ("morphological analysis", "product-design-space"),
+        ("product comparison", "weighted-decision"),
+        ("reference class forecasting", "reference-class-forecasting"),
+        ("brand mentions", "ai-answer-visibility"),
+        ("contact follow up", "contact-follow-up"),
     ]:
         result = run("search", query, "--collection", "lab/methods", "--kind", "playbook")
         assert not result["warnings"]
@@ -195,7 +200,10 @@ def test_example_collection_routes_to_matching_playbooks(client):
 
 
 def test_replaced_playbooks_do_not_surface_as_packages(client):
-    for retired in ("Bower", "Ishikawa", "Kahn", "Premortem", "Langley"):
+    for retired in (
+        "Bower", "Ishikawa", "Kahn", "Premortem", "Langley",
+        "Zwicky", "Golden", "Flyvbjerg", "Aivis", "Niles",
+    ):
         packages = run("search", retired, "--kind", "package")
         assert packages["status"] == "ok" and not packages["warnings"]
         names = {hit["name"].casefold() for hit in packages["data"]["results"]}

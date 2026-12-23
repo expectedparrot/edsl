@@ -206,8 +206,8 @@ def test_directory_catalog_entries_are_unique_and_searchable():
 def test_package_search_recognizes_word_forms_across_research_methods():
     runner = CliRunner()
     for query, expected in (
-        ("forecast", {"Flyvbjerg", "Predict"}),
-        ("forecasts", {"Flyvbjerg", "Predict"}),
+        ("forecast", {"Predict"}),
+        ("forecasts", {"Predict"}),
         ("rank ballots", {"Voting"}),
         ("coded interviews", {"Bewley"}),
         ("review manuscripts", {"Katz"}),

@@ -36,12 +36,14 @@ Each Markdown file is a complete playbook that can be read directly or published
 - [Investigate a problem with a fishbone diagram](playbooks/root-cause-analysis.md)
 - [Stress-test a decision across plausible futures](playbooks/strategic-scenarios.md)
 - [Forecast a resolvable event](playbooks/event-forecast.md)
+- [Forecast from comparable past cases](playbooks/reference-class-forecasting.md)
 - [Estimate an uncertain quantity](playbooks/numerical-estimate.md)
 - [Compare fixed options on explicit criteria](playbooks/weighted-decision.md)
 
 ### Collective choices and evidence reviews
 
 - [Prepare a meeting around the decision](playbooks/meeting-preparation.md)
+- [Track contacts and follow-up commitments](playbooks/contact-follow-up.md)
 - [Design and compare a collective vote](playbooks/choosing-a-voting-rule.md)
 - [Assign participants to scarce places](playbooks/matching-with-preferences.md)
 - [Allocate assets or costs under a fairness criterion](playbooks/fair-division.md)
