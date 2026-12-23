@@ -10,7 +10,6 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
-from functools import lru_cache
 from typing import Any
 from uuid import uuid4
 
@@ -27,6 +26,7 @@ from edsl.sharedstate.dsl_runtime import Runtime
 from edsl.sharedstate.steps import StepContext
 from edsl.surveys import Survey
 
+from ._definition_cache import definition_cache
 from .definition import (
     AllCondition,
     AnyCondition,
@@ -36,10 +36,10 @@ from .definition import (
 )
 from .store import SQLiteWorkflowStore
 
-_MAX_CACHED_WORKFLOW_BYTES = 256 * 1024
+_MAX_CACHED_WORKFLOW_BYTES = 2 * 1024 * 1024
 
 
-@lru_cache(maxsize=8)
+@definition_cache(maxsize=8, maxbytes=_MAX_CACHED_WORKFLOW_BYTES)
 def _compiled_workflow(encoded: str) -> HumanWorkflow:
     return HumanWorkflow.from_dict(json.loads(encoded))
 
