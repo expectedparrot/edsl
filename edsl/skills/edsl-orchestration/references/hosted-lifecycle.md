@@ -5,12 +5,29 @@ claim that the feature is deployed. Experiments remain serializable data.
 Authentication uses the configured owner API key. No command prompts for a key.
 
 ```sh
+ep orchestration hosted validate --file experiment.json
 ep orchestration hosted publish --file experiment.json --output deployment.json
 ep orchestration hosted launch DEPLOYMENT_UUID --output run.json
 ep orchestration hosted status RUN_UUID
 ep orchestration hosted export RUN_UUID --output completed-run.json
 ep orchestration hosted jobs RUN_UUID --page 1 --page-size 25 --output jobs-page-1.json
 ```
+
+Run `hosted validate` before publishing. Include `--presentation presentation.json`
+when using a custom matrix or market presentation, and use the same `--url` as
+publication. It sends the definition to the authenticated host for a read-only
+compatibility check. It creates no deployment, run, participant links, or model
+jobs. Success returns counts, limits, a definition hash, and the host's EDSL
+revision. An incompatible definition exits with code 5 and returns the report in
+`error.details[0]`, including the actual count that exceeds a limit.
+
+`work_items_upper_bound` counts every assigned step, including branches that may
+be skipped. It is not an estimate of model requests or cost. A successful report
+checks admission to that host; rehearse the game separately to verify outcomes.
+The host currently permits 32 participants, 200 steps, and 2,000 assigned work
+items. The default `compensation-choice` and `continuous-asset-market` templates
+have 247 and 246 steps respectively and exceed that limit. Validation reports
+this without changing their parameters; choose any protocol revision explicitly.
 
 Each command returns the normal JSON envelope. Check `status` and `warnings`.
 

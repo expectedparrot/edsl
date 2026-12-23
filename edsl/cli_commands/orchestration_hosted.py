@@ -56,6 +56,7 @@ def guarded(function):
                 403: EXIT_AUTH,
                 404: EXIT_NOT_FOUND,
                 409: EXIT_VALIDATION,
+                413: EXIT_VALIDATION,
                 422: EXIT_VALIDATION,
             }.get(exc.status, EXIT_REMOTE)
             error("HOSTED_EXPERIMENT_ERROR", str(exc), exit_code=code)
@@ -118,6 +119,30 @@ def register_hosted_commands(group):
         return click.option(
             "--url", help="Coopr origin; defaults to the active EDSL environment."
         )(function)
+
+    @hosted.command("validate")
+    @click.option("--file", "file_path", required=True, type=click.Path(exists=True))
+    @click.option("--presentation", type=click.Path(exists=True))
+    @server_option
+    @guarded
+    def validate(file_path, presentation, url):
+        """Check host compatibility without publishing or starting a run."""
+        from .orchestration import _load_experiment
+
+        definition = _load_experiment(file_path).to_dict()
+        report = HostedClient(url).validate(
+            definition, read_json_file(presentation) if presentation else None
+        )
+        if not report["valid"]:
+            error(
+                "HOSTED_DEFINITION_INVALID",
+                "; ".join(report["errors"])
+                or "Definition is incompatible with this host",
+                suggestion="Adjust the definition using the reported counts and limits, then validate again.",
+                exit_code=EXIT_VALIDATION,
+                details=[report],
+            )
+        return report
 
     @hosted.command("publish")
     @click.option("--file", "file_path", required=True, type=click.Path(exists=True))

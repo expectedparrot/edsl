@@ -77,6 +77,40 @@ class HostedClient:
             {"definition": definition, "presentation": presentation},
         )
 
+    def validate(self, definition, presentation=None):
+        report = self.request(
+            "POST",
+            "experiments/validate",
+            {"definition": definition, "presentation": presentation},
+        )
+        if (
+            report.get("type") != "hosted_experiment_validation"
+            or report.get("version") != 1
+            or type(report.get("valid")) is not bool
+            or not isinstance(report.get("errors"), list)
+            or any(not isinstance(error, str) for error in report["errors"])
+            or bool(report["errors"]) == report["valid"]
+            or not isinstance(report.get("limits"), dict)
+            or any(
+                type(report["limits"].get(key)) is not int or report["limits"][key] <= 0
+                for key in ("participants", "steps", "work_items_upper_bound")
+            )
+            or (report.get("counts") is None and report["valid"])
+            or (
+                report.get("counts") is not None
+                and (
+                    not isinstance(report["counts"], dict)
+                    or any(
+                        type(report["counts"].get(key)) is not int
+                        or report["counts"][key] < 0
+                        for key in ("participants", "steps", "work_items_upper_bound")
+                    )
+                )
+            )
+        ):
+            raise HostedError("Coopr returned an invalid validation report")
+        return report
+
     def launch(self, deployment_id, run_id):
         return self.request(
             "POST",

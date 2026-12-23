@@ -94,6 +94,67 @@ def invoke(*args):
     return parsed["data"]
 
 
+@pytest.mark.parametrize("valid", [True, False])
+def test_validate_reports_counts_and_uses_validation_exit_code(
+    tmp_path, monkeypatch, valid
+):
+    from edsl.workflows.templates import load_template
+
+    source = tmp_path / "experiment.json"
+    experiment = load_template("battle-of-sexes").expand({"rounds": 1})
+    experiment.save(source)
+    report = {
+        "type": "hosted_experiment_validation",
+        "version": 1,
+        "valid": valid,
+        "counts": {"participants": 2, "steps": 2, "work_items_upper_bound": 4},
+        "limits": {"participants": 32, "steps": 200, "work_items_upper_bound": 2000},
+        "errors": [] if valid else ["Unsupported host presentation"],
+    }
+    client = HostedClient.__new__(HostedClient)
+    calls = []
+
+    def request(method, path, payload=None):
+        calls.append((method, path))
+        assert payload == {"definition": experiment.to_dict(), "presentation": None}
+        return report
+
+    monkeypatch.setattr(client, "request", request)
+    monkeypatch.setattr(cli, "HostedClient", lambda url: client)
+    result = CliRunner().invoke(
+        app, ["orchestration", "hosted", "validate", "--file", str(source)]
+    )
+    value = json.loads(result.output)
+    assert calls == [("POST", "experiments/validate")]
+    if valid:
+        assert result.exit_code == 0 and value["data"] == report
+    else:
+        assert result.exit_code == 5
+        assert value["error"]["code"] == "HOSTED_DEFINITION_INVALID"
+        assert value["error"]["details"] == [report]
+        assert value["error"]["message"] == report["errors"][0]
+    assert list(tmp_path.iterdir()) == [source]
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        {},
+        {
+            "type": "hosted_experiment_validation",
+            "version": 1,
+            "valid": "false",
+            "errors": [],
+        },
+    ],
+)
+def test_validate_rejects_malformed_host_reports(monkeypatch, report):
+    client = HostedClient.__new__(HostedClient)
+    monkeypatch.setattr(client, "request", lambda *args: report)
+    with pytest.raises(HostedError, match="invalid validation report"):
+        client.validate({})
+
+
 def test_jobs_ledger_preserves_pagination_cost_unknowns_and_saved_output(
     tmp_path, monkeypatch
 ):

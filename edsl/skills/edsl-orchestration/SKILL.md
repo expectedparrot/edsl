@@ -20,7 +20,9 @@ For experimental-economics games, run `ep orchestration templates list`, `show N
 
 For a compatible Coopr host, `ep orchestration hosted` publishes definitions,
 launches fixed-seat runs, exports records, and claims frozen LLM interviews as
-Jobs packages. Use `hosted work RUN_UUID --output worker --execute` to drive
+Jobs packages. Start with `hosted validate --file experiment.json` to inspect
+host compatibility and limits without creating a deployment or run.
+Use `hosted work RUN_UUID --output worker --execute` to drive
 LLM seats with remote job receipts and lease renewal, or run individual Jobs
 with `ep run` and submit their Results using `hosted submit`.
 Use `hosted jobs` for paginated cost/acceptance evidence. Use `hosted links` and
