@@ -1,5 +1,7 @@
 """Definition reuse must preserve mutation detection and detached ownership."""
 
+from dataclasses import replace
+
 import pytest
 
 from edsl import QuestionFreeText, Survey
@@ -73,6 +75,42 @@ def test_reuse_cannot_hide_changed_state_definition_or_collapse_json_types(
     definition.machines["collection"].constants["variant"] = 1
     with pytest.raises(ValueError, match="different definitions"):
         construct(workflow, store, backend)
+
+
+def test_backend_is_serialized_once_per_construction_and_rechecked_after_edit(
+    tmp_path, monkeypatch
+):
+    workflow, store, backend = setup_workflow(tmp_path)
+    definition = backend.state_map.definition
+    original = type(definition).to_dict
+    reads = []
+
+    def serialized(self):
+        if self is definition:
+            reads.append(True)
+        return original(self)
+
+    monkeypatch.setattr(type(definition), "to_dict", serialized)
+    construct(workflow, store, backend)
+    assert len(reads) == 1
+    definition.machines["collection"].constants["variant"] = 1
+    with pytest.raises(ValueError, match="different definitions"):
+        construct(workflow, store, backend)
+    assert len(reads) == 2
+
+
+def test_distinct_changed_definition_in_a_later_operation_is_checked(tmp_path):
+    workflow, store, backend = setup_workflow(tmp_path)
+    original = workflow.steps[0].writes[0].definition
+    changed = type(original).from_dict(original.to_dict())
+    changed.machines["collection"].constants["variant"] = 1
+    late = replace(workflow.steps[1].writes[0], definition=changed)
+    revised = replace(
+        workflow,
+        steps=(workflow.steps[0], replace(workflow.steps[1], writes=(late,))),
+    )
+    with pytest.raises(ValueError, match="different definitions"):
+        construct(revised, store, backend)
 
 
 def test_oversized_definitions_are_not_retained(tmp_path, monkeypatch):

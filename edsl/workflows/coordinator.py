@@ -108,15 +108,18 @@ class WorkflowCoordinator:
         fingerprints = {}
 
         def state_fingerprint(definition):
-            # A workflow often references the same state definition in every
-            # step. Reuse its checked fingerprint only for exact serialized
-            # content, within this construction. Mutable definitions are read
-            # again on every call; nothing is cached by object identity.
-            data = definition.to_dict()
-            encoded = canonical_data(data)
-            if encoded not in fingerprints:
-                fingerprints[encoded] = definition_fingerprint(data)
-            return fingerprints[encoded]
+            # The detached workflow shares native definitions across operations.
+            # Check each object once in this construction, as the document-scoped
+            # serializer does. Retain the object to prevent identity reuse; never
+            # retain this cache on a coordinator, backend or subsequent request.
+            # A new coordinator always reads mutable backend definitions again.
+            identity = id(definition)
+            if identity not in fingerprints:
+                fingerprints[identity] = (
+                    definition,
+                    definition_fingerprint(definition.to_dict()),
+                )
+            return fingerprints[identity][1]
 
         for step in self.workflow.steps:
             for operation in (*step.reads, *step.writes):
