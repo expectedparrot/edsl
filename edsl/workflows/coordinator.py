@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from collections import defaultdict
 import hashlib
+import json
 import math
 import statistics
-from typing import Any, Mapping, Sequence
+from collections import defaultdict
+from collections.abc import Mapping, Sequence
+from copy import deepcopy
+from dataclasses import dataclass
+from functools import lru_cache
+from typing import Any
 from uuid import uuid4
 
 from edsl._data_contracts import canonical_data, definition_fingerprint, validate_data
@@ -19,8 +23,8 @@ from edsl.sharedstate import (
     resolve_read,
     resolve_write,
 )
-from edsl.sharedstate.steps import StepContext
 from edsl.sharedstate.dsl_runtime import Runtime
+from edsl.sharedstate.steps import StepContext
 from edsl.surveys import Survey
 
 from .definition import (
@@ -31,6 +35,35 @@ from .definition import (
     NotCondition,
 )
 from .store import SQLiteWorkflowStore
+
+_MAX_CACHED_WORKFLOW_BYTES = 256 * 1024
+
+
+@lru_cache(maxsize=8)
+def _compiled_workflow(encoded: str) -> HumanWorkflow:
+    return HumanWorkflow.from_dict(json.loads(encoded))
+
+
+def _detached_workflow(workflow: HumanWorkflow) -> HumanWorkflow:
+    data = workflow.to_dict()
+    encoded = canonical_data(data)
+    if (
+        len(encoded.encode("utf-8")) > _MAX_CACHED_WORKFLOW_BYTES
+        or data != json.loads(encoded)
+        or any(
+            question.get("question_type") == "functional"
+            for step in data["steps"]
+            for question in step["survey"]["questions"]
+        )
+    ):
+        # Python callers may retain tuple-valued metadata. Preserve the prior
+        # clone semantics when a JSON round-trip would change its container.
+        # Legacy functional questions also need separately compiled callables;
+        # deepcopy cannot detach Python functions and their mutable attributes.
+        return HumanWorkflow.from_dict(data)
+    # Exact content keys observe caller mutations. Cached objects are private;
+    # neither a coordinator nor a backend receives a shared mutable definition.
+    return deepcopy(_compiled_workflow(encoded))
 
 
 @dataclass(frozen=True)
@@ -58,7 +91,7 @@ class WorkflowCoordinator:
         *,
         state_backends: Mapping[str, StateBackend] | None = None,
     ):
-        self.workflow = HumanWorkflow.from_dict(workflow.to_dict())
+        self.workflow = _detached_workflow(workflow)
         # This coordinator owns a detached copy of the pinned definition.
         self._observation_definition = canonical_data(self.workflow.to_dict())
         self.has_deadlines = any(
@@ -70,22 +103,35 @@ class WorkflowCoordinator:
         self.has_timers = self.has_deadlines or self.has_releases
         self.store = store
         self.state_backends = dict(state_backends or {})
+        fingerprints = {}
+
+        def state_fingerprint(definition):
+            # A workflow often references the same state definition in every
+            # step. Reuse its checked fingerprint only for exact serialized
+            # content, within this construction. Mutable definitions are read
+            # again on every call; nothing is cached by object identity.
+            data = definition.to_dict()
+            encoded = canonical_data(data)
+            if encoded not in fingerprints:
+                fingerprints[encoded] = definition_fingerprint(data)
+            return fingerprints[encoded]
+
         for step in self.workflow.steps:
             for operation in (*step.reads, *step.writes):
                 backend = self._backend(operation.state_id)
                 if (
                     backend.state_map.state_id != operation.state_id
-                    or definition_fingerprint(backend.state_map.definition.to_dict())
-                    != definition_fingerprint(operation.definition.to_dict())
+                    or state_fingerprint(backend.state_map.definition)
+                    != state_fingerprint(operation.definition)
                 ):
                     raise ValueError(
                         "workflow operation and state backend use different definitions"
                     )
         for rule in self.workflow.pause_rules:
             backend = self._backend(rule.read.state_id)
-            if definition_fingerprint(
-                backend.state_map.definition.to_dict()
-            ) != definition_fingerprint(rule.read.definition.to_dict()):
+            if state_fingerprint(backend.state_map.definition) != state_fingerprint(
+                rule.read.definition
+            ):
                 raise ValueError(
                     "pause rule and state backend use different definitions"
                 )
@@ -993,7 +1039,9 @@ class WorkflowCoordinator:
             return None
         if item["status"] == "in_progress":
             if self.store.instance_status(item["instance_id"]) == "paused":
-                raise ValueError("workflow is paused; explicitly resume before opening work")
+                raise ValueError(
+                    "workflow is paused; explicitly resume before opening work"
+                )
             self.store.assert_encoded_definition(
                 item["instance_id"], self._observation_definition
             )
