@@ -8,7 +8,7 @@ tags: [edsl, shared-state, state-machine]
 
 `Machine` defines typed fields, commands, requirements, views and completion. `SharedState` groups named machines. `SharedStateMap` selects a state space by scope key. The execution backend persists it. Machine definitions are serializable data and exclude Python callbacks and model calls.
 
-Attach state reads, questions and writes in execution order. Pass a typed answer reference such as `question.answer`. Reuse the scope key and serialized state map on resume. `ep state simulate` dry-runs transitions locally. Use `ep state explore survey.ep` for a local browser walkthrough or `ep state explore results.ep` for read-only replay. Add `--output replay.html` for offline sharing. Use `ep state stress-test` to check randomized interview schedules locally (see `references/cli.md`).
+Attach state reads, questions and writes in execution order. Pass a typed answer reference such as `question.answer`. Reuse the scope key and serialized state map on resume. `ep state simulate` dry-runs transitions locally. Use `ep state explore survey.ep` for a local browser walkthrough or `ep state explore results.ep` for read-only replay. Add `--output replay.html` for offline sharing. Use `ep state stress-test` to check randomized interview schedules locally and `ep state check` to verify an invariant or completion across reachable states (see `references/cli.md`). `ep state playground` tries commands on a standalone Machine.
 
 For human respondents, publish the survey with `ep humanize create` and read its state with `ep humanize state current UUID` or `ep humanize state events UUID`. Some question types and settings can't be combined with shared state. See [human surveys](references/human-surveys.md) first.
 
