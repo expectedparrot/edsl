@@ -27,6 +27,8 @@ LLM seats with remote job receipts and lease renewal, or run individual Jobs
 with `ep run` and submit their Results using `hosted submit`.
 Use `hosted jobs` for paginated cost/acceptance evidence. Use `hosted links` and
 `hosted replace-link` to recover a human seat with a guarded, private receipt.
+Use `hosted export RUN_UUID --output run.ep` for a FileTree containing the full
+run evidence and an offline protocol walkthrough; choose a new path per snapshot.
 Read the [hosted lifecycle](references/hosted-lifecycle.md) before
 execution; claims expire and model work uses the active inference environment.
 

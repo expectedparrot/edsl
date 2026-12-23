@@ -305,10 +305,28 @@ def register_hosted_commands(group):
     @click.option(
         "--output", "output_path", required=True, type=click.Path(path_type=Path)
     )
+    @click.option(
+        "--format",
+        "export_format",
+        type=click.Choice(["json", "filetree"]),
+        help="Defaults to FileTree for .ep output paths, JSON otherwise.",
+    )
     @server_option
     @guarded
-    def export(run_id, output_path, url):
+    def export(run_id, output_path, export_format, url):
+        """Save complete run evidence as JSON or a private FileTree package."""
+        export_format = export_format or (
+            "filetree" if output_path.suffix.lower() == ".ep" else "json"
+        )
+        if (export_format == "filetree") != (output_path.suffix == ".ep"):
+            raise ValueError(
+                "FileTree exports require .ep; use another suffix for JSON"
+            )
         saved = HostedClient(url).status(run_id, export=True)
+        if export_format == "filetree":
+            from edsl.workflows.hosted_export import save_run_file_tree
+
+            return save_run_file_tree(saved, run_id, output_path)
         write_json(output_path, saved)
         return {"id": str(run_id), "status": saved["status"], "path": str(output_path)}
 

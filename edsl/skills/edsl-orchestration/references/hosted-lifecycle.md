@@ -10,6 +10,7 @@ ep orchestration hosted publish --file experiment.json --output deployment.json
 ep orchestration hosted launch DEPLOYMENT_UUID --output run.json
 ep orchestration hosted status RUN_UUID
 ep orchestration hosted export RUN_UUID --output completed-run.json
+ep orchestration hosted export RUN_UUID --output completed-run.ep
 ep orchestration hosted jobs RUN_UUID --page 1 --page-size 25 --output jobs-page-1.json
 ```
 
@@ -30,6 +31,24 @@ have 247 and 246 steps respectively and exceed that limit. Validation reports
 this without changing their parameters; choose any protocol revision explicitly.
 
 Each command returns the normal JSON envelope. Check `status` and `warnings`.
+
+An `.ep` export produces a private FileTree snapshot containing the full
+`run.json`, separate `definition.json` and `presentation.json`, a `README.md`
+index, and an offline `protocol.html` flow diagram. The diagram describes the
+saved design, not the realized run. No model calls or publication occur. Use a
+new `.ep` path for each snapshot; existing packages are not overwritten. Other
+output suffixes retain the JSON export behavior. `--format json|filetree` can
+make the choice explicit; FileTree requires `.ep`.
+
+```sh
+ep validate --file completed-run.ep
+ep inspect completed-run.ep
+ep file-trees materialize completed-run.ep --output completed-run
+```
+
+Analyze accepted `items[].answers` together with item status and timeout
+attribution. Rejected execution replies, skipped tasks, and missing answers
+remain in `run.json`; the package does not turn them into synthetic Results rows.
 
 `hosted jobs` reads the owner's managed job ledger: participant/step, remote job
 status, answer acceptance receipt, and recorded cost in Coopr credits. Without
@@ -201,7 +220,8 @@ retry `submit` using the saved Results instead.
 Exports distinguish owner-submitted evidence from server-collected
 `coopr_worker` evidence; neither is independent proof of provider authorship.
 Test-service results are explicitly labelled `scripted_test`.
-The JSON run export is not yet a Results or FileTree package.
+The JSON export is not a Results object. Use `.ep` output to retain it in a
+FileTree with the protocol walkthrough and index.
 
 ## Audited operator recovery
 
