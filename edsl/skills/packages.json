@@ -78,21 +78,6 @@
     "installed_next_command": "bewley next"
   },
   {
-    "name": "Bower",
-    "description": "Plan a stakeholder study around a business hypothesis. Tailor interview questions to each stakeholder, collect human or simulated responses, and trace findings to the supporting interviews.",
-    "methods": [
-      "stakeholder interviews",
-      "stakeholder analysis",
-      "stakeholder research",
-      "hypothesis-driven interviews"
-    ],
-    "repository": "https://github.com/expectedparrot/bower",
-    "readme_url": "https://raw.githubusercontent.com/expectedparrot/bower/HEAD/README.md",
-    "guide_url": "https://raw.githubusercontent.com/expectedparrot/bower/HEAD/README.md",
-    "installed_guide_command": "bower guide",
-    "installed_next_command": "bower next"
-  },
-  {
     "name": "Dewey",
     "description": "Conduct a literature review from a collection of papers. Follow citation trails, screen studies for inclusion, extract evidence into a matrix, and trace synthesis claims back to findings.",
     "methods": [
@@ -181,37 +166,6 @@
     "installed_next_command": "helmer next"
   },
   {
-    "name": "Ishikawa",
-    "description": "Investigate why a problem occurs. Build a fishbone diagram of candidate causes, follow chains of why questions, and track evidence and corrective actions for each explanation.",
-    "methods": [
-      "fishbone diagram",
-      "root cause analysis",
-      "cause and effect diagram",
-      "cause investigation"
-    ],
-    "repository": "https://github.com/expectedparrot/ishikawa",
-    "readme_url": "https://raw.githubusercontent.com/expectedparrot/ishikawa/HEAD/README.md",
-    "guide_url": "https://raw.githubusercontent.com/expectedparrot/ishikawa/HEAD/README.md",
-    "installed_guide_command": "ishikawa guide",
-    "installed_next_command": "ishikawa next"
-  },
-  {
-    "name": "Kahn",
-    "description": "Use two-axis scenario planning to build a matrix of four plausible futures. Turn critical uncertainties into narratives and compare how a policy or strategy performs across those futures.",
-    "methods": [
-      "scenario planning",
-      "scenario matrix",
-      "four futures",
-      "strategic scenarios",
-      "two by two scenario matrix"
-    ],
-    "repository": "https://github.com/expectedparrot/kahn",
-    "readme_url": "https://raw.githubusercontent.com/expectedparrot/kahn/HEAD/README.md",
-    "guide_url": "https://raw.githubusercontent.com/expectedparrot/kahn/HEAD/kahn/docs_content/agent-workflow.md",
-    "installed_guide_command": "kahn guide",
-    "installed_next_command": "kahn next"
-  },
-  {
     "name": "Katz",
     "description": "Review successive versions of an academic manuscript. Anchor findings to a section and Git revision, track which concerns were resolved, and produce a review report.",
     "methods": [
@@ -224,22 +178,6 @@
     "guide_url": "https://raw.githubusercontent.com/expectedparrot/katz/HEAD/src/katz/docs_content/workflow.md",
     "installed_guide_command": "katz guide",
     "installed_next_command": "katz next"
-  },
-  {
-    "name": "Langley",
-    "description": "Compare rival explanations using an evidence matrix. Score observations for consistency with competing hypotheses, identify contradicting evidence, and test how the ranking changes when a key observation is challenged.",
-    "methods": [
-      "analysis of competing hypotheses",
-      "ACH",
-      "hypothesis comparison",
-      "evidence matrix",
-      "diagnostic evidence"
-    ],
-    "repository": "https://github.com/expectedparrot/langley",
-    "readme_url": "https://raw.githubusercontent.com/expectedparrot/langley/HEAD/README.md",
-    "guide_url": "https://raw.githubusercontent.com/expectedparrot/langley/HEAD/README.md",
-    "installed_guide_command": "langley guide",
-    "installed_next_command": "langley next"
   },
   {
     "name": "MCDA",
@@ -306,21 +244,6 @@
     "guide_url": "https://raw.githubusercontent.com/expectedparrot/predict/HEAD/docs/AGENT_GUIDE.md",
     "installed_guide_command": "predict guide",
     "installed_next_command": "predict next"
-  },
-  {
-    "name": "Premortem",
-    "description": "Ask stakeholders to imagine a project has failed and explain what went wrong. Map failure modes into a causal graph, prioritize mitigations, and record open research questions.",
-    "methods": [
-      "pre-mortem",
-      "prospective hindsight",
-      "failure modes",
-      "project risk workshop"
-    ],
-    "repository": "https://github.com/expectedparrot/premortem",
-    "readme_url": "https://raw.githubusercontent.com/expectedparrot/premortem/HEAD/README.md",
-    "guide_url": "https://raw.githubusercontent.com/expectedparrot/premortem/HEAD/AGENT.md",
-    "installed_guide_command": "premortem guide",
-    "installed_next_command": "premortem next"
   },
   {
     "name": "Pruefung",

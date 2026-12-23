@@ -15,3 +15,7 @@ For a clinic considering evening hours, the claim might be that late appointment
 For each assumption, record the participant ID and role, a passage or observation, whether it supports or contradicts the claim, and what remains unknown. Separate firsthand accounts from hearsay. Trace accounts of the same event to a single source where possible. Protect identifying details in quotations. Do not infer population shares from a purposive sample.
 
 Return a short decision memo, the evidence table and a list of missing voices. Identify the strongest contradiction, which part of the proposal to change, and one field test that would resolve the most consequential uncertainty. If only a plan was requested, return the sampling map and interview guides with an empty evidence table.
+
+## Save and resume
+
+Read any existing project file before making changes. Save `stakeholder-interviews.json` with the decision, issues, assumptions, participant IDs and roles, missing perspectives and evidence. Give each issue and assumption a stable ID. Link each passage to an assumption and its source, preserving disagreements and keeping rehearsals separate. Omit contact details. For a plan, leave the evidence list empty. Once evidence is available, reopen the file and trace the strongest contradiction back to its source. On a follow-up, add the new account and show which open question it resolves.

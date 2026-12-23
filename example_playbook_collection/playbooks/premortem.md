@@ -9,3 +9,7 @@ For a library launching Sunday hours, imagine the trial ended early. A scheduler
 Give each distinct failure mode an ID. Record causal links as pairs of IDs with a short mechanism, and flag any chain that depends on a single unverified link. Look for a shared upstream cause whose mitigation could interrupt several paths.
 
 Return the causal links and a short risk register. For each priority, name a leading indicator, an owner, a mitigation, and when to act. Where a risk rests on conjecture, propose a cheap check. Keep imagined outcomes clearly separate from incidents that already happened.
+
+## Save and resume
+
+Read any existing project file before making changes. Save `premortem.json` with the imagined failure, independent reasons and their origins, risks, links and actions. Give each record a stable ID. Each link names a cause ID, effect ID, mechanism, status and proposed check. An action can target several risk IDs and needs an owner and trigger. Reopen the file, check for duplicate IDs and missing risk targets and rebuild the register. If someone challenges a link, mark it disputed and retain the risks and actions it connects.

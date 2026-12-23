@@ -192,3 +192,11 @@ def test_example_collection_routes_to_matching_playbooks(client):
         first = result["data"]["results"][0]
         assert first["name"] == expected
         assert first["next_command"] == f"ep playbooks show lab/{expected}"
+
+
+def test_replaced_playbooks_do_not_surface_as_packages(client):
+    for retired in ("Bower", "Ishikawa", "Kahn", "Premortem", "Langley"):
+        packages = run("search", retired, "--kind", "package")
+        assert packages["status"] == "ok" and not packages["warnings"]
+        names = {hit["name"].casefold() for hit in packages["data"]["results"]}
+        assert retired.casefold() not in names
