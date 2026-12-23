@@ -695,6 +695,7 @@ function matrix() {
   }
   $("#view-note").textContent =
     "Steps follow saved protocol order, not completion time. Lines show prerequisites; dashed lines wait for settlement. — means no saved assignment. Select a cell for evidence.";
+  $("#matrix-wrap").scrollTop = 0;
   requestAnimationFrame(draw);
 }
 function draw() {
@@ -702,7 +703,8 @@ function draw() {
   const svg = $("#connections"),
     wrap = $("#matrix-wrap");
   svg.replaceChildren();
-  svg.setAttribute("height", wrap.scrollHeight);
+  // The old SVG must not keep the scroll region tall after filtering rows.
+  svg.setAttribute("height", $("#matrix").offsetHeight);
   const rows = new Map(
     [...$("#matrix tbody").children].map((n) => [Number(n.dataset.step), n])
   );

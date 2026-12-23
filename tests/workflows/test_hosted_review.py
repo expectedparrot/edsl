@@ -222,9 +222,15 @@ def test_review_large_assignment_matrix_stays_navigable(tmp_path):
         page.keyboard.press("ArrowRight")
         page.wait_for_timeout(250)  # Browser keyboard-scroll animation.
         assert region.evaluate("node => node.scrollLeft > 0")
+        region.evaluate("node => node.scrollTop = node.scrollHeight")
+        assert region.evaluate("node => node.scrollTop > 1000")
         page.get_by_role("searchbox").fill("group-1-feedback-47")
         assert page.locator("#matrix tbody tr").count() == 1
         assert page.locator(".item").count() == 20
+        assert region.evaluate("node => node.scrollTop === 0")
+        # Old dependency lines must not preserve the original full-table height.
+        page.wait_for_timeout(50)  # requestAnimationFrame updates the SVG.
+        assert region.evaluate("node => node.scrollHeight < 250")
         page.locator(".item").last.click()
         pw.expect(page.locator("#detail")).to_contain_text("No accepted answers.")
         page.keyboard.press("Escape")
