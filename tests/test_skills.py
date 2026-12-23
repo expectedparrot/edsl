@@ -62,9 +62,10 @@ def test_find_results_skill(query, skill):
     assert result.exit_code == 0, result.output
     match = json.loads(result.stdout)["data"]["results"][0]
     assert match["name"] == skill
-    shown = runner.invoke(skills_command, shlex.split(match["show_command"])[2:])
+    command = shlex.split(match["show_command"])
+    assert command == ["ep", "skills", "show", skill, "--reference", "SKILL.md"]
+    shown = runner.invoke(skills_command, command[2:])
     assert shown.exit_code == 0, shown.output
-    assert json.loads(shown.stdout)["data"]["name"] == skill
 
 
 def test_results_skills_install_with_routing_tags(tmp_path):
