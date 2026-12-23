@@ -413,6 +413,24 @@ class Machine:
     close_effects: tuple[Effect, ...] = ()
     algorithms: tuple[str, ...] = ()
 
+    def compile(self, target="rust"):
+        """Generate Rust source. Call build() to produce a native or Wasm binary."""
+        from .rust_compiler import RustCompiler
+
+        return RustCompiler(self, target=target)
+
+    def session(self, *, state=None, backend="python"):
+        """Start an isolated simulation. Rust is opt-in and requires a compilable machine."""
+        if backend == "python":
+            from .dsl_runtime import Runtime
+
+            return Runtime().session(self, state=state)
+        if backend == "rust":
+            from .session import RustSession
+
+            return RustSession(self.compile(), None, state, owned=True)
+        raise ValueError("backend must be 'python' or 'rust'")
+
     def explore(self, **kwargs):
         """Launch a local shared-state explorer. Return a server with .url and .close()."""
         from edsl.sharedstate.explorer_server import explore
