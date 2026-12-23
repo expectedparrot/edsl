@@ -13,6 +13,7 @@ from edsl.cli_commands import auth as auth_commands
 from edsl.cli_commands.compare import compare
 from edsl.cli_commands import costs as costs_commands
 from edsl.cli_commands import collections as collections_commands
+from edsl.cli_commands import dossier as dossier_commands
 from edsl.cli_commands import file_trees as file_tree_commands
 from edsl.cli_commands import discovery
 from edsl.cli_commands import docs as docs_commands
@@ -112,6 +113,7 @@ def app(ctx):
                 "jobs",
                 "surveys",
                 "collections",
+                "dossier",
                 "file-trees",
                 "costs",
                 "workflow",
@@ -407,6 +409,30 @@ def surveys(ctx):
 
 @app.group(invoke_without_command=True)
 @click.pass_context
+def dossier(ctx):
+    """Evidence-backed, versioned records of facts about entities.
+
+    \b
+    Examples:
+      ep dossier init acme --name "Acme research"
+      ep dossier kind Company --path acme
+      ep dossier entity Company Acme --path acme
+      ep dossier question employees --for Company --type Int --path acme
+      ep dossier record --subject Acme --question employees --value 12 --valid-from 2026-06-01 \\
+        --source-title "Acme profile" --source-type web --url https://example.com/acme \\
+        --retrieved-at 2026-06-02 --excerpt "Acme has 12 employees." --path acme
+      ep dossier records --kind Company --path acme
+      ep dossier pack acme.ep -m "First pass" --path acme
+    """
+    if ctx.invoked_subcommand is None:
+        _output({
+            "commands": ctx.command.list_commands(ctx),
+            "help": "Use 'ep dossier <command> --help' for details.",
+        })
+
+
+@app.group(invoke_without_command=True)
+@click.pass_context
 def costs(ctx):
     """Track estimated and actual job costs.
 
@@ -548,6 +574,7 @@ run_manifest_commands.register(app)
 schema_commands.register(schema)
 scenarios_commands.register(scenarios)
 collections_commands.register(collections)
+dossier_commands.register(dossier)
 file_tree_commands.register(app)
 surveys_commands.register(surveys)
 study_commands.register(app)
