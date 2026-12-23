@@ -97,6 +97,11 @@ class HostedClient:
             {"claim_id": identifier(claim_id)},
         )
 
+    def intervene(self, run_id, request):
+        return self.request(
+            "POST", f"experiment-runs/{identifier(run_id)}/interventions", request
+        )
+
     def heartbeat(self, run_id, execution_id):
         return self.request(
             "POST",

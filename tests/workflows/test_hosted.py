@@ -243,3 +243,72 @@ def test_transport_disallows_redirects_and_redacts_request_failures(monkeypatch)
     with pytest.raises(HostedError) as exc:
         HostedClient().status(str(uuid4()))
     assert "secret" not in str(exc.value)
+
+
+def test_intervention_receipt_survives_lost_ack_and_rejects_changed_request(
+    tmp_path, fake, monkeypatch
+):
+    path = tmp_path / "pause.json"
+    run_id = str(uuid4())
+    requests = []
+
+    def intervene(self, run, request):
+        saved = json.loads(path.read_text())
+        assert saved["request"] == request
+        assert str(run) == run_id
+        requests.append(copy.deepcopy(request))
+        if len(requests) == 1:
+            raise HostedError("Lost acknowledgement")
+        return {"id": request["action_id"], "action": "pause", "run_status": "paused"}
+
+    monkeypatch.setattr(fake, "intervene", intervene, raising=False)
+    args = [
+        "intervene",
+        run_id,
+        "pause",
+        "--reason",
+        "Inspect output",
+        "--expect-status",
+        "running",
+        "--output",
+        str(path),
+    ]
+    initial = CliRunner().invoke(app, ["orchestration", "hosted", *args])
+    assert initial.exit_code == 6
+    assert json.loads(initial.output)["status"] == "error"
+    assert "receipt" not in json.loads(path.read_text())
+    successful = invoke(*args)
+    assert successful["receipt"]["run_status"] == "paused"
+    assert requests[0] == requests[1]
+    assert invoke(*args)["reused"] is True and len(requests) == 2
+    assert path.stat().st_mode & 0o777 == 0o600
+    changed = list(args)
+    changed[4] = "Different reason"
+    rejected = CliRunner().invoke(app, ["orchestration", "hosted", *changed])
+    assert rejected.exit_code == 5 and len(requests) == 2
+
+
+@pytest.mark.parametrize(
+    "action,items",
+    [("pause", [str(uuid4())]), ("retry", []), ("resume", [str(uuid4())])],
+)
+def test_intervention_checks_item_scope_before_sending(tmp_path, action, items):
+    args = [
+        "orchestration",
+        "hosted",
+        "intervene",
+        str(uuid4()),
+        action,
+        "--reason",
+        "Test",
+        "--expect-status",
+        "failed",
+        "--output",
+        str(tmp_path / "action.json"),
+    ]
+    for item in items:
+        args.extend(["--item", item])
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 5
+    assert json.loads(result.output)["status"] == "error"
+    assert not (tmp_path / "action.json").exists()

@@ -95,3 +95,35 @@ retry `submit` using the saved Results instead.
 Exports contain owner-submitted evidence, not independent proof of provider
 authorship. Test-service results are explicitly labelled `scripted_test`.
 The JSON run export is not yet a Results or FileTree package.
+
+## Audited operator recovery
+
+Use `status` or the owner monitor before intervening. Every intervention requires
+an expected run status, a reason, and a new durable receipt path:
+
+```sh
+ep orchestration hosted intervene RUN_UUID pause --expect-status running \
+  --reason "Inspect unexpected output" --output pause.json
+ep orchestration hosted intervene RUN_UUID resume --expect-status paused \
+  --reason "Inspection complete" --output resume.json
+ep orchestration hosted intervene RUN_UUID retry --expect-status failed \
+  --item FAILED_ITEM_UUID --reason "Provider access repaired" --output retry.json
+```
+
+After an interrupted request, repeat the identical command/output path. The
+saved ID is reused, and the host returns its original receipt without applying
+another intervention. A path cannot be reused for a different reason, run,
+server or action. The request and receipt are private files.
+
+Pause and retry invalidate outstanding worker leases. Responses from those
+leases remain recordable as rejected evidence, including after resumption.
+Running provider jobs are not cancelled and may still incur charges. Resume
+permits new claims; run `hosted work` again with its existing directory if it
+stopped. Accepted answers, effects and frozen interviews are preserved.
+
+Only failed LLM items can be retried. Repeat `--item` for multiple items.
+After the initial three attempts are exhausted, each explicit retry can grant
+one additional attempt, up to ten total for that item. Retrying only some failed
+items leaves the run failed until all are recovered. The export includes every
+operator intervention and its reason; these are protocol deviations researchers
+can inspect and report.

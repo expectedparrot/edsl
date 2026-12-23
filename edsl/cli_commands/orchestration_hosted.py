@@ -161,6 +161,81 @@ def register_hosted_commands(group):
         write_json(output_path, saved)
         return {"id": str(run_id), "status": saved["status"], "path": str(output_path)}
 
+    @hosted.command("intervene")
+    @click.argument("run_id", type=click.UUID)
+    @click.argument("action", type=click.Choice(["pause", "resume", "retry"]))
+    @click.option("--reason", required=True, help="Reason retained in the run audit.")
+    @click.option(
+        "--expect-status",
+        required=True,
+        type=click.Choice(["running", "paused", "failed"]),
+    )
+    @click.option(
+        "--item",
+        "items",
+        multiple=True,
+        type=click.UUID,
+        help="Failed LLM work item to retry; repeat for more than one.",
+    )
+    @click.option(
+        "--output",
+        "output_path",
+        required=True,
+        type=click.Path(path_type=Path),
+        help="Durable request/receipt; reuse this path and arguments after an interrupted request.",
+    )
+    @server_option
+    @guarded
+    def intervene(run_id, action, reason, expect_status, items, output_path, url):
+        if not reason.strip() or len(reason.strip()) > 1000:
+            raise ValueError("An intervention requires a reason of 1–1000 characters")
+        if (action == "retry") != bool(items) or len(set(items)) != len(items):
+            raise ValueError("Only retry requires unique --item values")
+        client = HostedClient(url)
+        request = {
+            "action": action,
+            "reason": reason.strip(),
+            "expected_status": expect_status,
+            "item_ids": [str(item) for item in items],
+        }
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        with FileLock(str(output_path) + ".lock", timeout=0):
+            if output_path.exists():
+                saved = json.loads(output_path.read_text())
+                if (
+                    saved.get("server") != client.url
+                    or saved.get("run_id") != str(run_id)
+                    or {
+                        k: v
+                        for k, v in saved.get("request", {}).items()
+                        if k != "action_id"
+                    }
+                    != request
+                ):
+                    raise ValueError(
+                        "Intervention receipt belongs to a different run, server or request"
+                    )
+                if "receipt" in saved:
+                    return {
+                        "path": str(output_path),
+                        "receipt": saved["receipt"],
+                        "reused": True,
+                    }
+            else:
+                saved = {
+                    "server": client.url,
+                    "run_id": str(run_id),
+                    "request": {"action_id": str(uuid4()), **request},
+                }
+                write_json(output_path, saved)
+            receipt = client.intervene(run_id, saved["request"])
+            if receipt.get("id") != saved["request"]["action_id"]:
+                raise ValueError(
+                    "Intervention receipt did not match the saved request ID"
+                )
+            write_json(output_path, {**saved, "receipt": receipt})
+        return {"path": str(output_path), "receipt": receipt, "reused": False}
+
     @hosted.command("claim")
     @click.argument("run_id", type=click.UUID)
     @click.option(
