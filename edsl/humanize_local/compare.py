@@ -104,6 +104,19 @@ def _fill(item, question, value) -> str | None:
                 return f"no option labelled {one!r}"
             option.first.click()
         return None
+    if qtype == "dropdown":
+        choice = str(value[0] if isinstance(value, list) else value)
+        search = item.get_by_role("combobox")
+        search.click()
+        search.fill(choice)
+        # The list opens outside the question's element.
+        option = item.page.get_by_role("option", name=choice, exact=True)
+        try:
+            option.first.click(timeout=3000)
+        except Exception:
+            search.press("Escape")  # an open list covers Next
+            return f"no option labelled {choice!r}"
+        return None
     visible = item.locator("textarea:visible, input:visible:not([type=radio]):not([type=checkbox])")
     if visible.count():
         visible.first.fill(str(value))
@@ -124,9 +137,11 @@ def _current(page) -> str | None:
         return None
 
 
-def walk(page, survey, answers: dict, *, label: str, shots: Path, settle: float = 1.5,
-         timeout: float = 20.0, max_pages: int = 200) -> dict:
-    """Answer every page of ``page``'s survey through its form, observing each."""
+def walk(page, url: str, survey, answers: dict, *, label: str, shots: Path, settle: float = 1.5,
+         timeout: float = 20.0, max_pages: int = 200, simulate=None) -> dict:
+    """Open ``url`` and answer every page through its form, observing each.
+
+    ``simulate(page, name)`` replaces the value in ``answers`` when it returns one."""
     pages, notes = [], []
     events: list[dict] = []
     errors: list[str] = []
@@ -145,6 +160,7 @@ def walk(page, survey, answers: dict, *, label: str, shots: Path, settle: float 
 
     page.on("console", on_console)
     page.on("pageerror", lambda exc: errors.append(f"uncaught: {str(exc)[:500]}"))
+    page.goto(url)  # after listening, since the first question's hook runs right away
 
     try:
         page.wait_for_selector("[data-question-name]", timeout=timeout * 1000)
@@ -164,6 +180,9 @@ def walk(page, survey, answers: dict, *, label: str, shots: Path, settle: float 
                   "layout": item.evaluate(_OBSERVE), "screenshot": str(shot)}
         record["events"], record["errors"] = events[:], errors[:]
         events.clear(); errors.clear()
+        simulated = simulate(page, name) if simulate else None
+        if simulated is not None:
+            answers[name] = simulated
         trouble = _fill(item, question, answers.get(name))
         if trouble:
             notes.append(f"{label} {name}: {trouble}")
@@ -236,8 +255,11 @@ def _differences(local: dict, hosted: dict, *, shows_state: bool = False) -> tup
 
 def compare(survey, local_url: str, hosted_url: str, *, answers: dict | None = None,
             screenshots: str | Path, settle: float = 1.5, channel: str | None = None,
-            reads_state: set[str] | None = None) -> dict:
-    """Walk both surveys with the same answers and report how their pages differ."""
+            reads_state: set[str] | None = None, run=None) -> dict:
+    """Walk both surveys with the same answers and report how their pages differ.
+
+    With the local ``run``, simulated answers pick from the options each page
+    displays, with earlier answers filled in; the hosted walk then reuses them."""
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as exc:
@@ -253,14 +275,20 @@ def compare(survey, local_url: str, hosted_url: str, *, answers: dict | None = N
             browser = p.chromium.launch(channel=channel) if channel else p.chromium.launch()
         except Exception as exc:
             raise CheckUnavailable(f"Couldn't start Chromium ({exc}). Run: playwright install chromium") from exc
+
+        def simulate(page, name):
+            if name in (answers or {}) or survey.get(name).question_type == "survey_message":
+                return None
+            return simulated_answer(run.rendered_question(page.get_attribute("body", "data-response-uuid")))
+
         walks = {}
         for label, url in (("local", local_url), ("hosted", hosted_url)):
             context = browser.new_context(viewport=VIEWPORT)
             # The local developer panel would narrow the page; start it closed.
             context.add_init_script("try { localStorage.setItem('ep-local-dev-open', '0') } catch (e) {}")
             page = context.new_page()
-            page.goto(url)
-            walks[label] = walk(page, survey, given, label=label, shots=shots, settle=settle)
+            walks[label] = walk(page, url, survey, given, label=label, shots=shots, settle=settle,
+                                simulate=simulate if run is not None and label == "local" else None)
             context.close()
         browser.close()
 

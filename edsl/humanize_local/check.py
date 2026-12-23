@@ -13,25 +13,39 @@ everyone, or ``{question: [value per respondent]}``.
 
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 from typing import Any
 
-from .session import LocalHumanizeRun, LocalRunError, simulated_answer
+from .session import LocalHumanizeRun, simulated_answer
 
 
 class CheckUnavailable(RuntimeError):
     """Playwright or its browser isn't installed."""
 
 
-def _answer_for(run: LocalHumanizeRun, name: str, index: int, answers: dict) -> Any:
+def _answer_for(run: LocalHumanizeRun, response_uuid: str, name: str, index: int, answers: dict) -> Any:
     if name in answers:
         value = answers[name]
         return value[index % len(value)] if isinstance(value, list) and value else value
-    question = run.survey.get(name)
+    question = run.rendered_question(response_uuid)
     if question.question_type == "survey_message":
         return None
     return simulated_answer(question)
+
+
+def _leave(page, value: Any, skip: bool = False) -> dict:
+    value = json.loads(json.dumps(value, default=str))
+    return page.evaluate("([value, skip]) => window.epLocalCheck.answer(value, skip)", [value, skip])
+
+
+def _new_problems(person: dict, text: str | None) -> list[str]:
+    """Problems the page reported since they were last read."""
+    text = text or ""
+    new = text[person["problems_read"]:]
+    person["problems_read"] = len(text)
+    return [line for line in new.splitlines() if line.strip()]
 
 
 def run_check(
@@ -66,6 +80,7 @@ def run_check(
         people = []
         for index in range(respondents):
             context = browser.new_context(viewport={"width": 1280, "height": 900})
+            context.add_init_script("window.epLocalCheck = {}")  # page.js adds answer() to it
             page = context.new_page()
             page.set_default_timeout(timeout_ms)
             console: list[str] = []
@@ -73,7 +88,7 @@ def run_check(
             page.on("pageerror", lambda e, c=console: c.append(f"pageerror: {e}"))
             page.goto(url)
             page.wait_for_selector("body[data-response-uuid]")
-            people.append({"index": index, "page": page, "console": console, "step": 0, "done": False,
+            people.append({"index": index, "page": page, "console": console, "step": 0, "done": False, "problems_read": 0,
                            "response": page.get_attribute("body", "data-response-uuid")})
 
         while not all(person["done"] for person in people):
@@ -89,7 +104,7 @@ def run_check(
                 time.sleep(settle)  # let hooks log and timers fire
                 question = run.survey.get(name)
                 events_before = {e["id"] for e in run.events(person["response"]) if e["question_name"] == name}
-                problems = page.inner_text("#problems").strip()
+                problems = _new_problems(person, page.text_content("#problems"))
                 person["step"] += 1
                 shot = shots / f"r{person['index'] + 1}-{person['step']:02d}-{name}.png"
                 page.screenshot(path=str(shot), full_page=True)
@@ -101,7 +116,7 @@ def run_check(
                     "type": question.question_type,
                     "hooks": hooks,
                     "events": events,
-                    "problems": [line for line in problems.splitlines() if line.strip()],
+                    "problems": problems,
                     "console": list(person["console"]),
                     "screenshot": str(shot),
                 }
@@ -110,20 +125,22 @@ def run_check(
                     warnings.append(
                         f"respondent {entry['respondent']}, {name}: its hook logged no events while the page was open"
                     )
-                value = _answer_for(run, name, person["index"], answers)
-                try:
-                    result = run.submit(person["response"], name, value)
-                    if result.get("error") and run.is_optional(name):
-                        result = run.submit(person["response"], name, None, skip=True)
-                except LocalRunError as exc:
-                    result = {"error": str(exc)}
+                value = _answer_for(run, person["response"], name, person["index"], answers)
+                # Leave through the page, so the hook's cleanup runs as it does for a person.
+                result = _leave(page, value)
+                if result["error"] and run.is_optional(name):
+                    result = _leave(page, None, skip=True)
                 entry["answer"] = value
-                if result.get("error"):
-                    entry["problems"].append(f"Answer {value!r} was refused: {result['error']}")
+                entry["problems"] += _new_problems(person, result["problems"])
+                entry["console"] += person["console"]
+                person["console"].clear()
+                if not result["left"]:
+                    entry["problems"].append(
+                        f"Answer {value!r} was refused: {result['error']}" if result["error"]
+                        else "The page didn't move on after this answer."
+                    )
                     person["done"] = True
                 pages_report.append(entry)
-                page.reload()
-                page.wait_for_selector("body[data-response-uuid]")
         browser.close()
 
     failing = [e for e in pages_report if e["problems"] or any(c.startswith(("error", "pageerror")) for c in e["console"])]

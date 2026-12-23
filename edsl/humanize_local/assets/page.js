@@ -8,7 +8,7 @@
   const prefix = location.pathname.endsWith("/") ? location.pathname : location.pathname + "/";
   const $ = id => document.getElementById(id);
   let generation = 0;
-  let page = null, buffer = [], flushTimer = null, bufferedBytes = 0, keepaliveBytes = 0, payloadBytes = 0, loggedCount = 0, clientDropped = 0;
+  let page = null, buffer = [], flushTimer = null, bufferedBytes = 0, keepaliveBytes = 0, payloadBytes = 0, loggedCount = 0, clientDropped = 0, reportedDropped = 0, dropSource = null, draft = null;
   let sending = Promise.resolve(), closing = false;
   const loadedHooks = new Set();
   const RESPONSE_KEY = "ep-local-response:" + prefix;   // per tab, survives reloads
@@ -61,6 +61,11 @@
   // ---- ep.log ----------------------------------------------------------------------
   function makeEp(questionName) {
     const owner = page;
+    function countDropped() {
+      clientDropped += 1;
+      dropSource = {response_uuid: owner.response_uuid, question_name: questionName};
+      sendSoon();
+    }
     return Object.freeze({
       log(eventName, payload) {
         if (page !== owner) return;
@@ -68,7 +73,7 @@
           console.warn("ep.log: eventName must be a non-empty string; event dropped");
           logLine("dropped: eventName must be a non-empty string", "dropped");
           problem(`ep.log on ${questionName}: eventName must be a non-empty string; event dropped`);
-          clientDropped += 1;
+          countDropped();
           return;
         }
         const name = eventName.slice(0, MAX_NAME);
@@ -78,7 +83,7 @@
           console.warn(`ep.log(${name}): payload isn't JSON (${error.message}); event dropped`);
           logLine(`dropped ${name}: payload isn't JSON`, "dropped");
           problem(`ep.log(${name}) on ${questionName}: payload isn't JSON; event dropped`);
-          clientDropped += 1;
+          countDropped();
           return;
         }
         // Hosted previews echo every call like this, before any limit applies.
@@ -87,11 +92,12 @@
           console.warn(`ep.log(${name}): payload is ${json.length} characters; the limit is ${MAX_PAYLOAD}. Event dropped`);
           logLine(`dropped ${name}: ${json.length} characters > ${MAX_PAYLOAD}`, "dropped");
           problem(`ep.log(${name}) on ${questionName}: payload is ${json.length} characters; the limit is ${MAX_PAYLOAD}. Event dropped`);
-          clientDropped += 1;
+          countDropped();
           return;
         }
         if (loggedCount >= MAX_EVENTS) {
           console.warn(`ep.log(${name}): ${MAX_EVENTS} events already logged for this response; event dropped`);
+          countDropped();
           return;
         }
         loggedCount += 1;
@@ -102,13 +108,17 @@
         bufferedBytes += byteLength(JSON.stringify(event));
         logLine(`${questionName} · ${name} ${json.length > 120 ? json.slice(0, 120) + "…" : json}`);
         facts();
-        clearTimeout(flushTimer);
-        // Steady logging keeps restarting the timer, so send a full buffer now.
-        if (closing) queueMicrotask(sendAll);
-        else if (bufferedBytes >= CHUNK_BYTES) flush();
-        else flushTimer = setTimeout(flush, 400);
+        sendSoon();
       },
     });
+  }
+
+  function sendSoon() {
+    clearTimeout(flushTimer);
+    // Steady logging keeps restarting the timer, so send a full buffer now.
+    if (closing) queueMicrotask(sendAll);
+    else if (bufferedBytes >= CHUNK_BYTES) flush();
+    else flushTimer = setTimeout(flush, 400);
   }
 
   function flush() {
@@ -122,6 +132,7 @@
         left -= chunk.length;
         await sendEvents(chunk);
       }
+      if (clientDropped > reportedDropped) await sendEvents([]);
     });
     return sending;
   }
@@ -141,9 +152,12 @@
   }
 
   async function sendEvents(events) {
-    const {response_uuid, question_name} = events[0];
+    // With no events, this only reports how many were dropped.
+    const {response_uuid, question_name} = events[0] || dropSource;
+    const count = clientDropped;
     try {
-      const result = await api("log", {response_uuid, question_name, events, client_dropped: clientDropped});
+      const result = await api("log", {response_uuid, question_name, events, client_dropped: count});
+      reportedDropped = count;
       for (const reason of result.dropped) problem(`Server dropped an event: ${reason}`);
     } catch (error) { problem(`Could not save events: ${error.message}`); }
   }
@@ -220,8 +234,9 @@
     return next;
   }
 
-  function show(next, draft) {
+  function show(next, savedDraft) {
     page = next;
+    draft = savedDraft === undefined ? null : savedDraft;
     try { sessionStorage.setItem(RESPONSE_KEY, page.response_uuid); } catch (_) {}
     // For automated checks: who and where, and (below) when this page's hooks have run.
     document.body.dataset.responseUuid = page.response_uuid;
@@ -244,15 +259,21 @@
     EDSLRespondent.show(container, {
       sessionId: current.response_uuid,
       question: current.question,
-      draft: draft === undefined ? null : draft,
+      draft,
       progress: current.progress,
-      onDraft() {},
+      onDraft(value) { if (page === current) draft = value; },
       onAnswer(value) {
         if (page !== current) return;
         submit(current, value);
       },
     });
     window.scrollTo(0, 0);
+    // serve-local --check answers here, so leaving a question runs its cleanup.
+    if (window.epLocalCheck) window.epLocalCheck.answer = async (value, skip) => {
+      await submit(current, value, skip);
+      return {left: page !== current, error: $("error").hidden ? null : $("error").textContent,
+              problems: $("problems").textContent};
+    };
     runHooks(current, container).finally(() => {
       if (page === current) document.body.dataset.hooksDone = current.question_name;
     });
@@ -276,7 +297,7 @@
   }
 
   function resetPanel() {
-    loggedCount = 0; payloadBytes = 0; clientDropped = 0; loadedHooks.clear();
+    loggedCount = 0; payloadBytes = 0; clientDropped = 0; reportedDropped = 0; loadedHooks.clear();
     $("event-log").textContent = "";
     $("problems").hidden = true; $("problems").textContent = "";
   }
@@ -336,7 +357,7 @@
           const next = await api("page", {response_uuid: current.response_uuid});
           if (page === current) {
             loadedHooks.clear();
-            show(next);
+            show(next, draft);
           }
         }
       }
@@ -368,7 +389,10 @@
   });
   // A closing page can't wait its turn: start every remaining request now.
   // A hook's own pagehide listener may still log after this one runs.
-  function sendAll() { clearTimeout(flushTimer); while (buffer.length) sendEvents(takeChunk()); }
+  function sendAll() {
+    clearTimeout(flushTimer); while (buffer.length) sendEvents(takeChunk());
+    if (clientDropped > reportedDropped) sendEvents([]);
+  }
   window.addEventListener("pagehide", () => { closing = true; sendAll(); });
   window.addEventListener("pageshow", () => { closing = false; });
   $("skip").addEventListener("click", () => page && submit(page, null, true));

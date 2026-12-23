@@ -511,6 +511,14 @@ def test_watcher_reloads_schema_and_flags_survey_changes(tmp_path):
     touch(survey_path, "{ }")
     assert "Restart serve-local" in watcher.check()["changed"][-1]["error"]
 
+    # Two files changed at once: the page shows as many notes as the version grew.
+    before = watcher.version
+    touch(schema_path, json.dumps({"questions": {"nope": {"optional": True}}}))
+    touch(survey_path, "{  }")
+    result = watcher.check()
+    assert result["version"] == before + 2
+    assert all(note["error"] for note in result["changed"][-2:])
+
 
 def test_page_reports_payload_bytes_and_events_for_resuming(server):
     _, _, raw = request(server, server.prefix + "api", {"action": "start"})
@@ -607,9 +615,165 @@ def test_check_simulates_displayed_options(tmp_path, question_type, use_code):
     question = get_question_class(question_type)(
         question_name="pick", question_text="Pick", question_options=options, use_code=use_code)
     run = LocalHumanizeRun(Survey([question]), output_dir=tmp_path)
-    page = run.submit(run.start()["response_uuid"], "pick", _answer_for(run, "pick", 0, {}))
+    rid = run.start()["response_uuid"]
+    page = run.submit(rid, "pick", _answer_for(run, rid, "pick", 0, {}))
     answer = page["answers"]["pick"]
     assert set(answer if isinstance(answer, list) else [answer]) <= set(options)
+
+
+def test_check_simulates_filled_in_options(tmp_path):
+    from edsl.humanize_local.check import _answer_for
+
+    survey = Survey([
+        QuestionFreeText(question_name="player", question_text="Name?"),
+        QuestionMultipleChoice(question_name="pick", question_text="Pick",
+                               question_options=["{{ player.answer }}", "{{ player.answer }} again"]),
+    ])
+    run = LocalHumanizeRun(survey, output_dir=tmp_path)
+    rid = run.start()["response_uuid"]
+    run.submit(rid, "player", "Ada")
+    page = run.submit(rid, "pick", _answer_for(run, rid, "pick", 0, {}))
+    assert page["status"] == "completed" and page["answers"]["pick"] in ("Ada", "Ada again")
+
+
+def test_check_simulates_budget_and_rank(tmp_path):
+    from edsl import QuestionBudget, QuestionRank
+    from edsl.humanize_local.check import _answer_for
+
+    survey = Survey([
+        QuestionBudget(question_name="spend", question_text="Split", question_options=["A", "B"], budget_sum=10),
+        QuestionRank(question_name="words", question_text="Rank", question_options=["A", "B"], num_selections=2),
+        QuestionRank(question_name="numbers", question_text="Rank", question_options=[10, 20], num_selections=2),
+    ])
+    run = LocalHumanizeRun(survey, output_dir=tmp_path)
+    page = run.start()
+    rid = page["response_uuid"]
+    for name in survey.question_names:
+        page = run.submit(rid, name, _answer_for(run, rid, name, 0, {}))
+        assert "error" not in page, page
+    assert sum(page["answers"]["spend"]) == 10
+    assert sorted(page["answers"]["words"]) == ["A", "B"] and sorted(map(str, page["answers"]["numbers"])) == ["10", "20"]
+
+
+def test_check_reports_hook_cleanup_errors(tmp_path):
+    channel, _ = _browser_or_skip()
+    from edsl.humanize_local.check import run_check
+    from edsl.humanize_local.server import serve
+
+    script = tmp_path / "game.js"
+    script.write_text("ep.log('ready'); return () => { throw new Error('cleanup boom'); };")
+    run = LocalHumanizeRun(game_survey(), output_dir=tmp_path / "out",
+                           script_files={"game": {"question.ready": script}})
+    instance = serve(run, open_browser=False)
+    try:
+        report = run_check(run, instance.url, answers={"game": 5}, settle=0.5, channel=channel)
+    finally:
+        instance.shutdown()
+    assert [page["question"] for page in report["pages"]] == ["game", "player", "comments"]
+    assert any("cleanup boom" in problem for problem in report["pages"][0]["problems"])
+    assert report["pages_with_problems"] == 1
+
+
+def test_browser_script_edits_keep_the_draft_answer(tmp_path):
+    channel, playwright = _browser_or_skip()
+    from edsl.humanize_local.server import Watcher, serve
+
+    script = tmp_path / "name.js"
+    script.write_text("ep.log('v1');")
+    survey = Survey([QuestionFreeText(question_name="name", question_text="Name?")])
+    run = LocalHumanizeRun(survey, output_dir=tmp_path / "out", script_files={"name": {"question.ready": script}})
+    instance = serve(run, open_browser=False, watcher=Watcher(run, scripts=[script]))
+    try:
+        with playwright.sync_playwright() as p, p.chromium.launch(channel=channel) as browser:
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page.set_default_timeout(10000)
+            page.goto(instance.url)
+            page.locator("#event-log", has_text="v1").wait_for()
+            page.fill("#respondent textarea", "Half an answer")
+            page.wait_for_timeout(1200)  # the page has polled at least once
+            script.write_text("ep.log('v2');")
+            page.locator("#event-log", has_text="name · v2").wait_for()
+            assert page.input_value("#respondent textarea") == "Half an answer"
+    finally:
+        instance.shutdown()
+
+
+@pytest.mark.parametrize("leave", ["next", "close"])
+def test_browser_reports_events_dropped_after_the_last_batch(tmp_path, leave):
+    channel, playwright = _browser_or_skip()
+    from edsl.humanize_local.server import serve
+
+    script = tmp_path / "name.js"
+    script.write_text("ep.log('ok'); window.logBig = () => ep.log('big', 'x'.repeat(5000));")
+    survey = Survey([QuestionFreeText(question_name="name", question_text="Name?")])
+    run = LocalHumanizeRun(survey, output_dir=tmp_path / "out", script_files={"name": {"question.ready": script}})
+    instance = serve(run, open_browser=False)
+
+    def wait_until(condition):
+        deadline = time.monotonic() + 5
+        while not condition() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert condition()
+
+    try:
+        with playwright.sync_playwright() as p, p.chromium.launch(channel=channel) as browser:
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page.set_default_timeout(10000)
+            page.goto(instance.url)
+            wait_until(lambda: len(run.events()) == 1)
+            page.fill("#respondent textarea", "Ada")
+            if leave == "next":
+                page.evaluate("() => { window.logBig(); document.querySelector('.edsl-next-button').click(); }")
+                wait_until(run.completed_records)
+            else:
+                page.evaluate("() => window.addEventListener('pagehide', window.logBig)")
+                page.goto("about:blank")
+            wait_until(lambda: run.events()[0]["session_state"] == "truncated")
+    finally:
+        instance.shutdown()
+
+
+def test_compare_listens_before_opening_the_page(tmp_path):
+    from edsl.humanize_local.compare import walk
+
+    calls = []
+
+    class Page:
+        def on(self, event, handler):
+            calls.append(event)
+
+        def goto(self, url):
+            calls.append("goto")
+
+        def wait_for_selector(self, *args, **kwargs):
+            raise TimeoutError
+
+    assert walk(Page(), "http://x.test", game_survey(), {}, label="local", shots=tmp_path)["finished"] is False
+    assert calls == ["console", "pageerror", "goto"]
+
+
+def test_browser_compare_fills_dropdowns_and_displayed_options(tmp_path):
+    channel, _ = _browser_or_skip()
+    from edsl import QuestionDropdown
+    from edsl.humanize_local.compare import compare
+    from edsl.humanize_local.server import serve
+
+    survey = Survey([
+        QuestionDropdown(question_name="city", question_text="Where?", question_options=["Oslo", "Lima", "New Lima"]),
+        QuestionMultipleChoice(question_name="again", question_text="Again?",
+                               question_options=["Yes, {{ city.answer }}", "No, not {{ city.answer }}"]),
+    ])
+    runs = [LocalHumanizeRun(survey, output_dir=tmp_path / name) for name in ("here", "there")]
+    servers = [serve(run, open_browser=False) for run in runs]
+    try:
+        report = compare(survey, servers[0].url, servers[1].url, answers={"city": "Lima"}, settle=0.3,
+                         screenshots=tmp_path / "shots", channel=channel, run=runs[0])
+    finally:
+        for server in servers:
+            server.shutdown()
+    assert report["same"], report
+    answers = [run.completed_records()[0]["answers"] for run in runs]
+    assert answers[0] == answers[1] and "Lima" in str(answers[0]["city"]) and "Lima" in answers[0]["again"]
 
 
 def test_compare_preview_url_and_answers():

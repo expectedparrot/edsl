@@ -972,7 +972,7 @@ def register(humanize: click.Group) -> None:
             try:
                 report = compare(run.survey, server.url, hosted_url, answers=answers,
                                  screenshots=folder / "screenshots",
-                                 reads_state=set(run.survey._state_reads))
+                                 reads_state=set(run.survey._state_reads), run=run)
             except CheckUnavailable as exc:
                 error("CHECK_UNAVAILABLE", str(exc), exit_code=EXIT_ERROR)
             finally:

@@ -68,8 +68,15 @@ def _option_codes(question) -> list | None:
 
 
 def simulated_answer(question):
-    """EDSL's simulated answer, with codes changed to the options a respondent would pick."""
+    """EDSL's simulated answer, in the form the respondent page submits it."""
     answer = question._simulate_answer()["answer"]
+    if question.question_type == "budget":
+        return [{str(option): amount} for option, amount in zip(question.question_options, answer)]
+    if question.question_type == "rank":
+        options = question.question_options
+        if question.use_code and not all(isinstance(option, str) for option in options):
+            answer = [options[index] for index in answer]  # simulated as positions
+        return {str(option): rank for rank, option in enumerate(answer, 1)}
     codes = _option_codes(question)
     if codes is None:
         return answer
@@ -502,6 +509,11 @@ class LocalHumanizeRun:
                 },
             )
             return data
+
+    def rendered_question(self, response_uuid: str):
+        """The question this respondent is on, with earlier answers filled in."""
+        with self._lock:
+            return self._response(response_uuid).rendered
 
     def _renderer_question(self, response: Response, question) -> dict:
         item = response.rendered.to_dict(add_edsl_version=False)

@@ -188,8 +188,7 @@ class Watcher:
                 elif kind == "survey":
                     note["error"] = "The survey file changed. Restart serve-local to use it."
                 self.notes.append(note)
-            if changed:
-                self.version += 1
+                self.version += 1  # one per note: the page shows as many as the version grew
             return {"version": self.version, "changed": self.notes[-10:]}
 
 
