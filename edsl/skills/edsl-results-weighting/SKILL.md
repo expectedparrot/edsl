@@ -30,6 +30,16 @@ ep results rake respondents.csv --targets targets.csv --id-field respondent_id -
 
 Use qualified variables such as `agent.region` with Results and plain CSV headers with CSV input. Both target files use `variable,category,target_share` columns with positive shares summing to one per variable. Holdout variables are checked after fitting. Inspect `data.holdout` for remaining errors in percentage points. A new weighted Results file stores `metadata.bounded_weight` and `metadata.unbounded_weight`. The optional mean from `weights` excludes missing outcomes and reports its own weight sum and effective sample size.
 
+Python targets use the original category values. Numeric `1` and `1.0` match each other. Text `"1"` and boolean `True` each form a separate group. For saved Results, the CLI reads target and holdout CSV categories using the observed type of each variable. For a mixed variable, add a `category_type` column and specify `text`, `number` or `boolean` (true/false) on each of its rows. For example, these two targets allocate different shares to numeric and text answers.
+
+```csv
+variable,category,target_share,category_type
+answer.code,1,0.25,number
+answer.code,1,0.75,text
+```
+
+With CSV respondents, category matching is always textual, so `01` and `1` stay distinct.
+
 Compare the bounded and unbounded fit. Report maximum weight relative to the mean, Kish design effect, effective sample size and the largest target miss before and after bounding. Explain how the cap trades target fit against weight dispersion. The output CSV includes both weight columns.
 
 Use the cap and benchmarks supplied for the study. Omit `--holdout` when there are no independent checks. Omit `--base-weight` to start from equal weights. Raking requires positive starting weights. The weighted summaries accept zeros if total weight is positive.

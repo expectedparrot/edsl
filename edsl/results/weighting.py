@@ -33,28 +33,30 @@ def positive(value, label):
 def calibration_cells(rows, targets, *, require_support=True):
     margins = {}
     for target in targets:
-        name, category = target["variable"], str(scalar_key(target["category"])[1])
-        if not name or name not in rows[0] or not category:
+        name, category = target["variable"], target["category"]
+        key = scalar_key(category)
+        if not name or name not in rows[0]:
             raise ValueError(
                 f"Unknown margin {name!r} or empty target category. Prepare matching columns first."
             )
         groups = margins.setdefault(name, {})
-        if category in groups:
+        if key in groups:
             raise ValueError(f"Duplicate target for {name}={category!r}.")
-        groups[category] = (positive(target["target_share"], "Target share"), [])
+        groups[key] = (positive(target["target_share"], "Target share"), [])
     cells = []
     for name, groups in margins.items():
         total = math.fsum(share for share, _ in groups.values())
         if not math.isclose(total, 1, rel_tol=0, abs_tol=1e-8):
             raise ValueError(f"Target shares for {name} sum to {total:g}, expected 1.")
         for i, row in enumerate(rows):
-            category = str(scalar_key(row.get(name))[1])
-            if category not in groups:
+            category = row.get(name)
+            key = scalar_key(category)
+            if key not in groups:
                 raise ValueError(
                     f"No target for {name}={category!r}. Explicitly handle missing or collapsed categories."
                 )
-            groups[category][1].append(i)
-        for category, (share, indices) in groups.items():
+            groups[key][1].append(i)
+        for (_, category), (share, indices) in groups.items():
             if require_support and not indices:
                 raise ValueError(
                     f"No respondents support {name}={category!r}. Reconsider the margin or pool categories."

@@ -31,6 +31,51 @@ def read_rows(path, required):
         return rows
 
 
+def _csv_category(value, kind):
+    if kind == "text":
+        return value
+    if kind == "boolean" and value.lower() in ("true", "false"):
+        return value.lower() == "true"
+    if kind == "number":
+        # Parse integral labels exactly, including values above 2**53.
+        try:
+            return int(value)
+        except ValueError:
+            return float(value)
+    raise ValueError(
+        f"Invalid category {value!r} for category_type {kind!r}. "
+        "Use text, number or boolean (true/false)."
+    )
+
+
+def _type_results_targets(results, targets):
+    """Decode CSV cells at the boundary, preserving lexical categories like 001."""
+    from edsl.results.analysis_fields import fields
+
+    observed = {t["variable"]: set() for t in targets if not t.get("category_type")}
+    if observed:
+        for row in fields(results, observed):
+            for kinds, value in zip(observed.values(), row):
+                if isinstance(value, bool):
+                    kinds.add("boolean")
+                elif isinstance(value, (int, float)):
+                    kinds.add("number")
+                elif isinstance(value, str):
+                    kinds.add("text")
+    for target in targets:
+        kind = target.get("category_type")
+        if not kind:
+            name = target["variable"]
+            kinds = observed[name]
+            if len(kinds) > 1:
+                raise ValueError(
+                    f"Mixed category types in {name}. Specify category_type "
+                    "(text, number or boolean) for each target of this variable."
+                )
+            kind = next(iter(kinds), "text")
+        target["category"] = _csv_category(target["category"], kind)
+
+
 @click.command("rake")
 @click.argument(
     "respondents", type=click.Path(exists=True, dir_okay=False, path_type=Path)
@@ -69,6 +114,8 @@ def rake(respondents, targets, id_field, base_weight, cap, destination, holdout)
     """Rake one row per respondent in Results or CSV to categorical targets.
 
     For Results, use qualified names in the CSV variable column and --id-field.
+    Mixed-type Results margins need a category_type column (text, number or
+    boolean). With CSV respondents all categories are matched as text.
     """
     from edsl.results.weighting import fit
     from .results_analysis import load_results
@@ -96,7 +143,9 @@ def rake(respondents, targets, id_field, base_weight, cap, destination, holdout)
         else:
             from edsl.results.analysis_fields import fields
 
-            weighted, report = load_results(respondents).rake(margins, **options)
+            results = load_results(respondents)
+            _type_results_targets(results, margins + validation)
+            weighted, report = results.rake(margins, **options)
             weights = fields(
                 weighted,
                 [id_field, "metadata.unbounded_weight", "metadata.bounded_weight"],

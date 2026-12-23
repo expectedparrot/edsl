@@ -237,6 +237,16 @@ ep results rate weighted.ep --weight metadata.bounded_weight --column answer.app
 
 Use `variable,category,target_share` headers in both CSV files. The optional holdout file checks additional variables after fitting. Both `metadata.unbounded_weight` and `metadata.bounded_weight` have mean one. When the cap prevents convergence, the report flags trimming and shows residual errors in percentage points. Compare Kish effective sample size with target fit. The numeric mean excludes missing outcomes and reports its own denominator.
 
+Python targets use the original category values. Numeric `1` and `1.0` match each other. Text `"1"` and boolean `True` each form a separate group. For saved Results, the CLI reads target and holdout CSV categories using the observed type of each variable. For a mixed variable, add a `category_type` column and specify `text`, `number` or `boolean` (true/false) on each of its rows. For example, these two targets allocate different shares to numeric and text answers.
+
+```csv
+variable,category,target_share,category_type
+answer.code,1,0.25,number
+answer.code,1,0.75,text
+```
+
+With CSV respondents, category matching is always textual, so `01` and `1` stay distinct.
+
 ## Human responses and saved work
 
 Human responses can be retrieved through [Humanize](/en/latest/humanize). Keep collection source and study identifiers when comparing human and simulated data. Save full Results objects as well as analysis tables when you need prompts, settings, and cache information later; see [Saving objects](/en/latest/guides/saving_objects).

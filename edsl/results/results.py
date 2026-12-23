@@ -890,7 +890,8 @@ class Results(MarkdownPreviewMixin, MutableSequence, ResultsOperationsMixin, Bas
     ) -> tuple[Results, dict]:
         """Return weighted Results and diagnostics for categorical target margins.
 
-        Each target supplies variable, category and target_share. Holdout
+        Each target supplies variable, category and target_share. Use native
+        categories: 1 matches 1.0, but neither matches True or "1". Holdout
         variables are checked after fitting. Weights have mean one and are
         stored in metadata.unbounded_weight and metadata.bounded_weight.
         """

@@ -378,3 +378,111 @@ def test_score_preserves_key_on_output_conflict(tmp_path):
     out.symlink_to(key)
     invoke("score", path, "--key", key, "-o", out, code=5)
     assert key.read_text() == '{"q":1}'
+
+
+def test_rake_distinguishes_numeric_text_and_boolean_categories():
+    r = sample(*({"x": x} for x in (1, 1.0, "1", True, 0, False)))
+    targets = [
+        dict(variable="answer.x", category=category, target_share=share)
+        for category, share in [
+            (1, 0.2),
+            ("1", 0.3),
+            (True, 0.1),
+            (0, 0.1),
+            (False, 0.3),
+        ]
+    ]
+    weighted, report = r.rake(targets, id_field="agent.name", cap=2)
+    assert [r.metadata["bounded_weight"] for r in weighted] == pytest.approx(
+        [0.6, 0.6, 1.8, 0.6, 0.6, 1.8]
+    )
+    assert [cell["count"] for cell in report["margins"]] == [2, 1, 1, 1, 1]
+    assert [type(cell["category"]) for cell in report["margins"]] == [
+        int,
+        str,
+        bool,
+        int,
+        bool,
+    ]
+    with pytest.raises(ValueError, match="Duplicate target"):
+        r.rake(targets + [dict(targets[0], category=1.0)], id_field="agent.name", cap=2)
+    with pytest.raises(ValueError, match="No target"):
+        sample({"x": "1"}).rake(
+            [dict(targets[0], target_share=1)], id_field="agent.name", cap=2
+        )
+
+
+def test_rake_csv_targets_follow_saved_results_types(tmp_path):
+    r = sample(
+        {"x": 1.0, "flag": False}, {"x": 1, "flag": True}, {"x": 2, "flag": True}
+    )
+    path = save(r, tmp_path / "responses.ep")
+    targets = tmp_path / "targets.csv"
+    targets.write_text(
+        "variable,category,target_share\nanswer.x,1,.5\nanswer.x,2.0,.5\n"
+    )
+    holdout = tmp_path / "checks.csv"
+    holdout.write_text(
+        "variable,category,target_share\nanswer.flag,false,.5\nanswer.flag,true,.5\n"
+    )
+    args = ("rake", path, "--targets", targets, "--id-field", "agent.name", "--cap", 2)
+    report = invoke(*args, "--holdout", holdout)
+    assert [cell["count"] for cell in report["margins"]] == [2, 1]
+    assert report["margins"][0]["category"] == 1
+    assert report["holdout"][0]["category"] is False
+    assert report["holdout"][0]["bounded_share"] == pytest.approx(0.25)
+    targets.write_text(
+        "variable,category,target_share\nanswer.x,1,.5\nanswer.x,1.0,.5\n"
+    )
+    assert "Duplicate target" in invoke(*args, code=5)["message"]
+
+
+def test_rake_mixed_results_need_typed_csv_targets(tmp_path):
+    path = save(sample({"x": 1.0}, {"x": "1"}), tmp_path / "mixed.ep")
+    targets = tmp_path / "targets.csv"
+    args = ("rake", path, "--targets", targets, "--id-field", "agent.name", "--cap", 2)
+    targets.write_text("variable,category,target_share\nanswer.x,1,1\n")
+    assert "category_type" in invoke(*args, code=5)["message"]
+    targets.write_text(
+        "variable,category,target_share,category_type\n"
+        "answer.x,1,.25,number\nanswer.x,1,.75,text\n"
+    )
+    report = invoke(*args)
+    assert [cell["category"] for cell in report["margins"]] == [1, "1"]
+    assert [cell["bounded_share"] for cell in report["margins"]] == pytest.approx(
+        [0.25, 0.75]
+    )
+
+
+def test_rake_csv_keeps_text_codes_distinct(tmp_path):
+    targets = tmp_path / "targets.csv"
+    targets.write_text("variable,category,target_share\ncode,01,.4\ncode,1,.6\n")
+    respondents = tmp_path / "respondents.csv"
+    respondents.write_text("id,code\na,01\nb,1\n")
+    report = invoke(
+        "rake", respondents, "--targets", targets, "--id-field", "id", "--cap", 2
+    )
+    assert [row["category"] for row in report["margins"]] == ["01", "1"]
+
+
+@pytest.mark.parametrize(
+    "category,kind", [("1", "boolean"), ("NaN", "number"), ("no", "typo")]
+)
+def test_rake_invalid_typed_csv_categories(tmp_path, category, kind):
+    path = save(sample({"x": 1}), tmp_path / "responses.ep")
+    targets = tmp_path / "targets.csv"
+    targets.write_text(
+        f"variable,category,target_share,category_type\nanswer.x,{category},1,{kind}\n"
+    )
+    error = invoke(
+        "rake",
+        path,
+        "--targets",
+        targets,
+        "--id-field",
+        "agent.name",
+        "--cap",
+        2,
+        code=5,
+    )
+    assert error["code"] == "VALIDATION_ERROR"
