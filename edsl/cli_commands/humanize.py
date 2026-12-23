@@ -855,6 +855,108 @@ def register(humanize: click.Group) -> None:
             )
 
 
+    @humanize.command("serve-local")
+    @click.argument("survey_path", type=click.Path(exists=True))
+    @click.option("--schema", "schema_path", type=click.Path(exists=True, dir_okay=False), help="Humanize schema JSON, e.g. from 'ep humanize schema create'.")
+    @click.option("--javascript", "javascript_specs", multiple=True, help="QUESTION:HOOK=FILE, e.g. game:question.ready=game.js. Read again for each new respondent, so edits need no restart. Repeat for more questions.")
+    @click.option("--optional", "optional_questions", multiple=True, metavar="QUESTION", help="Let respondents skip this question. Repeat for more.")
+    @click.option("--output", "output_dir", type=click.Path(file_okay=False), default=None, help="Folder for state, responses.jsonl and events.jsonl. Default: <survey>-local next to the survey.")
+    @click.option("--fresh-state", is_flag=True, help="Delete this survey's local shared state before starting.")
+    @click.option("--port", type=click.IntRange(0, 65535), default=0, help="Local port. Default picks a free port.")
+    @click.option("--no-browser", is_flag=True, help="Print the URL without opening a browser.")
+    @click.option("--export-results", is_flag=True, help="Don't serve: build results.ep from the output folder's completed responses and exit.")
+    def humanize_serve_local(survey_path, schema_path, javascript_specs, optional_questions, output_dir, fresh_state, port, no_browser, export_results):
+        """Run a human survey on this computer, with its scripts and shared state.
+
+        Opens the survey in a local browser page that uses Expected Parrot's
+        respondent renderer. question.ready hooks run with ep.log, shared-state
+        reads and writes go to local SQLite files that persist between runs,
+        and responses and events are written as JSON Lines in the same shape
+        'ep humanize events' downloads. A side panel shows events, payload size,
+        shared state and answers as you go. Nothing is sent to Expected Parrot.
+
+        Runway previews don't run scripts; use this to test them before deploying.
+
+        \b
+        Examples:
+          ep humanize serve-local survey.ep --schema humanize.json
+          ep humanize serve-local survey.ep --javascript game:question.ready=game.js --optional comments
+          ep humanize serve-local survey.ep --schema humanize.json --fresh-state --output runs/pilot
+          ep humanize serve-local survey.ep --output runs/pilot --export-results
+
+        On Ctrl-C, completed responses are saved as Results in results.ep in the
+        output folder, with agent.response_uuid and the local shared-state
+        history, so 'ep results' commands (state, event-summary, sql) work on them.
+        """
+        import time
+
+        from edsl.humanize_local.session import LocalHumanizeRun, LocalRunError
+
+        survey = _load_survey_object(survey_path, local=True)
+        schema = _read_json_or_gzip(schema_path) if schema_path else {}
+        if not isinstance(schema, dict):
+            error("VALIDATION_ERROR", "--schema must contain a JSON object.", exit_code=EXIT_VALIDATION)
+        script_files: dict[str, dict[str, str]] = {}
+        for spec in javascript_specs:
+            question, _, rest = spec.partition(":")
+            event, _, file_name = rest.partition("=")
+            if not (question and event and file_name):
+                error("USAGE_ERROR", f"--javascript {spec!r} isn't QUESTION:HOOK=FILE.",
+                      suggestion="For example: --javascript game:question.ready=game.js", exit_code=EXIT_USAGE)
+            if not Path(file_name).is_file():
+                error("FILE_NOT_FOUND", f"No script file {file_name}.", exit_code=EXIT_NOT_FOUND)
+            script_files.setdefault(question, {})[event] = file_name
+        for name in optional_questions:
+            schema.setdefault("questions", {}).setdefault(name, {})["optional"] = True
+        survey_file = Path(survey_path)
+        folder = Path(output_dir) if output_dir else survey_file.with_name(
+            Path(survey_file.name.removesuffix(".gz")).stem + "-local"
+        )
+        try:
+            run = LocalHumanizeRun(survey, schema, output_dir=folder, fresh_state=fresh_state,
+                                   script_files=script_files)
+        except (LocalRunError, ValueError) as exc:
+            error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
+        if export_results:
+            try:
+                output({"results": run.save_results()})
+            except LocalRunError as exc:
+                error("NO_RESPONSES", str(exc),
+                      suggestion="Complete a response with 'ep humanize serve-local' first.", exit_code=EXIT_NOT_FOUND)
+            finally:
+                run.close()
+            return
+        try:
+            from edsl.humanize_local.server import serve
+
+            server = serve(run, port=port, open_browser=not no_browser)
+        except Exception as exc:
+            run.close()
+            error("RENDERER_UNAVAILABLE", f"Could not start the local survey: {exc}",
+                  suggestion="The first run downloads Expected Parrot's respondent renderer; connect once, then it's cached.",
+                  exit_code=EXIT_ERROR)
+        output({"url": server.url, **run.describe(),
+                "stop": "Press Ctrl-C to stop; completed responses are then saved to results.ep."})
+        sys.stdout.flush()  # the command keeps running; callers read the URL now
+        import signal
+
+        def _stop(signum, frame):
+            raise KeyboardInterrupt
+
+        signal.signal(signal.SIGTERM, _stop)  # stop the same way as Ctrl-C
+        try:
+            while True:
+                time.sleep(3600)
+        except KeyboardInterrupt:
+            server.shutdown()
+            try:
+                saved = run.save_results()
+                click.echo(json.dumps({"status": "ok", "data": {"stopped": True, "results": saved}}, indent=2))
+            except LocalRunError:
+                click.echo(json.dumps({"status": "ok", "data": {"stopped": True, "results": None}}, indent=2))
+            finally:
+                run.close()
+
     @humanize.command("preview")
     @click.option("--survey", "survey_path", required=True, type=click.Path(exists=True), help="Survey .ep, JSON, or package directory.")
     @click.option("--schema", "schema_path", default=None, type=click.Path(exists=True), help="Humanize schema JSON.")

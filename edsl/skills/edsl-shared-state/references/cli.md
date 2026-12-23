@@ -1,5 +1,14 @@
 # Shared-state CLI commands
 
+## Taking a human survey locally
+
+`ep humanize serve-local survey.ep --schema humanize.json` serves a human survey
+on this computer the way a respondent sees it, with question scripts, and runs
+its shared-state steps against SQLite files in the output directory. Those files
+persist between runs, so open several respondents to check how they interact.
+`--fresh-state` resets them. Use it to try a leaderboard, quota or market before
+deploying. `ep state explore` (below) walks through state step by step instead.
+
 ## Local state explorer
 
 ```bash
