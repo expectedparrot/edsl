@@ -31,6 +31,17 @@ Replace `interview` with the saved question name.
 
 **Mic dictation vs. voice mode — two different things, both inside the interview.** In a **text** interview the respondent can dictate their messages with an intercom-style mic button instead of typing: it transcribes speech into the composer (speech-to-text) and they can edit the text before sending. It is still a text interview — what gets stored is the written transcript. A **voice** interview (`interview_mode: "voice"`) is a different thing: a spoken call with the AI interviewer. Under `"both"` the respondent chooses, so whoever picks text gets dictation and whoever picks voice gets the call. Dictation belongs to the text interview only; the survey's other questions have no mic button. When a user talks about "voice," clarify which they mean — dictating into the text interview or an actual voice interview.
 
+### Who asks the questions
+
+The default `interview_role` is `"interviewer"`. Choose `"interviewee"` for a participant-led interview in text, voice or both. Put the AI's identity in the question text and its background, perspective and knowledge limits in the guide. The AI greets the participant in character and waits for a question. Give the participant their instructions in `intro_screen.instruction`.
+
+```bash
+ep humanize schema create --survey survey.ep --interview-mode conversation=both --interview-role conversation=interviewee --output web.json
+ep humanize schema validate --survey survey.ep --schema web.json
+```
+
+The equivalent Python setting is `{"questions": {"conversation": {"interview_role": "interviewee"}}}`. Use participant-controlled ending. Interviewer checklists, structured questions and interviewer-gated ending conflict with the participant leading the interview. Transcript labels stay the same in both modes. The AI's messages use `interviewer` and the human's use `respondent`.
+
 ### Intro screen (`intro_screen`)
 
 An intro screen is always shown before the interview starts. By default it displays generic text ("This will be a conversation with an AI agent."). Set `intro_screen` to supply your own body text — a chance to greet the respondent, set expectations, or give consent language. It applies to both text and voice modes (it's a top-level interview field, not inside `text_interview_config` / `voice_interview_config`).

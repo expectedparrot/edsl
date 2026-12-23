@@ -713,6 +713,35 @@ class TestValidateHumanizeSchemaInterview:
         humanize_schema = {"questions": {"q1": {"optional": False}}}
         validate_humanize_schema(survey, humanize_schema)
 
+    @pytest.mark.parametrize(
+        "settings",
+        [
+            {"interview_role": "other"},
+            {
+                "interview_role": "interviewee",
+                "text_interview_config": {"structured_questions": {}},
+            },
+            {
+                "interview_role": "interviewee",
+                "text_interview_config": {
+                    "end_policy": {"control": "interviewer_gated"}
+                },
+            },
+        ],
+    )
+    def test_invalid_interview_role_settings(self, settings):
+        survey = Survey(
+            [
+                QuestionInterview(
+                    question_name="q1",
+                    question_text="You are the COO.",
+                    interview_guide="Answer in character.",
+                )
+            ]
+        )
+        with pytest.raises(HumanizeSchemaValidationError):
+            validate_humanize_schema(survey, {"questions": {"q1": settings}})
+
     def test_interview_mode_invalid_value_raises(self):
         """interview_mode with an unsupported value raises."""
         survey = Survey(

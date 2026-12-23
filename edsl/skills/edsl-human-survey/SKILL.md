@@ -6,6 +6,8 @@ tags: [edsl, reference]
 
 # Create a respondent link
 
+If the researcher wants to email respondents, or to be emailed about responses, follow `ep skills show edsl-human-survey-notifications --reference SKILL.md`.
+
 ```bash
 ep auth status
 ep check

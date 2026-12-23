@@ -17,6 +17,7 @@ survey. Respondents keep the same links.
 |---|---|
 | Optional flags, formats, preselection, time limits, attention checks, submitting indicators, intro screens | `ep humanize schema patch <uuid> --schema schema-patch.json` |
 | `QuestionInterview` settings: interviewer name, checklist, end policy, end message, language, voice (how the AI sounds) | `ep humanize schema set <uuid> --interviewer-name ...` and related interview flags, or use `--schema` for other fields |
+| AI role (asks or answers questions) | `ep humanize schema set <uuid> --interview-role question=interviewee` |
 | `QuestionInterview` mode (text, voice, or both) | `ep humanize schema set <uuid> --interview-mode question=voice` |
 | Progress display, logo | `ep humanize schema patch <uuid> --schema schema-patch.json`; logos can use `ep humanize schema set <uuid> --logo-file ...` |
 | Custom CSS | `ep humanize css patch <uuid> --file custom.css` — see `edsl:edsl-human-survey-css` |
