@@ -13,7 +13,7 @@ Establish what recorded exposure means in your study. Humanize exports can inclu
 For complete exposure lists and numeric ratings, run the bundled audit and read back the CSV. Set the bounds to the study’s valid scale. It counts numeric answers in range, including zero, and writes a blank mean when there are no valid answers. The completion rate is answered divided by exposed and is blank for unexposed items. Choose a fresh output filename for each audit.
 
 ```bash
-ep skills show edsl-results-validation --script scripts/item_completion.py --human > item_completion.py
+ep skills show edsl-results-validation --script scripts/item_completion.py > item_completion.py
 python item_completion.py waves.ep --wave-field wave --item speed --item comfort --item reliability --min-score 0 --max-score 10 --output coverage.csv
 ```
 
