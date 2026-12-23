@@ -1,0 +1,8 @@
+{
+  "games": 48,
+  "trading_decisions": 3072,
+  "exact_logical_match": true,
+  "across_optimization": true,
+  "cli_only_recipe_matches_benchmark_definition": true,
+  "cli_construction_commands": 216
+}

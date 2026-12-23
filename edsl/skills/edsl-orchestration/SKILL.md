@@ -8,6 +8,10 @@ tags: [edsl, orchestration, respondent-workflows]
 
 In `edsl.workflows`, define steps and dependencies with `Workflow` and assign `human`, `llm` or `scripted` executors with an `ExecutionPlan`. Bundle the compiled workflow, state maps, participants and plan in a `WorkflowExperiment`.
 
+For offline deterministic strategies and neural-network players, use `orchestration players set` with `--machine` or `--adapter`. Native machines are embedded data; external implementations are supplied explicitly through `run --players`. See [the player contract and replay guarantees](references/players.md).
+
+Use `orchestration run --backend rust` to compile game-state and machine-player definitions. Add `--iterations N` for isolated repeated runs sharing one worker. Python remains the default. See [execution backends and resume](references/backends.md).
+
 For a handoff, insert `review.answer("note").template` in the next question and set `after=review`. For a branch that may skip, use `.template_or("No revision requested")` and `after_settled=`. Rehearse variable replies with `human()` and local `--responses`. Scripted executors always use embedded answers.
 
 ```bash

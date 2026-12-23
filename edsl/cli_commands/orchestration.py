@@ -158,6 +158,10 @@ def register(app: click.Group) -> None:
 
     register_readiness_command(orchestration_group)
 
+    from .orchestration_players import register_player_commands
+
+    register_player_commands(orchestration_group)
+
     @orchestration_group.command("start")
     @click.option(
         "--file", "file_path", required=True, help="Workflow experiment JSON file."
@@ -445,7 +449,36 @@ def register(app: click.Group) -> None:
         show_default=True,
         help="Workflow instance identifier.",
     )
-    def orchestration_run(file_path, output_dir, responses_path, resume, instance_id):
+    @click.option(
+        "--players",
+        "players_path",
+        type=click.Path(exists=True, dir_okay=False),
+        help="Explicit local adapter bindings JSON. Runs trusted commands; never loaded from the experiment.",
+    )
+    @click.option(
+        "--backend",
+        type=click.Choice(["python", "rust"]),
+        default="python",
+        show_default=True,
+        help="Machine execution engine; Rust requires Cargo. SQLite persistence is unchanged.",
+    )
+    @click.option(
+        "--iterations",
+        type=click.IntRange(min=1),
+        default=1,
+        show_default=True,
+        help="Independent games sharing one prepared engine. More than one requires a new output directory.",
+    )
+    def orchestration_run(
+        file_path,
+        output_dir,
+        responses_path,
+        resume,
+        instance_id,
+        players_path,
+        backend,
+        iterations,
+    ):
         """Run or resume an experiment; configured LLM executors may call providers."""
         experiment = _load_experiment(file_path)
         responses = None
@@ -460,11 +493,59 @@ def register(app: click.Group) -> None:
                     exit_code=EXIT_USAGE,
                 )
         try:
+            from edsl.workflows.players import load_player_bindings
+
+            if players_path and responses_path:
+                raise ValueError(
+                    "Use --players for execution or --responses for replay, not both"
+                )
+            players = load_player_bindings(players_path) if players_path else {}
+            warnings = []
+            ignored = []
+            if responses:
+                scripted = {
+                    agent.name
+                    for agent in experiment.agents
+                    if experiment.execution_plan.resolve(agent.traits).kind
+                    == "scripted"
+                }
+                ignored = sorted({row["participant"] for row in responses} & scripted)
+                if ignored:
+                    warnings.append(
+                        "These participants use the scripted answers in the definition, even when "
+                        "--responses supplies their answers. To rehearse different answers, bind "
+                        "these participants to human() and supply --responses."
+                    )
+            if iterations > 1:
+                if resume:
+                    raise ValueError(
+                        "Resume an individual run-NNNN directory with --iterations 1"
+                    )
+                result = experiment.run_many(
+                    output_dir,
+                    iterations=iterations,
+                    backend=backend,
+                    responses=responses,
+                    players=players,
+                    instance_id=instance_id,
+                )
+                output(
+                    {
+                        "simulation": result,
+                        "output_dir": str(output_dir),
+                        "simulation_file": str(Path(output_dir) / "simulation.json"),
+                        "scripted_replay_participants": ignored,
+                    },
+                    warnings=warnings,
+                )
+                return
             result = experiment.run(
                 output_dir,
                 responses=responses,
+                players=players,
                 resume=resume,
                 instance_id=instance_id,
+                backend=backend,
             )
             completion_path = Path(output_dir) / "completion.json"
             completion_path.write_text(json.dumps(result, indent=2) + "\n")
@@ -476,24 +557,17 @@ def register(app: click.Group) -> None:
                 "run": result,
                 "output_dir": str(output_dir),
                 "completion_file": str(completion_path),
+                "execution_backend_file": str(
+                    Path(output_dir) / "execution-backend.json"
+                ),
+                "player_decisions_file": str(
+                    Path(output_dir) / "player-decisions.jsonl"
+                ),
+                "replay_responses_file": str(Path(output_dir) / "responses.json"),
                 "check_item_command": shlex.join(check_command),
             }
-            warnings = []
-            if responses:
-                scripted = {
-                    agent.name
-                    for agent in experiment.agents
-                    if experiment.execution_plan.resolve(agent.traits).kind
-                    == "scripted"
-                }
-                ignored = sorted({row["participant"] for row in responses} & scripted)
-                if ignored:
-                    data["scripted_replay_participants"] = ignored
-                    warnings.append(
-                        "These participants use the scripted answers in the definition, even when "
-                        "--responses supplies their answers. To rehearse different answers, bind "
-                        "these participants to human() and supply --responses."
-                    )
+            if ignored:
+                data["scripted_replay_participants"] = ignored
             output(data, warnings=warnings)
         except Exception as exc:
             error(

@@ -71,6 +71,10 @@ def read_commands(path, bindings=None):
                 and argv[2] != "batch"
             )
             or (
+                len(argv) >= 3
+                and argv[:3] == ["orchestration", "players", "set"]
+            )
+            or (
                 len(argv) >= 2
                 and argv[0] == "orchestration"
                 and argv[1] in {"validate", "explain", "context", "add-readiness"}
