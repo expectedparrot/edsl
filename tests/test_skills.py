@@ -566,3 +566,34 @@ def test_copy_conflict_preserves_installed_links(tmp_path):
     assert json.loads(result.output)["error"]["code"] == "SKILL_CONFLICT"
     for name in ("edsl-harness", "edsl-surveys"):
         assert (tmp_path / name).readlink() == SKILLS_ROOT / name
+
+
+def test_top_level_guide_defaults_to_the_router():
+    import edsl.__main__ as cli_module
+
+    runner = CliRunner()
+    top = runner.invoke(cli_module.app, ["guide"])
+    nested = runner.invoke(skills_command, ["guide", "expectedparrot"])
+
+    assert top.exit_code == 0, top.output
+    assert json.loads(top.output) == json.loads(nested.output)
+    assert json.loads(top.output)["data"]["name"] == "expectedparrot"
+
+
+def test_top_level_guide_accepts_a_name_and_human_output():
+    import edsl.__main__ as cli_module
+
+    runner = CliRunner()
+    named = json.loads(runner.invoke(cli_module.app, ["guide", "edsl-shared-state"]).output)
+    human = runner.invoke(cli_module.app, ["guide", "--human"])
+
+    assert named["data"]["name"] == "edsl-shared-state"
+    assert human.exit_code == 0
+    assert human.output.startswith("---\nname: expectedparrot")
+
+
+def test_top_level_index_lists_guide():
+    import edsl.__main__ as cli_module
+
+    index = json.loads(CliRunner().invoke(cli_module.app, []).output)
+    assert "guide" in index["data"]["commands"]
