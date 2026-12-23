@@ -32,7 +32,7 @@ Each Markdown file is a complete playbook that can be read directly or published
 ### Make decisions under uncertainty
 
 - [Compare explanations against diagnostic evidence](playbooks/competing-hypotheses.md)
-- [Premortem · What went wrong?](playbooks/premortem.md)
+- [Conduct a premortem](playbooks/premortem.md)
 - [Investigate a problem with a fishbone diagram](playbooks/root-cause-analysis.md)
 - [Stress-test a decision across plausible futures](playbooks/strategic-scenarios.md)
 - [Forecast a resolvable event](playbooks/event-forecast.md)
