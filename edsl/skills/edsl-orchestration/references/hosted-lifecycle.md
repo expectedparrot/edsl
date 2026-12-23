@@ -14,6 +14,22 @@ ep orchestration hosted export RUN_UUID --output completed-run.json
 Each command returns the normal JSON envelope. Check `status` and `warnings`.
 Add `--url http://localhost:8000` to **each** command for a development host.
 Publication accepts an optional `--presentation presentation.json`.
+For example, build an asset market and its browser desk entirely with CLI commands:
+
+```sh
+ep orchestration templates build continuous-asset-market \
+  --set rounds=1 --set action_limit=3 --set period_seconds=120 --output market.json
+ep orchestration market-presentation --file market.json --output presentation.json
+ep orchestration hosted publish --file market.json --presentation presentation.json \
+  --output deployment.json --url http://localhost:8000
+ep orchestration hosted launch DEPLOYMENT_UUID --output run.json --url http://localhost:8000
+```
+
+Use the deployment ID in the publish receipt. This example creates four human
+seats; the private links are in `run.json` under `run.participant_links`. The host
+uses EDSL's order book, account and trade-confirmation renderer with the same
+recorded workflow actions. Tutorial admission is not yet supported on the host.
+
 The launch file retains private human links; stdout reports their count and the
 file path. Retry launch using the same output file: the run UUID is saved before
 the request. If the server created a run but its initial response was lost, its
