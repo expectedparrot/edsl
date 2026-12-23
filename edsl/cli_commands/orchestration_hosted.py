@@ -124,15 +124,26 @@ def register_hosted_commands(group):
     @hosted.command("validate")
     @click.option("--file", "file_path", required=True, type=click.Path(exists=True))
     @click.option("--presentation", type=click.Path(exists=True))
+    @click.option(
+        "--practice-deployment",
+        type=click.UUID,
+        help="Check the required tutorial and combined assignment limits before launch.",
+    )
     @server_option
     @guarded
-    def validate(file_path, presentation, url):
+    def validate(file_path, presentation, url, practice_deployment):
         """Check host compatibility without publishing or starting a run."""
         from .orchestration import _load_experiment
 
         definition = _load_experiment(file_path).to_dict()
         report = HostedClient(url).validate(
-            definition, read_json_file(presentation) if presentation else None
+            definition,
+            read_json_file(presentation) if presentation else None,
+            **(
+                {"practice_deployment_id": str(practice_deployment)}
+                if practice_deployment
+                else {}
+            ),
         )
         if not report["valid"]:
             error(

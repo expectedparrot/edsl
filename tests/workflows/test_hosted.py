@@ -611,3 +611,74 @@ def test_practice_launch_keeps_policy_across_lost_ack_and_rejects_downgrade(
         assert "different practice" in rejected.output
     assert len(calls) == 2
     assert path.stat().st_mode & 0o077 == 0
+
+
+@pytest.mark.parametrize(
+    "change", [None, "missing", "wrong_id", "count", "boolean", "limit"]
+)
+def test_practice_preflight_verifies_report_and_preserves_read_only_cli(
+    tmp_path, monkeypatch, change
+):
+    from edsl.workflows.templates import load_template
+
+    source = tmp_path / "experiment.json"
+    experiment = load_template("battle-of-sexes").expand({"rounds": 1})
+    experiment.save(source)
+    practice = str(uuid4())
+    report = {
+        "type": "hosted_experiment_validation",
+        "version": 1,
+        "valid": True,
+        "counts": {"participants": 2, "steps": 2, "work_items_upper_bound": 4},
+        "limits": {"participants": 32, "steps": 200, "work_items_upper_bound": 2000},
+        "errors": [],
+        "admission": {
+            "policy": "all_humans_complete_practice",
+            "practice_deployment_id": practice,
+            "practice_runs": 2,
+            "participants_per_practice": 4,
+            "steps_per_practice": 13,
+            "items_per_practice": 13,
+            "total_practice_items": 26,
+            "practice_item_limit": 2000,
+        },
+    }
+    if change == "missing":
+        del report["admission"]
+    elif change == "wrong_id":
+        report["admission"]["practice_deployment_id"] = str(uuid4())
+    elif change == "count":
+        report["admission"]["total_practice_items"] = 25
+    elif change == "boolean":
+        report["admission"]["practice_runs"] = True
+    elif change == "limit":
+        report["admission"]["practice_item_limit"] = 20
+    client = HostedClient.__new__(HostedClient)
+
+    def request(method, path, payload):
+        assert (method, path) == ("POST", "experiments/validate")
+        assert payload["practice_deployment_id"] == practice
+        assert payload["definition"] == experiment.to_dict()
+        return report
+
+    monkeypatch.setattr(client, "request", request)
+    monkeypatch.setattr(cli, "HostedClient", lambda url: client)
+    response = CliRunner().invoke(
+        app,
+        [
+            "orchestration",
+            "hosted",
+            "validate",
+            "--file",
+            str(source),
+            "--practice-deployment",
+            practice,
+        ],
+    )
+    assert response.exit_code == (6 if change else 0), response.output
+    envelope = json.loads(response.output)
+    if change:
+        assert "invalid practice admission report" in envelope["error"]["message"]
+    else:
+        assert envelope["data"]["admission"] == report["admission"]
+    assert list(tmp_path.iterdir()) == [source]

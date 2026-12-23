@@ -77,12 +77,11 @@ class HostedClient:
             {"definition": definition, "presentation": presentation},
         )
 
-    def validate(self, definition, presentation=None):
-        report = self.request(
-            "POST",
-            "experiments/validate",
-            {"definition": definition, "presentation": presentation},
-        )
+    def validate(self, definition, presentation=None, *, practice_deployment_id=None):
+        body = {"definition": definition, "presentation": presentation}
+        if practice_deployment_id is not None:
+            body["practice_deployment_id"] = identifier(practice_deployment_id)
+        report = self.request("POST", "experiments/validate", body)
         if (
             report.get("type") != "hosted_experiment_validation"
             or report.get("version") != 1
@@ -109,6 +108,29 @@ class HostedClient:
             )
         ):
             raise HostedError("Coopr returned an invalid validation report")
+        if practice_deployment_id is not None and report["valid"]:
+            admission = report.get("admission")
+            if (
+                not isinstance(admission, dict)
+                or admission.get("policy") != "all_humans_complete_practice"
+                or admission.get("practice_deployment_id")
+                != identifier(practice_deployment_id)
+                or any(
+                    type(admission.get(key)) is not int or admission[key] <= 0
+                    for key in (
+                        "practice_runs",
+                        "participants_per_practice",
+                        "steps_per_practice",
+                        "items_per_practice",
+                        "total_practice_items",
+                        "practice_item_limit",
+                    )
+                )
+                or admission["total_practice_items"]
+                != admission["practice_runs"] * admission["items_per_practice"]
+                or admission["total_practice_items"] > admission["practice_item_limit"]
+            ):
+                raise HostedError("Coopr returned an invalid practice admission report")
         return report
 
     def launch(self, deployment_id, run_id, *, practice_deployment_id=None):

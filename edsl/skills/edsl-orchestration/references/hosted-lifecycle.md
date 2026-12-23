@@ -326,9 +326,16 @@ declares the practice renderer. A replacement participant link preserves it.
 To make completion a prerequisite for a main run:
 
 ```sh
+ep orchestration hosted validate --file experiment.json \
+  --practice-deployment PRACTICE_DEPLOYMENT_UUID
 ep orchestration hosted launch MAIN_DEPLOYMENT_UUID \
   --practice-deployment PRACTICE_DEPLOYMENT_UUID --output session.json
 ```
+
+Preflight checks the owned tutorial and reports private-run count, assignments
+per practice run, their combined total and the 2,000-item limit. It creates no
+runs or participant links. Invalid tutorial types or excess assignments return
+validation errors; a missing or inaccessible tutorial returns not found.
 
 Both published definitions must belong to the same owner. Coopr creates a private
 practice run for each human, reached through their main-game link. The main game
