@@ -88,8 +88,9 @@ ep orchestration hosted results --file run.json --step 'STEP_PATTERN' --output c
 ```
 
 Replace `STEP_PATTERN` with a step name or quoted glob from the protocol diagram.
-The Results retain all selected assignments and label human, worker, timeout and
-unanswered sources. Filter explicitly when counting participant choices.
+The Results retain all selected assignments and label human, worker, scripted,
+timeout and unanswered sources. Fixed scripted replies and timeout defaults are
+not participant choices; filter explicitly when counting choices.
 
 This is a snapshot and may describe an unfinished run. No model calls are made
 to produce this index or walkthrough. This FileTree is an evidence

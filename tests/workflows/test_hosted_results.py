@@ -352,3 +352,97 @@ def test_inconsistent_selected_evidence_is_rejected(record, change):
     recount(record)
     with pytest.raises(ValueError):
         run_results(record, ["*-choose"])
+
+
+def scripted_record():
+    """One human and one literal partner; no external executions."""
+    from edsl.workflows import WorkflowExperiment
+
+    data = load_template("battle-of-sexes").expand({"rounds": 1}).to_dict()
+    data["workflow"]["steps"] = data["workflow"]["steps"][:1]
+    data["execution_plan"]["bindings"] = [
+        {
+            "selector": {"traits": {"position": position}},
+            "executor": {"kind": "human", "options": {}}
+            if position == 1
+            else {"kind": "scripted", "options": {"answers": {"action": "Football"}}},
+        }
+        for position in (1, 2)
+    ]
+    experiment = WorkflowExperiment.from_dict(data)
+    run_id = str(uuid4())
+    record = {
+        "type": "hosted_experiment_run",
+        "version": 1,
+        "id": run_id,
+        "status": "running",
+        "definition": data,
+        "definition_hash": definition_fingerprint(data),
+        "items": [],
+        "events": [],
+        "executions": [],
+    }
+    for agent in experiment.agents:
+        executor = experiment.execution_plan.resolve(agent.traits).to_dict()
+        script = executor["kind"] == "scripted"
+        record["items"].append(
+            {
+                "id": str(uuid4()),
+                "instance_id": run_id,
+                "step_name": experiment.workflow.steps[0].name,
+                "participant_id": agent.name,
+                "executor": executor,
+                "status": "completed" if script else "in_progress",
+                "answers": {"action": "Football"} if script else None,
+                "rendered": {"survey": experiment.workflow.steps[0].survey.to_dict()},
+                "expiry_action": None,
+            }
+        )
+    recount(record)
+    return record
+
+
+def test_scripted_projection_is_distinct_from_humans_models_and_timeouts():
+    record = scripted_record()
+    results, receipt = run_results(record, ["*"])
+    row = results[1]
+    assert receipt["response_sources"] == {"unanswered": 1, "scripted": 1}
+    assert row.scenario["hosted_response_source"] == "scripted"
+    assert row.scenario["hosted_model_placeholder"] is True
+    assert row.answer == {"action": "Football"}
+    assert row["prompt"] == {}
+    assert (
+        row["raw_model_response"]["action_response_metadata"]["provider_calls_attempted"]
+        == 0
+    )
+    assert (
+        row["metadata"]["hosted_experiment"]["model_basis"]
+        == "scripted_executor_placeholder"
+    )
+    record["items"][1].update(
+        response_source="timeout", expiry_action="answer", answers={"action": "Opera"}
+    )
+    results, receipt = run_results(record, ["*"])
+    assert receipt["response_sources"] == {"unanswered": 1, "timeout": 1}
+    assert results[1].answer == {"action": "Opera"}
+
+
+@pytest.mark.parametrize("change", ["answers", "form", "model_execution"])
+def test_scripted_projection_rejects_conflicting_evidence(change):
+    record = scripted_record()
+    item = record["items"][1]
+    if change == "answers":
+        item["answers"]["action"] = "Opera"
+    elif change == "form":
+        item["rendered"] = None
+    else:
+        record["executions"].append(
+            {
+                "id": str(uuid4()),
+                "run_id": record["id"],
+                "work_item_id": item["id"],
+                "receipt": {"accepted": False},
+            }
+        )
+    with pytest.raises(ValueError, match="Scripted"):
+        run_results(record, ["*"])

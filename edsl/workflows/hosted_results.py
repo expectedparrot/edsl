@@ -110,7 +110,7 @@ def run_results(record, patterns):
                 "Work item differs from the saved run or executor assignment"
             )
         kind = executor["kind"]
-        if kind not in {"human", "llm"}:
+        if kind not in {"human", "llm", "scripted"}:
             raise ValueError(f"Unsupported hosted executor {kind!r}")
         answers = item["answers"]
         if (answers is not None) != (item["status"] == "completed"):
@@ -128,6 +128,10 @@ def run_results(record, patterns):
         sources[source] += 1
 
         related = executions[item["id"]]
+        if kind == "scripted" and (set(executor["options"]) != {"answers"} or related):
+            raise ValueError(
+                "Scripted seats require literal answers and no model executions"
+            )
         accepted = [
             e for e in related if (e.get("receipt") or {}).get("accepted") is True
         ]
@@ -150,6 +154,13 @@ def run_results(record, patterns):
         if _signature(survey) != signature:
             raise ValueError(
                 "Frozen question names/types differ from the selected step"
+            )
+        if source == "scripted" and (
+            frozen is None
+            or validate_answers(survey, executor["options"]["answers"]) != answers
+        ):
+            raise ValueError(
+                "Scripted answers differ from their frozen literal assignment"
             )
         attributes = survey.question_to_attributes()
         if frozen is None:
@@ -199,7 +210,7 @@ def run_results(record, patterns):
                     if item["status"] == "failed"
                     else {}
                 ),
-                **({"provider_calls_attempted": 0} if kind == "human" else {}),
+                **({"provider_calls_attempted": 0} if kind != "llm" else {}),
             }
             # A frozen form is not proof that a person viewed it. Exposure stays
             # unknown; the original observations are retained below for analysis.
@@ -208,7 +219,7 @@ def run_results(record, patterns):
         options = executor["options"]
         model = (
             Model("test")
-            if kind == "human"
+            if kind != "llm"
             else Model(
                 options["model"],
                 service_name=options["service"],
@@ -227,7 +238,7 @@ def run_results(record, patterns):
                         "hosted_status": item["status"],
                         "hosted_executor_kind": kind,
                         "hosted_response_source": source,
-                        "hosted_model_placeholder": kind == "human",
+                        "hosted_model_placeholder": kind != "llm",
                         "hosted_form_frozen": frozen is not None,
                         "hosted_execution_id": execution["id"] if execution else None,
                         "hosted_evidence_source": (
@@ -252,6 +263,8 @@ def run_results(record, patterns):
                         "deployment_id": record.get("deployment_id"),
                         "model_basis": "human_import_placeholder"
                         if kind == "human"
+                        else "scripted_executor_placeholder"
+                        if kind == "scripted"
                         else "executor_configuration",
                         "work_item": deepcopy(item),
                         "executions": deepcopy(related),

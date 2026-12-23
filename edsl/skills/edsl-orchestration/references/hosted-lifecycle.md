@@ -103,16 +103,21 @@ accepted answers. Filter explicitly to count participant or worker choices:
 | --- | --- |
 | `hosted_run_id`, `hosted_work_item_id`, `hosted_step` | Stable identifiers for joining to the full export. |
 | `hosted_status`, `hosted_run_status` | Item and run status at the saved snapshot. |
-| `hosted_response_source` | `human`: accepted participant submission; `llm`: accepted worker submission; `timeout`: default; `unanswered`: no accepted answer. |
-| `hosted_executor_kind` | The assigned human or LLM executor. |
+| `hosted_response_source` | `human`: accepted participant submission; `llm`: accepted worker submission; `scripted`: declared fixed answer; `timeout`: default; `unanswered`: no accepted answer. |
+| `hosted_executor_kind` | The assigned human, LLM, or scripted executor. |
 | `hosted_evidence_source` | Accepted worker evidence label, such as `scripted_test`, `owner_worker` or `coopr_worker`; null otherwise. |
-| `hosted_model_placeholder` | True for the existing human-import convention, which uses the test model in Results' required model slot. |
+| `hosted_model_placeholder` | True for human and scripted rows, which use a test-model placeholder in Results' required model slot. Their metadata distinguishes the two kinds; neither represents a provider call. |
 | `hosted_form_frozen`, `hosted_execution_id` | Whether a frozen form is available, and the accepted worker execution, if any. |
 
 Model fields for LLM seats describe the saved executor configuration, not a
 provider-call count or a reconstruction of unrecorded generation defaults. Use
 the source columns rather than the model name alone to identify who answered.
 Iteration is zero; repeated rounds are distinct work items identified by step.
+
+Scripted rows record zero provider calls and retain their literal executor
+configuration. Projection checks accepted scripted answers against their frozen
+form and declared answers, and rejects model executions attached to a scripted
+seat. Timeout defaults for a scripted seat remain labeled `timeout`.
 
 Accepted worker prompts come from the accepted execution; late or failed replies
 never replace them. `metadata.hosted_experiment` preserves the original work item
@@ -299,6 +304,29 @@ Exports distinguish owner-submitted evidence from server-collected
 Test-service results are explicitly labelled `scripted_test`.
 The JSON export is not a Results object. Use `.ep` output to retain it in a
 FileTree with the protocol walkthrough and index.
+
+## Standalone guided practice
+
+The compatible Coopr host can run the existing tutorial definition directly:
+
+```sh
+ep orchestration tutorial asset-market --output practice.json
+ep orchestration hosted validate --file practice.json
+ep orchestration hosted publish --file practice.json --output practice-deployment.json
+ep orchestration hosted launch PRACTICE_DEPLOYMENT_UUID --output learner-01.json
+```
+
+Launch a separate run for each learner. Each gets a private guided-practice link,
+isolated balances and state, checked answers, and durable progress. The example's
+partners use declared literal answers, so it creates no model jobs. The normal
+export/review commands preserve practice evidence and label scripted actions.
+Do not attach a separate market/matrix presentation: the definition already
+declares the practice renderer. A replacement participant link preserves it.
+
+This currently hosts practice as its own run. A configured `--return-url` is an
+optional link shown after completion; it is not a server-enforced prerequisite
+for another game. Automatic per-seat tutorial assignment and admission to a
+linked main experiment still need their own hosted lifecycle.
 
 ## Audited operator recovery
 
