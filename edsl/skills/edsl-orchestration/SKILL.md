@@ -23,6 +23,8 @@ launches fixed-seat runs, exports records, and claims frozen LLM interviews as
 Jobs packages. Use `hosted work RUN_UUID --output worker --execute` to drive
 LLM seats with remote job receipts and lease renewal, or run individual Jobs
 with `ep run` and submit their Results using `hosted submit`.
+Use `hosted jobs` for paginated cost/acceptance evidence. Use `hosted links` and
+`hosted replace-link` to recover a human seat with a guarded, private receipt.
 Read the [hosted lifecycle](references/hosted-lifecycle.md) before
 execution; claims expire and model work uses the active inference environment.
 

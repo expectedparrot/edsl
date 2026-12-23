@@ -46,7 +46,7 @@ recorded workflow actions. Tutorial admission is not yet supported on the host.
 The launch file retains private human links; stdout reports their count and the
 file path. Retry launch using the same output file: the run UUID is saved before
 the request. If the server created a run but its initial response was lost, its
-tokens cannot be recovered; use the owner's seat-link API to rotate them.
+tokens cannot be recovered; use `hosted replace-link` to replace them.
 
 ## Recover a human participant link
 
