@@ -14,6 +14,8 @@ ep results outcomes responses.ep --question choice --column scenario.visit
 
 Use the planned iteration count. Coverage checks the joint agent, scenario, model and iteration. A duplicate can mask a missing assignment in the total count. `outcomes` distinguishes skips, failures and missing evidence using saved task and validation records.
 
+For comparisons with reviewed labels and inter-rater agreement use `edsl:edsl-results-classification`. Inspect missing and unmatched counts before interpreting accuracy or kappa. For checks against held-out margins use `edsl:edsl-results-weighting`.
+
 ## Exposure and denominators
 
 - `ep results exposure responses.ep --question shade --question lights` distinguishes presentation from completion order. Concurrent model answers can finish out of order. Keep ties and missing evidence explicit.

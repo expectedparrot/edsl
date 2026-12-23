@@ -401,6 +401,11 @@ def register(results_group: click.Group) -> None:
 
     results_group.add_command(results_rate)
 
+    from .results_analysis import agreement, classification, score, weights
+
+    for command in (agreement, classification, score, weights):
+        results_group.add_command(command)
+
     from .results_outcomes import outcomes
 
     results_group.add_command(outcomes)

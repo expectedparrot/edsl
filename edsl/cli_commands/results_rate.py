@@ -8,6 +8,7 @@ from pathlib import Path
 
 import click
 from edsl.results.exposure_order import recorded_menu
+from edsl.results.weighting import weight_value
 from edsl._persona_aliases import stored_column_name
 
 from edsl.cli_shared import (
@@ -25,17 +26,12 @@ _CHOICE_TYPES = {"multiple_choice", "checkbox", "yes_no", "likert_five", "linear
 
 def _response_weight(raw, column, row_number):
     try:
-        if raw is None or isinstance(raw, bool):
-            raise ValueError
-        weight = float(raw)
-        if not isfinite(weight) or weight < 0:
-            raise ValueError
-    except (ValueError, TypeError, OverflowError):
+        return weight_value(raw)
+    except ValueError:
         raise ValueError(
             f"Invalid weight in {column} on filtered result row {row_number}. "
             "Every row in the percentage denominator needs a finite, nonnegative numeric weight."
         ) from None
-    return weight
 
 
 def _survey_options(results, column):

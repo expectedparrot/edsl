@@ -970,8 +970,9 @@ class Result(Base, UserDict):
         incorrect, and missing answers.
 
         The answer key can contain either single values or lists of acceptable values.
-        If a list is provided, the answer is considered correct if it matches any
-        value in the list.
+        A list gives alternative single answers. Use {"checkbox": [...]} for a
+        set of required selections. Partial credit counts as incorrect here.
+        Use Results.score for point totals and per-item details.
 
         Args:
             answer_key: A dictionary mapping question names to expected answers.
@@ -996,20 +997,13 @@ class Result(Base, UserDict):
             >>> result.score_with_answer_key(answer_key)
             {'correct': 2, 'incorrect': 0, 'missing': 0}
         """
-        final_scores = {"correct": 0, "incorrect": 0, "missing": 0}
-        for question_name, answer in self.answer.items():
-            if question_name in answer_key:
-                if (
-                    answer == answer_key[question_name]
-                    or answer in answer_key[question_name]
-                ):
-                    final_scores["correct"] += 1
-                else:
-                    final_scores["incorrect"] += 1
-            else:
-                final_scores["missing"] += 1
+        from .scoring import compile_key, grade_row
 
-        return final_scores
+        counts = {"correct": 0, "incorrect": 0, "missing": 0}
+        for item in grade_row(self.answer, compile_key(answer_key)).values():
+            status = item["status"]
+            counts["incorrect" if status == "partial" else status] += 1
+        return counts
 
     def score(self, scoring_function: Callable) -> Union[int, float]:
         """Score the result using a passed-in scoring function.
