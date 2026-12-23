@@ -50,7 +50,8 @@ def _skills() -> list[dict]:
         metadata = match.group(1) if match else ""
         name_match = re.search(r"^name:\s*(\S+)\s*$", metadata, re.M)
         description_match = re.search(r"^description:\s*(.+)$", metadata, re.M)
-        tags_match = re.search(r"^tags:\s*\[([^]]*)\]\s*$", metadata, re.M)
+        # Accept native top-level tags and tags nested under Agent Skills metadata.
+        tags_match = re.search(r"^[ \t]*tags:\s*\[([^]]*)\]\s*$", metadata, re.M)
         name = name_match.group(1) if name_match else path.parent.name
         description = description_match.group(1).strip().strip("'\"") if description_match else ""
         tags = [tag.strip().strip("'\"") for tag in tags_match.group(1).split(",")] if tags_match else []

@@ -1,6 +1,6 @@
 ---
 name: edsl-results
-description: Inspect, summarize, and export saved EDSL Results, including response counts, rating distributions, and feedback themes.
+description: Inspect, summarize, and export saved EDSL Results, including response counts, rating distributions and feedback themes.
 tags: [edsl, results, analysis]
 ---
 
@@ -22,12 +22,8 @@ With `ep results select`, repeat `--column` for aligned fields. `--limit` restri
 
 `ep validate --file results.ep` checks deserialization and reports row count and question names.
 
-## Rake survey weights
+## Analyze saved responses
 
-Prepare one respondent row per ID, with the base weight and a categorical column for each target margin. Create joint categories explicitly. Document missing-value assignments and any pooling of sparse groups, and aggregate their target shares consistently.
-
-```bash
-ep results rake respondents.csv --targets targets.csv --id-field respondent_id --base-weight base_weight --cap 4 -o candidates.csv
-```
-
-Targets have `variable,category,target_share` columns. Choose a cap for the study and compare it with the unbounded fit. Inspect each margin’s unweighted, target and final shares. Report maximum weight relative to the mean, Kish design effect, effective sample size and the largest target miss before and after bounding. Explain how the choice trades target fit against variance. When the cap conflicts with a target, the CLI reports the discrepancy. The output CSV contains both weight columns so the analysis can select its policy explicitly.
+- To grade answers with a key or sum recorded rubric points, use `edsl:edsl-results-scoring`.
+- To compare categorical predictions with reference labels or measure agreement among raters, use `edsl:edsl-results-classification`.
+- To rake survey weights, check held-out margins or calculate a weighted mean, use `edsl:edsl-results-weighting`.

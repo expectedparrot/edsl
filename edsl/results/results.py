@@ -821,6 +821,129 @@ class Results(MarkdownPreviewMixin, MutableSequence, ResultsOperationsMixin, Bas
         return self.data[0]
 
     @ensure_ready
+    def score(self, answer_key: dict, *, id_field: str | None = None) -> dict:
+        """Grade recorded answers and return totals, item counts and per-row scores.
+
+        Map question names to exact values, lists of acceptable single answers,
+        or rules such as {"checkbox": ["A", "B"], "points": 3} and
+        {"rubric": {"poor": 0, "good": 2}}. Missing answers earn zero.
+        """
+        from .scoring import score
+
+        return score(self, answer_key, id_field=id_field)
+
+    @ensure_ready
+    def with_scores(
+        self, answer_key: dict, *, id_field: str | None = None
+    ) -> tuple[Results, dict]:
+        """Return a scored copy and its report. The key stays separate from Results."""
+        report = self.score(answer_key, id_field=id_field)
+        rows = report["rows"]
+        scored = self.with_metadata_columns(
+            score=[r["earned"] for r in rows],
+            score_possible=[r["possible"] for r in rows],
+            score_fraction=[r["fraction"] for r in rows],
+            score_items=[r["items"] for r in rows],
+        )
+        return scored, report
+
+    @ensure_ready
+    def classification(
+        self,
+        reference: str,
+        prediction: str,
+        *,
+        against: Results | None = None,
+        on=(),
+        weight: str | None = None,
+    ) -> dict:
+        """Compare categorical predictions with a reference, optionally in another Results.
+
+        Supply qualified columns. For a separate reference, match on unique
+        keys shared by both sources. Weights come from the predictions.
+        """
+        from .metrics import classification
+
+        return classification(
+            self, reference, prediction, against=against, on=on, weight=weight
+        )
+
+    @ensure_ready
+    def agreement(self, columns=(), *, rating=None, rater=None, on=()) -> dict:
+        """Compare categorical rating columns or one rating per item and rater.
+
+        Cohen's kappa uses each observed pair. Fleiss' kappa uses complete items.
+        """
+        from .metrics import agreement
+
+        return agreement(self, columns, rating=rating, rater=rater, on=on)
+
+    @ensure_ready
+    def rake(
+        self,
+        targets,
+        *,
+        id_field: str,
+        cap: float,
+        base_weight: str | None = None,
+        holdout=(),
+    ) -> tuple[Results, dict]:
+        """Return weighted Results and diagnostics for categorical target margins.
+
+        Each target supplies variable, category and target_share. Holdout
+        variables are checked after fitting. Weights have mean one and are
+        stored in metadata.unbounded_weight and metadata.bounded_weight.
+        """
+        from .weighting import rake
+
+        return rake(
+            self,
+            targets,
+            id_field=id_field,
+            cap=cap,
+            base_weight=base_weight,
+            holdout=holdout,
+        )
+
+    @ensure_ready
+    def weight_summary(self, weight: str, *, column: str | None = None) -> dict:
+        """Report Kish effective sample size and optionally an available-case weighted mean."""
+        from .weighting import weight_summary
+
+        return weight_summary(self, weight, column=column)
+
+    @ensure_ready
+    def with_metadata_columns(self, **columns) -> Results:
+        """Return a copy with new row-aligned metadata, preserving existing fields."""
+        for name, values in columns.items():
+            if len(values) != len(self):
+                raise ValueError(f"Expected one value per result for metadata.{name}.")
+        rows = []
+        for i, row in enumerate(self):
+            overlap = row.metadata.keys() & columns.keys()
+            if overlap:
+                raise ValueError(f"Metadata fields already exist: {sorted(overlap)}.")
+            payload = row.to_dict(include_cache_info=True)
+            payload["metadata"].update(
+                {name: values[i] for name, values in columns.items()}
+            )
+            rows.append(Result.from_dict(payload))
+        copy = Results(
+            survey=self.survey,
+            data=rows,
+            name=self.name,
+            created_columns=self.created_columns.copy(),
+            cache=self.cache,
+            job_uuid=self._job_uuid,
+            total_results=self._total_results,
+            task_history=self.task_history,
+            shared_state=self.shared_state,
+        )
+        if hasattr(self, "results_uuid"):
+            copy.results_uuid = self.results_uuid
+        return copy
+
+    @ensure_ready
     def mutate(
         self, new_var_string: str, functions_dict: Optional[dict] = None
     ) -> Results:

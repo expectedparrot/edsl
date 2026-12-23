@@ -28,6 +28,7 @@ def test_skills_index_routes_to_runnable_task_entrypoints():
     expected = {
         "edsl-surveys", "edsl-run", "edsl-agent-lists", "edsl-human-survey",
         "edsl-human-survey-paper", "edsl-results",
+        "edsl-results-scoring", "edsl-results-classification", "edsl-results-weighting",
     }
     found = set()
     for route in index["tasks"]:
@@ -42,6 +43,40 @@ def test_skills_index_routes_to_runnable_task_entrypoints():
     fallback = shlex.split(index["search_command"].replace("<task topic>", "shared state"))
     assert fallback[:2] == ["ep", "skills"]
     assert runner.invoke(skills_command, fallback[2:]).exit_code == 0
+
+
+@pytest.mark.parametrize(
+    "query, skill",
+    [
+        ("grade an exam", "edsl-results-scoring"),
+        ("checkbox partial credit", "edsl-results-scoring"),
+        ("confusion matrix", "edsl-results-classification"),
+        ("inter-rater agreement", "edsl-results-classification"),
+        ("survey weights", "edsl-results-weighting"),
+        ("held-out margins", "edsl-results-weighting"),
+    ],
+)
+def test_find_results_skill(query, skill):
+    runner = CliRunner()
+    result = runner.invoke(skills_command, ["search", query, "--snippets"])
+    assert result.exit_code == 0, result.output
+    match = json.loads(result.stdout)["data"]["results"][0]
+    assert match["name"] == skill
+    shown = runner.invoke(skills_command, shlex.split(match["show_command"])[2:])
+    assert shown.exit_code == 0, shown.output
+    assert json.loads(shown.stdout)["data"]["name"] == skill
+
+
+def test_results_skills_install_with_routing_tags(tmp_path):
+    runner = CliRunner()
+    result = runner.invoke(skills_command, ["list", "--routing"])
+    catalog = {s["name"]: s for s in json.loads(result.stdout)["data"]["skills"]}
+    for task in ("scoring", "classification", "weighting"):
+        name = "edsl-results-" + task
+        assert task in catalog[name]["tags"]
+        install = runner.invoke(skills_command, ["install", "--skill", name, "--target", str(tmp_path)])
+        assert install.exit_code == 0, install.output
+        assert (tmp_path / name / "SKILL.md").is_file()
 
 
 @pytest.mark.parametrize("query", ["printable survey", "comment card", "bulk scans", "paper survey API"])

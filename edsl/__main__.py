@@ -256,6 +256,11 @@ def results(ctx):
       ep inspect source-results.json --save results.ep
       ep results summary results.ep
       ep results sample results.ep --group-by scenario.site --rows 3 --seed 41 -o review.ep
+      ep results score responses.ep --key key.json -o scored.ep
+      ep results classification predictions.ep --reference scenario.truth --prediction answer.label
+      ep results agreement ratings.ep --rating answer.label --rater model.model --on scenario.item_id
+      ep results rake responses.ep --targets targets.csv --id-field agent.name --cap 4 -o weighted.ep
+      ep results weights weighted.ep --weight metadata.bounded_weight --column answer.age
       ep results rate results.ep --column answer.approved --value Yes --group-by scenario.region --output rates.csv
       ep results rate results.ep --column answer.activities --value Walking --value Cycling --group-by agent.age_band --weight agent.survey_weight --output choices.csv
       ep results rate results.ep --column answer.services --all-options --group-by agent.branch --output services.csv

@@ -24,3 +24,5 @@ Compile offline. `ep validate --file review.ep --type evaluation` reports rows, 
 `plan.run()` calls the provider directly using `TYPESAFE_API_KEY`. Use `await evaluation.run_async()` inside an event loop. The default answer is the mode. `distribution.*` follows rendered option order. `resolution_*` records probabilistic resolution and `raw_model_response` preserves batch and provider metadata.
 
 On `EvaluationRunError`, reuse the cache in `error.partial_results` to retry unfinished batches. Save the cache separately for cross-process recovery. A Results package omits the execution cache and per-run cache-used flags.
+
+For accuracy against separately reviewed labels or agreement among models on saved judgments, use `edsl:edsl-results-classification`.
