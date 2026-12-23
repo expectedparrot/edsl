@@ -153,9 +153,9 @@ class LocalHumanizeRun:
             raise LocalRunError("Local state directory cannot be a symbolic link.")
         self.output_dir.mkdir(parents=True, exist_ok=True)
         # Answers only make sense with the questions they were given to.
-        self.questions_hash = definition_fingerprint(
-            [question.to_dict(add_edsl_version=False) for question in survey.questions]
-        )
+        # The JSON form, since fingerprints need text keys and scale labels have numeric ones.
+        questions = [question.to_dict(add_edsl_version=False) for question in survey.questions]
+        self.questions_hash = definition_fingerprint(json.loads(json.dumps(questions)))
         self._folder_lock = self._hold_folder()
         try:
             self._open_folder(fresh_state)

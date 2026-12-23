@@ -604,6 +604,18 @@ def test_results_leave_out_responses_to_other_questions(tmp_path):
     assert len(run.responses_path.read_text().splitlines()) == 2
 
 
+def test_labelled_scale_runs_and_matches_after_reloading(tmp_path):
+    from edsl import QuestionLinearScale
+
+    survey = Survey([QuestionLinearScale(question_name="q", question_text="Rate it", question_options=[1, 2, 3],
+                                         option_labels={1: "Bad", 3: "Good"})])
+    run = LocalHumanizeRun(survey, output_dir=tmp_path)
+    run.submit(run.start()["response_uuid"], "q", "3")
+    run.close()
+    reloaded = Survey.from_dict(json.loads(json.dumps(survey.to_dict())))
+    assert LocalHumanizeRun(reloaded, output_dir=tmp_path).results()[0].answer["q"] == 3
+
+
 def test_default_folder_keeps_version_suffixes(tmp_path):
     from edsl.__main__ import app
 
