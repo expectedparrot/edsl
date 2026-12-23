@@ -230,3 +230,73 @@ def test_compile_rejects_unbound_placeholder_and_missing_dependency(cli, tmp_pat
     result = cli("build", draft, "--output", target, ok=False)
     assert "dependencies" in result["error"]["message"]
     assert not target.exists()
+
+
+def test_participant_literal_answers_compile_without_model_configuration(cli, tmp_path):
+    from edsl import QuestionNumerical
+    from edsl.workflows import WorkflowExperiment
+
+    draft = tmp_path / "literal.json"
+    cli("init", "--name", "Literal partner", "--output", draft)
+    cli(
+        "participant",
+        draft,
+        "--name",
+        "Settler",
+        "--instruction",
+        "Apply the declared response.",
+        "--scripted-answer",
+        'settle="Settle"',
+        "--scripted-answer",
+        "amount=2",
+    )
+    survey = Survey(
+        [
+            QuestionMultipleChoice(
+                question_name="settle",
+                question_text="Settle?",
+                question_options=["Settle"],
+            ),
+            QuestionNumerical(
+                question_name="amount", question_text="Amount", min_value=0, max_value=5
+            ),
+        ]
+    )
+    path = tmp_path / "survey.json"
+    path.write_text(json.dumps(survey.to_dict()))
+    cli("step", draft, "--name", "settle", "--participant", "Settler", "--survey", path)
+    output = tmp_path / "experiment.json"
+    cli("build", draft, "--output", output)
+    experiment = WorkflowExperiment.load(output)
+    executor = experiment.execution_plan.resolve(experiment.agents[0].traits)
+    assert executor.to_dict() == {
+        "kind": "scripted",
+        "options": {"answers": {"settle": "Settle", "amount": 2}},
+    }
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ["--scripted-answer", "q=1", "--scripted-answer", "q=2"],
+        ["--scripted-answer", "missing-separator"],
+        ["--scripted-answer", "q=not-json"],
+        ["--scripted-answer", "q=NaN"],
+        ["--scripted-answer", "q=1", "--model", "test", "--service", "test"],
+    ],
+)
+def test_invalid_literal_participant_does_not_change_draft(cli, tmp_path, flags):
+    draft = tmp_path / "draft.json"
+    cli("init", "--name", "Literal partner", "--output", draft)
+    before = draft.read_bytes()
+    cli(
+        "participant",
+        draft,
+        "--name",
+        "S",
+        "--instruction",
+        "Apply a response.",
+        *flags,
+        ok=False,
+    )
+    assert draft.read_bytes() == before

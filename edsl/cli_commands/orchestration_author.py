@@ -393,16 +393,37 @@ def register_author_commands(parent):
     @click.option("--model")
     @click.option("--service")
     @click.option(
+        "--scripted-answer",
+        multiple=True,
+        help="QUESTION=JSON literal answer; repeat for each question. No model calls.",
+    )
+    @click.option(
         "--trait",
         multiple=True,
         help="NAME=JSON custom trait. Reserved role equals --name; group uses --group. Use a custom trait for a shared economic role.",
     )
     @edit
-    def participant(data, name, group, instruction, model, service, trait):
+    def participant(
+        data, name, group, instruction, model, service, scripted_answer, trait
+    ):
         if not name.strip() or not group.strip() or bool(model) != bool(service):
             raise ValueError(
                 "Use nonempty names/groups; supply both model and service for AI"
             )
+        if scripted_answer and model:
+            raise ValueError("Scripted answers cannot be combined with model/service")
+        answers = {}
+        for binding in scripted_answer:
+            key, separator, value = binding.partition("=")
+            if not separator or not key or key in answers:
+                raise ValueError(
+                    "Scripted answers require unique QUESTION=JSON bindings"
+                )
+            answers[key] = json.loads(value)
+        if scripted_answer:
+            from edsl._data_contracts import validate_data
+
+            validate_data(answers, path="scripted answers")
         traits = {}
         for binding in trait:
             key, separator, value = binding.partition("=")
@@ -419,8 +440,16 @@ def register_author_commands(parent):
                 instruction=instruction,
                 traits=traits,
                 executor={
-                    "kind": "llm" if model else "human",
-                    "options": {"model": model, "service": service} if model else {},
+                    "kind": "scripted"
+                    if scripted_answer
+                    else "llm"
+                    if model
+                    else "human",
+                    "options": {"answers": answers}
+                    if scripted_answer
+                    else {"model": model, "service": service}
+                    if model
+                    else {},
                 },
             ),
         )
