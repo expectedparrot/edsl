@@ -148,6 +148,7 @@ def test_registered_commands(tmp_path, monkeypatch):
         assert (
             uid == survey
             and kwargs["packets"] == 3
+            and kwargs["name"] is None
             and kwargs["collection_mode"] is None
         )
         Path(filename).write_bytes(b"%PDF")
@@ -177,6 +178,9 @@ def test_registered_commands(tmp_path, monkeypatch):
     pdf = tmp_path / "out.pdf"
     assert paper("create", "--packets", 3, "-o", pdf)["uuid"] == form
     assert paper("list")["forms"] == [{"uuid": form}]
+    client.rename_paper_form.return_value = {"name": "Front desk"}
+    assert paper("rename", "Front desk") == {"uuid": form, "name": "Front desk"}
+    client.rename_paper_form.assert_called_once_with(survey, form, "Front desk")
     assert paper("upload", pdf)["upload"]["uuid"] == upload
     assert client.upload_paper_scan.call_args.kwargs["transcribe"] is False
     paper("upload", pdf, "--transcribe", fail=True)
@@ -224,6 +228,12 @@ def test_registered_commands(tmp_path, monkeypatch):
     paper("resolve", *selection, "--discard", fail=True)
     assert client.resolve_paper_review.call_count == 1
     client.list_paper_forms.return_value = [{}, {}]
+    paper("rename", "Lobby", fail=True)
+    # A reply that has the uuid too, as creating and listing forms do.
+    client.rename_paper_form.return_value = {"uuid": form, "name": "Lobby"}
+    assert paper("rename", "Lobby", "--form", form) == {"uuid": form, "name": "Lobby"}
+    client.rename_paper_form.assert_called_with(survey, form, "Lobby")
+    assert client.rename_paper_form.call_count == 2
     paper("upload", pdf, fail=True)
     assert client.upload_paper_scan.call_count == 2
 
@@ -416,10 +426,11 @@ def test_register_mixed_print_run(tmp_path, monkeypatch):
     source.write_text(json.dumps(plans))
     def create(uid, path, **kwargs):
         assert kwargs["variants"] == plans and kwargs["packets"] is None
+        assert kwargs["name"] == "Week 6 course evaluation"
         Path(path).write_bytes(b"%PDF")
         return {"uuid": "print-run", "pdf": object(), "warnings": []}
     client.create_paper_form.side_effect = create
-    args = ("humanize", "paper", "create", uuid4(), "--variants", source, "-o", tmp_path / "run.pdf")
+    args = ("humanize", "paper", "create", uuid4(), "--variants", source, "--name", "Week 6 course evaluation", "-o", tmp_path / "run.pdf")
     run(*args, "--packets", 2, fail=True)
     assert not client.create_paper_form.called
     assert run(*args)["uuid"] == "print-run"

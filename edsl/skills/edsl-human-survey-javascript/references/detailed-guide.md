@@ -53,7 +53,11 @@ On a live survey, use `ep humanize schema set` to change or clear a script; see 
 CLI examples above.
 
 Every question type supports `javascript`, including survey messages, except
-`compute` and `image_generation`, which never appear on the page.
+`compute`, `detect_ai`, `image_generation` and `random`, which run automatically.
+
+To chart live results, use `edsl:edsl-shared-state` to render an aggregate table in
+a survey message. Read the displayed values from that table. A question hook
+cannot query shared state directly. Keep the table usable without the script.
 
 ## 3. Write the hook
 
@@ -161,7 +165,10 @@ info@expectedparrot.com.
     same fields as `ep humanize events`. Stopping the server (Ctrl-C) saves the
     completed responses as human Results in `results.ep`, with `agent.response_uuid`
     and the local shared-state history. `--export-results` does the same without
-    serving. `ep results event-summary`, `ep results state` and `ep results sql` then
+    serving. After you edit the questions, exports include only responses to the
+    current ones; `other_version_responses` counts the rest, which stay in
+    `responses.jsonl`. One run can use an output folder at a time.
+    `ep results event-summary`, `ep results state` and `ep results sql` then
     work as on fielded data, so analysis code can be written before fielding.
   - **Automated check.** `--check` visits every page in headless Chromium (needs
     Playwright: `pip install playwright && playwright install chromium`). It reports

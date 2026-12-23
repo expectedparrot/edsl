@@ -93,6 +93,20 @@ class Runtime:
         self.algorithms: dict[tuple[str, int], Algorithm] = {}
         self.validators: dict[tuple[str, int], Callable] = {}
 
+    def session(self, spec: Machine, *, state=None):
+        """Use this interpreter's limits, capabilities and registered callbacks."""
+        from .session import PythonSession
+
+        return PythonSession(self, spec, state)
+
+    def execute_many(self, spec, state, commands, *, events=True):
+        """Return a final state and optional events without changing the input."""
+        from .session import BatchResult
+
+        with self.session(spec, state=state) as session:
+            results = session.execute_many(commands, events=events)
+            return BatchResult(session.snapshot(), results)
+
     def register(
         self,
         name: str,

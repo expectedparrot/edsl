@@ -6121,14 +6121,16 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
 
     def get_humanize_email_access(self) -> bool:
         """
-        Whether your account may send email from human surveys.
+        Whether your account may email respondents from human surveys.
 
-        Survey email is available on approved accounts only. This covers
-        invitations, reminders, transcripts, and owner alerts. Access follows
-        the survey's owner, so this answers for the human surveys you create.
+        Emailing respondents, and any manual or scheduled send, is available on
+        approved accounts only. Callbacks that only email you, the survey's
+        owner, don't need approval, just a verified account email. Access
+        follows the survey's owner, so this answers for the human surveys you
+        create.
 
         Returns:
-            bool: True if human surveys you own may send email.
+            bool: True if human surveys you own may email respondents.
 
         Example:
             >>> coop.get_humanize_email_access()  # doctest: +SKIP
@@ -6374,6 +6376,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         human_survey_uuid: str,
         filename: Optional[str] = None,
         *,
+        name: Optional[str] = None,
         collection_mode: Optional[str] = None,
         collection_instructions: Optional[str] = None,
         packets: Optional[int] = None,
@@ -6381,8 +6384,11 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         transcribe_handwriting: Optional[bool] = None,
         variants: "Optional[list[dict]]" = None,
     ) -> dict:
-        """Register a paper form and return its PDF, UUID and layout summary.
+        """Register a paper form and return its PDF, UUID, name and layout summary.
 
+        name tells print runs apart on Collect and in the results. It can have
+        up to 100 characters and must be unique within the survey. By default
+        it's the paper size and date.
         collection_mode selects proctor, self_upload or either. Only proctor
         disables participant uploads. Organizer scans are always available.
         Pass variants for a mixed run of fixed question subsets. Each variant
@@ -6402,6 +6408,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         if collection_mode not in (None, "proctor", "self_upload", "either"):
             raise ValueError("Choose proctor, self_upload or either.")
         options = dict(
+            name=name,
             collection_mode=collection_mode,
             collection_instructions=collection_instructions,
             packets=packets,
@@ -6464,6 +6471,21 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         """Return registered forms and their printed field maps, newest first."""
         response = self._send_server_request(
             uri=f"api/v0/human-surveys/{human_survey_uuid}/paper-forms", method="GET"
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def rename_paper_form(
+        self, human_survey_uuid: str, form_uuid: str, name: str
+    ) -> dict:
+        """Rename a print run. Its earlier responses show the new name in results too.
+
+        The name can have up to 100 characters and must be unique within the survey.
+        """
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/paper-forms/{form_uuid}",
+            method="PATCH",
+            payload={"name": name},
         )
         self._resolve_server_response(response)
         return response.json()

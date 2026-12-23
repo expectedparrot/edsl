@@ -93,11 +93,18 @@ def test_flow_templates_state_and_compute(tmp_path):
 
 
 def test_shared_state_persists_between_runs_unless_fresh(tmp_path):
-    play(LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path))
-    page = play(LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path), name="Bo")
+    def visit(name, **options):
+        run = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path, **options)
+        try:
+            return play(run, name=name)
+        finally:
+            run.close()
+
+    visit("Ada")
+    page = visit("Bo")
     assert page["shared_state"]["board"]["plays"] == 2
 
-    page = play(LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path, fresh_state=True), name="Cy")
+    page = visit("Cy", fresh_state=True)
     assert page["shared_state"]["board"]["plays"] == 1
 
 
@@ -125,6 +132,60 @@ def test_templates_budget_and_rank_use_the_presented_choices(tmp_path):
     assert done["status"] == "completed" and done["answers"]["order"] == ["B", "A"]
 
 
+CHOICES = ["apple", "banana", "cherry"]
+
+
+@pytest.mark.parametrize(
+    "kind, options, submitted, stored",
+    [
+        ("QuestionTopK", {}, ["apple", "banana"], ["apple", "banana"]),
+        ("QuestionTopK", {"use_code": False}, ["apple", "banana"], ["apple", "banana"]),
+        ("QuestionTopK", {"question_options": [10, 20, 30]}, ["10", "30"], [10, 30]),
+        ("QuestionCheckBox", {"use_code": True}, ["apple", "cherry"], ["apple", "cherry"]),
+        ("QuestionCheckBox", {"use_code": True, "question_options": [1, 2, 3]}, ["1", "3"], [1, 3]),
+        ("QuestionDropdown", {"use_code": True}, ["banana"], ["banana"]),
+        ("QuestionMultipleChoice", {"use_code": True}, "banana", "banana"),
+        ("QuestionMultipleChoice", {"use_code": True, "question_options": [1, 2, 3]}, "1", 1),
+        ("QuestionMultipleChoice", {"enumeration": "letters"}, "banana", "banana"),
+        ("QuestionMultipleChoice", {"enumeration": "numeric_starts_with_1"}, "banana", "banana"),
+        ("QuestionCheckBoxWithOther", {"use_code": True}, ["apple", "Other: fig"], ["apple", "Other: fig"]),
+    ],
+)
+def test_coded_choices_store_the_option(tmp_path, kind, options, submitted, stored):
+    import edsl.questions
+
+    if kind == "QuestionTopK":
+        options = {"min_selections": 2, "max_selections": 2, **options}
+    question = getattr(edsl.questions, kind)(
+        **{"question_name": "q", "question_text": "Pick", "question_options": CHOICES, **options})
+    run = LocalHumanizeRun(Survey([question]), output_dir=tmp_path)
+    rid = run.start()["response_uuid"]
+    for invalid in ("unknown", "0", "A"):
+        assert "error" in run.submit(rid, "q", [invalid] if isinstance(submitted, list) else invalid)
+    done = run.submit(rid, "q", submitted)
+    assert done["status"] == "completed" and done["answers"]["q"] == stored
+
+
+def test_results_record_when_questions_were_shown_and_answered(tmp_path, monkeypatch):
+    from edsl.humanize_local import session
+
+    ticks = iter(range(60))
+    monkeypatch.setattr(session, "_now", lambda: f"2026-01-01T00:00:{next(ticks):02d}.000Z")
+    survey = Survey([QuestionFreeText(question_name=q, question_text=q) for q in ("one", "two", "three")])
+    survey = survey.add_skip_rule("two", "{{ one.answer }} == 'skip'")
+    run = LocalHumanizeRun(survey, {"questions": {"three": {"optional": True}}}, output_dir=tmp_path)
+    rid = run.start()["response_uuid"]
+    run.submit(rid, "one", "skip")
+    run.submit(rid, "three", None, skip=True)
+
+    record = run.results()[0]["randomization"]
+    assert record["exposure_order"] == ["one", "three"]
+    events = record["exposure_events"]
+    assert [events[q]["answered"] for q in ("one", "two", "three")] == [True, False, False]
+    assert events["one"]["started_at"] < events["one"]["answered_at"] < events["three"]["started_at"]
+    assert events["two"]["started_at"] is None
+
+
 def test_draw_once_and_count_browser_characters(tmp_path):
     survey = Survey([QuestionFreeText(question_name=q, question_text=q) for q in ("one", "two")])
     survey = survey.sample_questions(["one", "two"], sample_size=1)
@@ -142,7 +203,7 @@ def test_draw_once_and_count_browser_characters(tmp_path):
 
 def test_unicode_hook_route(server, tmp_path):
     survey = Survey([QuestionFreeText(question_name="café", question_text="Name?")])
-    server.run = LocalHumanizeRun(survey, output_dir=tmp_path)
+    server.run = LocalHumanizeRun(survey, output_dir=tmp_path / "unicode")
     status, _, script = request(server, server.prefix + "hooks/caf%C3%A9.js")
     assert status == 200 and "Hooks" in script
 
@@ -153,6 +214,7 @@ def test_state_paths_and_history_are_isolated(tmp_path):
         assert run._state_path(state_id).parent == run.state_dir
     page = play(run)
     run.submit(page["response_uuid"], "comments", "complete")
+    run.close()
     fresh = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path, fresh_state=True)
     assert not fresh.responses_path.exists()
     archive, = tmp_path.glob("previous-*")
@@ -352,134 +414,6 @@ def test_browser_run_with_real_renderer(tmp_path):
         instance.shutdown()
 
 
-# ---- Results export -------------------------------------------------------------------
-
-
-def finish(run, name="Ada", score=420):
-    page = play(run, name=name, score=score)
-    run.log(page["response_uuid"], "game", [{"event_name": "game_over", "payload": {"score": score}}])
-    return run.submit(page["response_uuid"], "comments", "fun")
-
-
-def test_results_match_hosted_human_results(tmp_path):
-    import warnings
-
-    run = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path)
-    finish(run, "Ada", 420)
-    finish(run, "Bo", 99)
-    run.start()  # an unfinished response is left out
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        results = run.results()
-    rows = results.select("agent.response_uuid", "agent.response_status", "answer.game", "answer.player").to_dicts()
-    assert [(r["game"], r["player"], r["response_status"]) for r in rows] == [(420, "Ada", "complete"), (99, "Bo", "complete")]
-    bindings = results.shared_state["bindings"]
-    assert [b["state_id"] for b in bindings] == ["local-board-test"]
-    assert bindings[0]["entry_snapshots"][0]["state"] == {"board": {"scores": []}}
-    assert bindings[0]["exit_snapshots"][0]["state"]["board"]["scores"] == [
-        {"name": "Ada", "score": 420}, {"name": "Bo", "score": 99}]
-
-
-def test_exports_keep_displayed_choices_and_history(tmp_path, monkeypatch):
-    from edsl import Results
-
-    survey = Survey([
-        QuestionFreeText(question_name="player", question_text="Name?"),
-        QuestionMultipleChoice(question_name="pick", question_text="Pick",
-                               question_options=["{{ player.answer }}", "Other"]),
-    ])
-    run = LocalHumanizeRun(survey, output_dir=tmp_path)
-    for player in ("Ada", "Bo"):
-        rid = run.start()["response_uuid"]
-        run.submit(rid, "player", player)
-        run.submit(rid, "pick", player)
-        saved = run.save_results()
-        if player == "Ada":
-            first_commit = saved["commit"]
-    reopened = Results.git.load(saved["path"], sync_coop=False)
-    assert [row.get_question_options("pick") for row in reopened] == [
-        ["Ada", "Other"], ["Bo", "Other"]
-    ]
-    assert len(Results.git.load(saved["path"], ref=first_commit, sync_coop=False)) == 1
-
-    def fail():
-        raise LocalRunError("export failed")
-
-    monkeypatch.setattr(run, "_build_results", fail)
-    with pytest.raises(LocalRunError, match="export failed"):
-        run.save_results()
-    assert len(Results.git.load(saved["path"], sync_coop=False)) == 2
-
-
-def test_shutdown_drains_requests(server, monkeypatch):
-    from concurrent.futures import ThreadPoolExecutor
-    from threading import Event
-
-    entered, release = Event(), Event()
-    original = server.run.submit
-
-    def submit(*args, **kwargs):
-        entered.set()
-        assert release.wait(5)
-        return original(*args, **kwargs)
-
-    page = play(server.run)
-    monkeypatch.setattr(server.run, "submit", submit)
-    with ThreadPoolExecutor(2) as pool:
-        pending = pool.submit(request, server, server.prefix + "api", {
-            "action": "submit", "response_uuid": page["response_uuid"],
-            "question_name": "comments", "value": "final",
-        })
-        assert entered.wait(5)
-        stopping = pool.submit(server.shutdown)
-        try:
-            assert not stopping.done()
-        finally:
-            release.set()
-        stopping.result(timeout=5)
-        assert server.run.results()[0].answer["comments"] == "final"
-        assert pending.result()[0] == 200
-
-
-def test_results_need_a_completed_response(tmp_path):
-    run = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path)
-    with pytest.raises(LocalRunError, match="No completed"):
-        run.results()
-
-
-def test_export_results_and_event_summary_cli(tmp_path):
-    from edsl.__main__ import app
-
-    survey_path = tmp_path / "survey.json"
-    survey_path.write_text(json.dumps(game_survey().to_dict()))
-    out = tmp_path / "out"
-    run = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=out)
-    finish(run, "Ada", 420)
-
-    runner = CliRunner()
-    result = runner.invoke(app, ["humanize", "serve-local", str(survey_path), "--output", str(out),
-                                 "--schema", _schema_file(tmp_path), "--export-results"])
-    assert result.exit_code == 0, result.output
-    saved = json.loads(result.output)["data"]["results"]
-    assert saved["responses"] == 1 and (out / "results.ep").exists()
-
-    summary = runner.invoke(app, ["results", "event-summary", str(out / "results.ep"), "--events",
-                                  str(out / "events.jsonl"), "--question", "game", "--event", "game_over",
-                                  "-o", str(tmp_path / "summary.csv")])
-    assert summary.exit_code == 0, summary.output
-    data = json.loads(summary.output)["data"]
-    assert (data["eligible_responses"], data["observed"]) == (1, 1)
-
-    state = runner.invoke(app, ["results", "state", "--file", str(out / "results.ep")])
-    assert json.loads(state.output)["data"]["binding_count"] == 1
-
-
-def _schema_file(tmp_path):
-    path = tmp_path / "humanize.json"
-    path.write_text(json.dumps(SCHEMA))
-    return str(path)
-
-
 # ---- replacing the state definition --------------------------------------------------
 
 
@@ -512,7 +446,9 @@ def test_a_replacement_must_fit_the_survey(tmp_path):
 
 
 def test_a_changed_definition_over_existing_state_is_refused(tmp_path):
-    finish(LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path))
+    first = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path)
+    finish(first)
+    first.close()
     with pytest.raises(LocalRunError, match="another definition.*--fresh-state"):
         LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path, state_maps=[board_v2()])
     run = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path, state_maps=[board_v2()], fresh_state=True)
@@ -661,6 +597,21 @@ def test_check_mode_reports_and_shares_state(tmp_path):
     assert any("boom" in p for p in problems) and any("limit is 4000" in p for p in problems)
 
 
+@pytest.mark.parametrize("question_type", ["multiple_choice", "dropdown"])
+@pytest.mark.parametrize("use_code", [True, False])
+def test_check_simulates_displayed_options(tmp_path, question_type, use_code):
+    from edsl.humanize_local.check import _answer_for
+    from edsl.questions.question_registry import get_question_class
+
+    options = ["Red", "Green"]
+    question = get_question_class(question_type)(
+        question_name="pick", question_text="Pick", question_options=options, use_code=use_code)
+    run = LocalHumanizeRun(Survey([question]), output_dir=tmp_path)
+    page = run.submit(run.start()["response_uuid"], "pick", _answer_for(run, "pick", 0, {}))
+    answer = page["answers"]["pick"]
+    assert set(answer if isinstance(answer, list) else [answer]) <= set(options)
+
+
 def test_compare_preview_url_and_answers():
     from edsl.humanize_local.compare import answers_for, preview_url
 
@@ -785,3 +736,234 @@ def test_restart_ignores_old_submissions_and_hooks(tmp_path):
             assert [event["event_name"] for event in run.events(second)] == ["ready"]
     finally:
         instance.shutdown()
+
+
+# Browsers deliver about 64 KB after a page closes, so each case leaves less than that.
+@pytest.mark.parametrize("early, late, wait", [(30, 10, True), (12, 4, False)], ids=["sent", "queued"])
+def test_browser_saves_events_logged_as_the_page_closes(tmp_path, early, late, wait):
+    channel = os.environ.get("EDSL_OFFLINE_BROWSER")
+    if not channel:
+        pytest.skip("Set EDSL_OFFLINE_BROWSER=chrome to run the installed browser.")
+    playwright = pytest.importorskip("playwright.sync_api")
+    from edsl.humanize_local.server import serve
+
+    script = tmp_path / "game.js"
+    script.write_text(
+        f"for (let i = 0; i < {early}; i++) ep.log('early', {{i, text: 'x'.repeat(3000)}});\n"
+        "window.addEventListener('pagehide', () => {\n"
+        f"  for (let i = 0; i < {late}; i++) ep.log('late', {{i, text: 'x'.repeat(3000)}});\n"
+        "}, {capture: true});\n"
+    )
+    run = LocalHumanizeRun(game_survey(), output_dir=tmp_path / "out",
+                           script_files={"game": {"question.ready": script}})
+    instance = serve(run, open_browser=False)
+    try:
+        with playwright.sync_playwright() as p, p.chromium.launch(channel=channel) as browser:
+            page = browser.new_page()
+            page.goto(instance.url)
+            page.locator("#event-log", has_text="early").wait_for()
+
+            def wait_for_events(count):
+                deadline = time.monotonic() + 5
+                while len(run.events()) < count and time.monotonic() < deadline:
+                    time.sleep(0.05)
+
+            if wait:
+                wait_for_events(early)
+                assert [e["payload"]["i"] for e in run.events()] == list(range(early))
+            page.goto("about:blank")
+            wait_for_events(early + late)
+        events = run.events()
+        assert sorted(e["payload"]["i"] for e in events if e["event_name"] == "early") == list(range(early))
+        assert sorted(e["payload"]["i"] for e in events if e["event_name"] == "late") == list(range(late))
+    finally:
+        instance.shutdown()
+
+
+# ---- Results export -------------------------------------------------------------------
+
+
+def finish(run, name="Ada", score=420):
+    page = play(run, name=name, score=score)
+    run.log(page["response_uuid"], "game", [{"event_name": "game_over", "payload": {"score": score}}])
+    return run.submit(page["response_uuid"], "comments", "fun")
+
+
+def test_results_match_hosted_human_results(tmp_path):
+    import warnings
+
+    run = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path)
+    finish(run, "Ada", 420)
+    finish(run, "Bo", 99)
+    run.start()  # an unfinished response is left out
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        results = run.results()
+    rows = results.select("agent.response_uuid", "agent.response_status", "answer.game", "answer.player").to_dicts()
+    assert [(r["game"], r["player"], r["response_status"]) for r in rows] == [(420, "Ada", "complete"), (99, "Bo", "complete")]
+    bindings = results.shared_state["bindings"]
+    assert [b["state_id"] for b in bindings] == ["local-board-test"]
+    assert bindings[0]["entry_snapshots"][0]["state"] == {"board": {"scores": []}}
+    assert bindings[0]["exit_snapshots"][0]["state"]["board"]["scores"] == [
+        {"name": "Ada", "score": 420}, {"name": "Bo", "score": 99}]
+
+
+def test_exports_keep_displayed_choices_and_history(tmp_path, monkeypatch):
+    from edsl import Results
+
+    survey = Survey([
+        QuestionFreeText(question_name="player", question_text="Name?"),
+        QuestionMultipleChoice(question_name="pick", question_text="Pick",
+                               question_options=["{{ player.answer }}", "Other"]),
+    ])
+    run = LocalHumanizeRun(survey, output_dir=tmp_path)
+    for player in ("Ada", "Bo"):
+        rid = run.start()["response_uuid"]
+        run.submit(rid, "player", player)
+        run.submit(rid, "pick", player)
+        saved = run.save_results()
+        if player == "Ada":
+            first_commit = saved["commit"]
+    reopened = Results.git.load(saved["path"], sync_coop=False)
+    assert [row.get_question_options("pick") for row in reopened] == [
+        ["Ada", "Other"], ["Bo", "Other"]
+    ]
+    assert len(Results.git.load(saved["path"], ref=first_commit, sync_coop=False)) == 1
+
+    def fail():
+        raise LocalRunError("export failed")
+
+    monkeypatch.setattr(run, "_build_results", fail)
+    with pytest.raises(LocalRunError, match="export failed"):
+        run.save_results()
+    assert len(Results.git.load(saved["path"], sync_coop=False)) == 2
+
+
+def test_shutdown_drains_requests(server, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    entered, release = Event(), Event()
+    original = server.run.submit
+
+    def submit(*args, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        return original(*args, **kwargs)
+
+    page = play(server.run)
+    monkeypatch.setattr(server.run, "submit", submit)
+    with ThreadPoolExecutor(2) as pool:
+        pending = pool.submit(request, server, server.prefix + "api", {
+            "action": "submit", "response_uuid": page["response_uuid"],
+            "question_name": "comments", "value": "final",
+        })
+        assert entered.wait(5)
+        stopping = pool.submit(server.shutdown)
+        try:
+            assert not stopping.done()
+        finally:
+            release.set()
+        stopping.result(timeout=5)
+        assert server.run.results()[0].answer["comments"] == "final"
+        assert pending.result()[0] == 200
+
+
+def test_results_need_a_completed_response(tmp_path):
+    run = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path)
+    with pytest.raises(LocalRunError, match="No completed"):
+        run.results()
+
+
+def test_export_results_and_event_summary_cli(tmp_path):
+    from edsl.__main__ import app
+
+    survey_path = tmp_path / "survey.json"
+    survey_path.write_text(json.dumps(game_survey().to_dict()))
+    out = tmp_path / "out"
+    run = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=out)
+    finish(run, "Ada", 420)
+
+    runner = CliRunner()
+    export = ["humanize", "serve-local", str(survey_path), "--output", str(out),
+              "--schema", _schema_file(tmp_path), "--export-results"]
+    busy = runner.invoke(app, export)
+    assert "Another local run" in json.loads(busy.output)["error"]["message"]
+    run.close()
+    result = runner.invoke(app, export)
+    assert result.exit_code == 0, result.output
+    saved = json.loads(result.output)["data"]["results"]
+    assert saved["responses"] == 1 and (out / "results.ep").exists()
+
+    summary = runner.invoke(app, ["results", "event-summary", str(out / "results.ep"), "--events",
+                                  str(out / "events.jsonl"), "--question", "game", "--event", "game_over",
+                                  "-o", str(tmp_path / "summary.csv")])
+    assert summary.exit_code == 0, summary.output
+    data = json.loads(summary.output)["data"]
+    assert (data["eligible_responses"], data["observed"]) == (1, 1)
+
+    state = runner.invoke(app, ["results", "state", "--file", str(out / "results.ep")])
+    assert json.loads(state.output)["data"]["binding_count"] == 1
+
+
+def test_one_run_at_a_time_uses_an_output_folder(tmp_path):
+    first = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path)
+    finish(first)
+    before = first.events_path.read_text()
+    for options in ({}, {"fresh_state": True}):
+        with pytest.raises(LocalRunError, match="Another local run"):
+            LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path, **options)
+    assert first.events_path.read_text() == before and not list(tmp_path.glob("previous-*"))
+
+    first.close()
+    second = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path)
+    finish(second, "Bo")
+    assert len(second.events()) == 2
+
+
+def test_results_leave_out_responses_to_other_questions(tmp_path):
+    def answer(text, value):
+        run = LocalHumanizeRun(Survey([QuestionFreeText(question_name="q", question_text=text)]), output_dir=tmp_path)
+        if value:
+            run.submit(run.start()["response_uuid"], "q", value)
+        return run
+
+    answer("Old wording?", "old").close()
+    empty = answer("New wording?", None)
+    with pytest.raises(LocalRunError, match="1 from another version"):
+        empty.save_results()
+    empty.close()
+
+    run = answer("New wording?", "new")
+    assert [row.answer["q"] for row in run.results()] == ["new"]
+    saved = run.save_results()
+    assert (saved["responses"], saved["other_version_responses"]) == (1, 1)
+    assert len(run.responses_path.read_text().splitlines()) == 2
+
+
+def test_labelled_scale_runs_and_matches_after_reloading(tmp_path):
+    from edsl import QuestionLinearScale
+
+    survey = Survey([QuestionLinearScale(question_name="q", question_text="Rate it", question_options=[1, 2, 3],
+                                         option_labels={1: "Bad", 3: "Good"})])
+    run = LocalHumanizeRun(survey, output_dir=tmp_path)
+    run.submit(run.start()["response_uuid"], "q", "3")
+    run.close()
+    reloaded = Survey.from_dict(json.loads(json.dumps(survey.to_dict())))
+    assert LocalHumanizeRun(reloaded, output_dir=tmp_path).results()[0].answer["q"] == 3
+
+
+def test_default_folder_keeps_version_suffixes(tmp_path):
+    from edsl.__main__ import app
+
+    for version in ("v1", "v2"):
+        path = tmp_path / f"pilot.{version}.json"
+        path.write_text(json.dumps(game_survey().to_dict()))
+        CliRunner().invoke(app, ["humanize", "serve-local", str(path), "--export-results"])
+    assert sorted(p.name for p in tmp_path.glob("*-local")) == ["pilot.v1-local", "pilot.v2-local"]
+
+
+def _schema_file(tmp_path):
+    path = tmp_path / "humanize.json"
+    path.write_text(json.dumps(SCHEMA))
+    return str(path)

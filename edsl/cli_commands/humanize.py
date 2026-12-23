@@ -88,7 +88,7 @@ def _validate_humanize_schema(survey, schema: dict, survey_path: str, *, warning
         entries = schema.get("questions") if isinstance(schema, dict) else None
         for q in survey.questions:
             entry = entries.get(q.question_name) if isinstance(entries, dict) else None
-            interview_keys = {"interview_mode", "text_interview_config", "voice_interview_config"}
+            interview_keys = {"interview_mode", "interview_role", "text_interview_config", "voice_interview_config"}
             if q.question_type != "interview" and isinstance(entry, dict) and interview_keys.intersection(entry):
                 command = join(["ep", "surveys", "add-question", survey_path, "--replace",
                                 "--question-name", q.question_name, "--question-type", "interview",
@@ -942,7 +942,9 @@ def register(humanize: click.Group) -> None:
                       suggestion="Make one with 'ep state create --machine <machine.json> --state-id <id> --save <path>.ep'.",
                       exit_code=EXIT_VALIDATION)
         survey_file = Path(survey_path)
-        folder = Path(output_dir) if output_dir else survey_file.with_name(survey_file.name.split(".")[0] + "-local")
+        folder = Path(output_dir) if output_dir else survey_file.with_name(
+            Path(survey_file.name.removesuffix(".gz")).stem + "-local"
+        )
         if check and hosted_url:
             error("USAGE_ERROR", "Choose --check or --compare-hosted, not both.", exit_code=EXIT_USAGE)
         if (check or hosted_url) and not output_dir:
@@ -953,6 +955,8 @@ def register(humanize: click.Group) -> None:
                                    script_files=script_files, state_maps=state_maps)
         except (LocalRunError, ValueError) as exc:
             error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
+        # However this command ends, let another run use the folder.
+        click.get_current_context().call_on_close(run.close)
         if hosted_url:
             from edsl.humanize_local.check import CheckUnavailable
             from edsl.humanize_local.compare import compare
@@ -1102,6 +1106,7 @@ def register(humanize: click.Group) -> None:
     @click.option("--comment", "comment_specs", multiple=True, help="QUESTION=LABEL comment field. Repeat for multiple questions.")
     @click.option("--select-exact-answer", "exact_answer_specs", multiple=True, help="QUESTION=ANSWER multiple-choice attention check.")
     @click.option("--interview-mode", "interview_mode_specs", multiple=True, help="QUESTION=text|voice|both.")
+    @click.option("--interview-role", "interview_role_specs", multiple=True, help="QUESTION=interviewer|interviewee. The AI asks or answers questions.")
     @click.option("--text-language", "text_language_specs", multiple=True, help="QUESTION=LANGUAGE for typed interviews. Use with --voice-language for both modes.")
     @click.option("--voice-language", "voice_language_specs", multiple=True, help="QUESTION=LANGUAGE for voice interviews.")
     @click.option("--interviewer-name", "interviewer_name_specs", multiple=True, help="QUESTION=NAME for text interviews.")
@@ -1162,6 +1167,7 @@ def register(humanize: click.Group) -> None:
         comment_specs,
         exact_answer_specs,
         interview_mode_specs,
+        interview_role_specs,
         voice_language_specs,
         text_language_specs,
         interviewer_name_specs,
@@ -1221,6 +1227,7 @@ def register(humanize: click.Group) -> None:
                 comment_specs=comment_specs,
                 exact_answer_specs=exact_answer_specs,
                 interview_mode_specs=interview_mode_specs,
+                interview_role_specs=interview_role_specs,
                 voice_language_specs=voice_language_specs,
                 text_language_specs=text_language_specs,
                 interviewer_name_specs=interviewer_name_specs,
@@ -2297,7 +2304,10 @@ def register(humanize: click.Group) -> None:
 
     @humanize.command("email-access")
     def humanize_email_access():
-        """Check whether your account may send email from human surveys."""
+        """Check whether your account may email respondents from human surveys.
+
+        Callbacks that only email you, the survey's owner, don't need approval.
+        """
         try:
             from edsl.coop import Coop
             from edsl.coop.coop import noninteractive_requests
@@ -2308,8 +2318,9 @@ def register(humanize: click.Group) -> None:
             data = {"email_allowed": allowed}
             if not allowed:
                 data["next_step"] = (
-                    "Survey email is available on approved accounts only. "
-                    "Email info@expectedparrot.com to request access."
+                    "Emailing respondents is available on approved accounts only. "
+                    "Email info@expectedparrot.com to request access. "
+                    "Callbacks that only email you don't need approval."
                 )
             output(data)
         except SystemExit:
@@ -2374,6 +2385,7 @@ def register(humanize: click.Group) -> None:
     @click.option("--comment", "comment_specs", multiple=True, help="QUESTION=LABEL comment field. Repeat for multiple questions.")
     @click.option("--select-exact-answer", "exact_answer_specs", multiple=True, help="QUESTION=ANSWER multiple-choice attention check.")
     @click.option("--interview-mode", "interview_mode_specs", multiple=True, help="QUESTION=text|voice|both.")
+    @click.option("--interview-role", "interview_role_specs", multiple=True, help="QUESTION=interviewer|interviewee. The AI asks or answers questions.")
     @click.option("--text-language", "text_language_specs", multiple=True, help="QUESTION=LANGUAGE for typed interviews. Use with --voice-language for both modes.")
     @click.option("--voice-language", "voice_language_specs", multiple=True, help="QUESTION=LANGUAGE for voice interviews.")
     @click.option("--interviewer-name", "interviewer_name_specs", multiple=True, help="QUESTION=NAME for text interviews.")
@@ -2406,6 +2418,7 @@ def register(humanize: click.Group) -> None:
         comment_specs,
         exact_answer_specs,
         interview_mode_specs,
+        interview_role_specs,
         voice_language_specs,
         text_language_specs,
         interviewer_name_specs,
@@ -2445,6 +2458,7 @@ def register(humanize: click.Group) -> None:
             comment_specs,
             exact_answer_specs,
             interview_mode_specs,
+            interview_role_specs,
             voice_language_specs,
             text_language_specs,
             interviewer_name_specs,
@@ -2499,6 +2513,7 @@ def register(humanize: click.Group) -> None:
                 comment_specs=comment_specs,
                 exact_answer_specs=exact_answer_specs,
                 interview_mode_specs=interview_mode_specs,
+                interview_role_specs=interview_role_specs,
                 voice_language_specs=voice_language_specs,
                 text_language_specs=text_language_specs,
                 interviewer_name_specs=interviewer_name_specs,
@@ -3311,7 +3326,8 @@ def register(humanize: click.Group) -> None:
     @click.option("--json-value", is_flag=True, help="Parse the match value as a JSON scalar (e.g. 1 or false).")
     @click.option("--routes", "routes_path", default=None, type=click.Path(exists=True), help="Routes JSON list.")
     @click.option("--max_fires", default=None, type=int, help="Maximum callback fires.")
-    @click.option("--owner-email-template", default=None, type=click.Choice(["owner_response_received", "owner_transcript", "owner_answer_matched"]), help="Create an owner email route with this built-in template.")
+    @click.option("--owner-email-template", default=None, type=click.Choice(["owner_response_received", "owner_transcript", "owner_response_summary", "owner_answer_matched"]), help="Create an owner email route with this built-in template. owner_response_summary needs --summary.")
+    @click.option("--summary", is_flag=True, help="Add an AI summary of the response to the owner email. Uses credits. Only for callbacks that fire on submission.")
     @click.option("--respondent-email-template", default=None, type=click.Choice(["respondent_invitation", "respondent_transcript"]), help="Create a respondent email route with this built-in template.")
     @click.option("--template_file", default=None, type=click.Path(exists=True), help="Inline HTML template file for a respondent email route.")
     @click.option("--respondent_filter", "respondent_filter_path", default=None, type=click.Path(exists=True), help="Respondent filter JSON for respondent email route.")
@@ -3324,6 +3340,7 @@ def register(humanize: click.Group) -> None:
         routes_path,
         max_fires,
         owner_email_template,
+        summary,
         respondent_email_template,
         template_file,
         respondent_filter_path,
@@ -3368,6 +3385,7 @@ def register(humanize: click.Group) -> None:
                 template_file,
                 respondent_filter_path,
                 subject,
+                summary=summary,
             )
             if callback_url:
                 routes = list(routes or [])
@@ -3458,7 +3476,8 @@ def register(humanize: click.Group) -> None:
     @click.argument("callback_uuid")
     @click.option("--callback-url", "--webhook-url", help="Add a webhook destination for this callback.")
     @click.option("--route", "route_path", default=None, type=click.Path(exists=True), help="Route JSON object.")
-    @click.option("--owner-email-template", default=None, type=click.Choice(["owner_response_received", "owner_transcript", "owner_answer_matched"]), help="Create an owner email route with this built-in template.")
+    @click.option("--owner-email-template", default=None, type=click.Choice(["owner_response_received", "owner_transcript", "owner_response_summary", "owner_answer_matched"]), help="Create an owner email route with this built-in template. owner_response_summary needs --summary.")
+    @click.option("--summary", is_flag=True, help="Add an AI summary of the response to the owner email. Uses credits. Only for callbacks that fire on submission.")
     @click.option("--respondent-email-template", default=None, type=click.Choice(["respondent_invitation", "respondent_transcript"]), help="Create a respondent email route with this built-in template.")
     @click.option("--template_file", default=None, type=click.Path(exists=True), help="Inline HTML template file for a respondent email route.")
     @click.option("--respondent_filter", "respondent_filter_path", default=None, type=click.Path(exists=True), help="Respondent filter JSON for respondent email route.")
@@ -3469,6 +3488,7 @@ def register(humanize: click.Group) -> None:
         callback_url,
         route_path,
         owner_email_template,
+        summary,
         respondent_email_template,
         template_file,
         respondent_filter_path,
@@ -3479,12 +3499,13 @@ def register(humanize: click.Group) -> None:
             from edsl.coop import Coop
 
             if callback_url is not None:
-                if any((route_path, owner_email_template, respondent_email_template, template_file, respondent_filter_path, subject)):
+                if any((route_path, owner_email_template, respondent_email_template, template_file, respondent_filter_path, subject, summary)):
                     _humanize_usage_error("Add one destination at a time with route-add.")
                 route = {"channel": "webhook", "subtype": "endpoint", "url": callback_url}
             else:
                 route = _build_route_input(route_path, owner_email_template, respondent_email_template,
-                                           template_file, respondent_filter_path, subject)
+                                           template_file, respondent_filter_path, subject,
+                                           summary=summary)
 
             output(jsonable(Coop().add_human_survey_callback_route(human_survey_uuid, callback_uuid, route)))
         except SystemExit:
@@ -3713,6 +3734,7 @@ def register(humanize: click.Group) -> None:
         comment_specs,
         exact_answer_specs,
         interview_mode_specs,
+        interview_role_specs,
         voice_language_specs,
         text_language_specs,
         interviewer_name_specs,
@@ -3745,6 +3767,7 @@ def register(humanize: click.Group) -> None:
             comment_specs,
             exact_answer_specs,
             interview_mode_specs,
+            interview_role_specs,
             voice_language_specs,
             text_language_specs,
             interviewer_name_specs,
@@ -3798,6 +3821,11 @@ def register(humanize: click.Group) -> None:
             if mode not in {"text", "voice", "both"}:
                 _humanize_usage_error("--interview-mode values must be text, voice, or both.")
             _question_entry(questions, question_name)["interview_mode"] = mode
+
+        for question_name, role in _parse_key_value_specs(interview_role_specs, "--interview-role"):
+            if role not in ("interviewer", "interviewee"):
+                _humanize_usage_error("--interview-role values must be interviewer or interviewee.")
+            _question_entry(questions, question_name)["interview_role"] = role
 
         for question_name, language in _parse_key_value_specs(voice_language_specs, "--voice-language"):
             entry = _question_entry(questions, question_name)
@@ -4057,6 +4085,7 @@ def register(humanize: click.Group) -> None:
         template_file: Optional[str],
         respondent_filter_path: Optional[str],
         subject: Optional[str],
+        summary: bool = False,
     ):
         return build_routes_input_helper(
             routes_path,
@@ -4067,6 +4096,7 @@ def register(humanize: click.Group) -> None:
             subject,
             read_json=_read_json_or_gzip,
             usage_error=_humanize_usage_error,
+            summary=summary,
         )
 
 
@@ -4078,6 +4108,7 @@ def register(humanize: click.Group) -> None:
         respondent_filter_path: Optional[str],
         subject: Optional[str],
         required: bool = True,
+        summary: bool = False,
     ):
         return build_route_input_helper(
             route_path,
@@ -4089,6 +4120,7 @@ def register(humanize: click.Group) -> None:
             read_json=_read_json_or_gzip,
             usage_error=_humanize_usage_error,
             required=required,
+            summary=summary,
         )
 
 

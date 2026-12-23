@@ -75,3 +75,12 @@ Machine JSON, and `ep state diff blockfall-board.ep --from launch` summarizes
 what changed (see `cli.md`). Shared-state packages can't be pushed to
 Expected Parrot yet; keep them local. Surveys built from a loaded package attach
 state exactly as before: steps carry the `state_id` and the definition.
+
+## Survey attachment checks
+
+Use a machine's `checks` list to declare a finite command domain and required
+properties, for example `{"cases": cases, "invariant": "capacity_ok"}`.
+Survey construction and reload verify the attached target. Catch
+`edsl.sharedstate.StateCheckError` for the status and replay trace, or
+`SharedStateAuthoringError` for invalid bindings. Scheduled stop or finalization
+also checks completion paths using the combined set of declared calls.

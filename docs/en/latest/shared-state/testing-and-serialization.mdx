@@ -140,3 +140,425 @@ snapshots with:
 ep results state --file results.ep
 ep results state --file results.ep --binding 0
 ```
+
+## Checking reachable states
+
+To try a machine interactively in a browser, start the local playground.
+
+```bash
+ep state playground --open
+ep state playground --file machine.json --open
+```
+
+The first command opens the booking example. Run the first example call to hold
+the 9 am slot for A, then select the second call and run it to see why B cannot
+hold the same slot. Select **Start** in the history to try B first. Each step
+shows the changed fields, the participant view and the interpreter's receipt.
+Change **Participant context** and refresh the view to see what another respondent
+can read from the same state.
+
+Choose another example or load the JSON produced by `Machine.to_json()` in the
+browser. The playground runs commands with the local EDSL interpreter and keeps
+each tab's history in memory. Keep the command running while you explore and
+press Ctrl-C to stop it. Omit `--open` to get the local URL in `data.url`.
+
+Use `ep state check` to try each command case at every reachable state. The
+case file has the same format as the transition array above. For the poll, the
+two listed votes give four combinations of voters who have voted. The check
+tries both orders and repeated votes. Each case may also supply a `current`
+object for a command that reads respondent context.
+
+```bash
+ep state check --file machine.json --cases transitions.json --diagram
+ep state simulate --file machine.json --transitions transitions.json --diagram
+```
+
+The first diagram covers the declared domain of command calls. The second
+shows one replay in file order. Both return Mermaid `stateDiagram-v2` source
+in `data.diagram`. Add `--project /votes/Amina` to group diagram nodes by
+Amina's vote. Nested map keys can be absent in the initial state. A missing
+key has its own label. Repeat `--project` for multiple fields. The check
+always evaluates the underlying full states.
+
+Read `data.coverage` before interpreting the graph. `exhausted` means every
+supplied case was tried from every reachable state. `truncated` means a limit
+prevented full coverage. The defaults are `--max-depth 12`, `--max-states 100`,
+and `--max-transitions 1000`. `execution_error` means a command, completion
+condition, invariant, or participant view raised an error. `ep state check --diagram` renders
+the view for each retained result state and caller context, including after a
+no-op. Inspect `limits_hit` for bounds reached.
+The search covers the supplied calls on a single machine. Backend finalization
+and the survey scheduler are outside that domain.
+
+To exercise explicit close effects, include `{"operation": "close"}` in the
+case file or replay trace. It takes no command inputs. Each occurrence models
+a fresh explicit close request. In a backend, redelivery with the same
+idempotency key reuses the original outcome. Automatic finalization also has
+its own completion check and once-per-target behavior.
+
+Read the node or replay step's `closed` flag alongside its stored fields.
+A successful close can leave all fields unchanged and still make
+`current("closed")` true in participant views. A rejected close rolls back
+its effects and preserves the previous flag. Machines can accept subsequent
+commands according to their own guards. Diagrams with explicit close cases
+label nodes as open or closed.
+
+`completion_reached` reports whether any retained state satisfied
+`complete_when`. The search continues from such states, as the machine may
+accept further commands. A `stuck` finding identifies an incomplete state
+where every supplied case leaves the state unchanged. For a mechanism designed
+to wait for external input, this can be expected.
+
+To check an invariant, define a Boolean machine view and pass its name with
+`--invariant VIEW`. It is evaluated on initialization and in every discovered
+state with empty participant context. Inspect `data.findings` even on CLI
+success. Each finding includes a shortest `trace` of concrete calls that you
+can save and pass to `ep state simulate --transitions`. An empty trace refers
+to the initial state.
+
+### Can every state still reach completion?
+
+Pass `--check-completion` for machines with a `complete_when` condition.
+On an exhausted graph, the check starts at all complete states and follows
+transitions backward. Any state it cannot reach in this backward search has
+lost every path to completion. One branch can lose that ability even when
+`completion_reached` is true and every incomplete state has an outgoing move.
+
+`completion_check` is `passed` when every state has a path, `failed` when
+some state has none, and `inconclusive` when bounds or evaluation errors
+prevent a verdict. A `no_completion_path` finding gives a shortest trace
+into the affected region and the indices of all affected states. A passing
+check establishes that a finishing sequence exists from each state. A caller
+can still choose to repeat other commands indefinitely.
+
+### Require a check when attaching a machine to a survey
+
+A `Machine` can carry a `checks` list. Each entry supplies a finite list of
+concrete calls and accepts the same `invariant`, `check_completion`,
+`max_states`, `max_depth`, and `max_transitions` options. For example, the
+following declaration requires the seat allocation to respect capacity for
+both respondents, including retries and either arrival order.
+
+```python
+from dataclasses import replace
+from edsl import QuestionFreeText, Survey
+from edsl.examples.shared_state.exploration_faults import single_seat
+from edsl.sharedstate import SharedState, SharedStateMap, StateCheckError
+
+machine, cases, _ = single_seat(repaired=False)
+machine = replace(machine, checks=[{"cases": cases, "invariant": "within_capacity"}])
+seat = SharedStateMap(SharedState(seat=machine)).by("study").seat
+q = QuestionFreeText(question_name="request", question_text="Who wants the seat?")
+try:
+    survey = Survey([seat.read(), q, seat.claim(who=q.answer)])
+except StateCheckError as exc:
+    print(exc.status, exc.trace)  # failed, followed by the two claims
+```
+
+Constructing the survey checks each attached target once. Loading a saved survey
+checks it again. A `SharedStateAuthoringError` identifies binding errors such as
+unknown targets, bad literal command inputs, or references to answers unavailable
+at the anchored question. Respondent-dependent values are resolved at execution.
+A `StateCheckError` carries the check location, status, and shortest reproducing
+sequence when available. A truncated search raises the same exception with
+`status == "inconclusive"`. Automatic verification has a total budget of
+10,000 attempted transitions per target per verification. This bounds the
+work a saved declaration can trigger when a survey or schedule is opened.
+A waiting state alone is permitted. Use
+`check_completion=True` to require a finishing path in the declared case domain.
+
+Building or loading an interview schedule with `stop_when` or `finalize_when`
+rejects a missing or literal-false completion condition with `JobsValueError`.
+When the target has declared cases, the schedule also requires a finishing path
+from every reachable state using the combined set of calls. For multiple checks
+the completion search uses the largest declared budget for each limit, counting
+an omitted limit at its default. For machines without
+case declarations, dynamic completion conditions retain their runtime semantics.
+These checks describe the machine under the supplied cases. Actual survey routing,
+participant identities, and interview order can further restrict the calls made.
+
+### Reproduce eight fault injections
+
+```bash
+python -m edsl.examples.shared_state.exploration_faults
+```
+
+The example runs each flawed machine and its repair with the same cases,
+checks, and bounds. All sixteen definitions pass structural validation.
+
+| Machine | Calls that expose the flaw | How it is detected |
+| --- | --- | --- |
+| Single seat | A claims, then B claims | The capacity invariant fails when both claims are recorded. |
+| Payout | Settle the escrow | The conservation invariant finds ten credits missing after settlement. |
+| Voting quorum | A votes, then B votes | Every further vote is a no-op. Two voters cannot meet the required quorum of three. |
+| Manuscript review | Return the submission | Approval is reachable initially. After return, revision and resubmission lead back to each other with no path to approval. |
+| Reviewer dashboard | Allocate the final slot, then refresh as a reviewer | The command succeeds, but the reviewer's view divides by zero. |
+| Publication embargo | Close before approval | A successful close exposes an unreviewed result even though the stored fields stay the same. |
+| Award queue | Send two separate close requests | The second close consumes the alternate after the first close consumes the winner. |
+| Empty settlement | Close before the first claim | Settlement divides by zero. The repair rejects the close and rolls back the provisional settlement flag. |
+
+To try the review case separately, save its flawed definition and command cases.
+
+```python
+import json
+from pathlib import Path
+from edsl.examples.shared_state.exploration_faults import review
+
+machine, cases, _ = review(repaired=False)
+Path("review.json").write_text(machine.to_json())
+Path("cases.json").write_text(json.dumps(cases))
+```
+
+```bash
+ep state check --file review.json --cases cases.json --check-completion
+```
+
+## Compiling machines to Rust
+
+The experimental compiler generates a Cargo project from a Machine, SharedState,
+or SharedStateMap JSON file. A local Survey or Jobs `.ep` supplies the machines
+its survey steps reference. For example, to try the bundled quota machine, use
+a fresh directory for source and a fresh file for each binary.
+
+```bash
+ep state compile --example survey_quota --target rust -o quota-src
+ep state compile --example survey_quota --target native -o quota
+ep state compile --example survey_quota --target wasm -o quota.wasm
+```
+
+Replace `--example survey_quota` with a path such as `machine.json` or `survey.ep`.
+Source generation needs only EDSL. Binary builds need a current stable Rust
+toolchain and Cargo. Cargo may download the dependencies pinned in the generated
+lockfile. For WebAssembly, install the target with
+`rustup target add wasm32-unknown-unknown`.
+
+Inspect the generated functions in `quota-src/src/machines.rs`. They call shared
+Rust primitives in `runtime.rs` for JSON values, type checks, arithmetic, and
+transaction outcomes. You can build the project independently with
+`cargo build --locked --release --manifest-path quota-src/Cargo.toml`.
+
+### Running a compiled machine
+
+The native executable accepts one JSON request per line on standard input and
+writes one response per line. By default each request supplies its own state.
+Two independent requests might look like this.
+
+```bash
+./quota <<'JSON'
+{"op":"initial_state"}
+{"op":"execute","state":{"admissions":{},"enrollment_closed":false},"command":"screen","inputs":{"respondent_id":"Amina","group":"A"}}
+JSON
+```
+
+On success, read `data` from the response. For `execute` and `close_result`, pass
+`data.state` to the next operation. Check `data.event.status` for `applied`, `noop`,
+or `rejected`. A rejected command returns the original state. Invalid requests
+return `{"status":"error","error":"..."}`. For a multi-machine project, set
+`machine` to one of the keys listed in the compile receipt on every request.
+
+| Operation | Required request fields beyond `op` | Optional fields | Result |
+| --- | --- | --- | --- |
+| `initial_state` | None | | State |
+| `execute` | `state`, `command`, `inputs` | `current` | State and event |
+| `execute_many` | `commands` | `state`, `events` | Final state and event list |
+| `render_view` | `state` | `current`, `closed` | View |
+| `complete` | `state` | | Boolean |
+| `close_result` | `state` | | State and event |
+
+The host chooses the scope, persists the resulting state, coordinates concurrent
+writers, and runs the survey. The compiled artifact includes constants and
+internal logic. Only distribute it to people who can see that information.
+
+### Python
+
+```python
+from edsl.examples.shared_state.machine_primitives.survey_quota import build_machine
+
+with build_machine().compile(target="rust") as compiled:
+    compiled.build()
+    result = compiled.execute(
+        compiled.initial_state(), "screen", {"respondent_id": "Amina", "group": "A"}
+    )
+    assert result.event["status"] == "applied"
+    view = compiled.render_view(result.state, current={"respondent_id": "Amina"})
+    assert view["admitted"]
+```
+
+Use `compiled.source()` for the machine-specific module or
+`compiled.write("quota-project")` for the full project. The first Python request
+starts a native worker. Further calls on the same compiler reuse it, one request
+at a time. Leaving the context manager or calling `compiled.close()` stops it.
+
+### Reusing builds
+
+Native and WebAssembly builds cache the executable under the current user's
+EDSL cache directory. The key covers the generated source, runtime, Cargo
+manifest and lockfile, Rust compiler version, host, target and build flags.
+Cached builds still require the toolchain to identify compatible artifacts.
+The binary includes machine constants. Use a private directory, configurable
+with `EDSL_RUST_CACHE_DIR` or `compiled.build(cache_dir=...)`.
+
+Use `compiled.build("quota-bin")` to export a separate executable. For a
+temporary build without a persistent cache entry, call
+`compiled.build(cache=False)` before the first request. The CLI accepts
+`ep state compile --no-cache` for a fresh build.
+
+### Sessions and batches
+
+Python remains the default and needs no Rust installation. Use the same
+commands with either backend. The following simulation uses pure Python.
+
+```python
+from edsl.examples.shared_state.machine_primitives.survey_quota import build_machine
+
+machine = build_machine(quota_a=1, quota_b=1)
+commands = [
+    ("screen", {"respondent_id": "Amina", "group": "A"}),
+    ("screen", {"respondent_id": "Ben", "group": "B"}),
+]
+with machine.session() as session:
+    events = session.execute_many(commands)
+    assert session.complete()
+    saved = session.snapshot()
+```
+
+Use `machine.session(backend="rust")` to opt into Rust. For repeated runs, keep
+the compiler and its worker open and start independent sessions.
+
+```python
+with machine.compile() as compiled:
+    with compiled.session() as session:
+        assert session.execute_many(commands) == events
+        assert session.snapshot() == saved
+    with compiled.session(state=saved) as resumed:
+        assert resumed.render_view()["quotas_full"]
+        resumed.finish()
+```
+
+Each session keeps its own state. Use `session.execute(name, inputs)` when the
+next decision depends on the last event. Use `execute_many` for a known trace.
+Each step accepts `(name, inputs)` or `(name, inputs, current)`. A rejected
+command leaves state unchanged and later commands still run. A validation
+error discards the batch. Passing `events=False` returns an empty list and
+skips event delivery, including rejections. Use it only when the final state
+is sufficient. `finish()` applies machine close effects. Exiting a session
+releases resources without applying those effects. Take snapshots to recover
+from worker loss. Sessions are in-memory simulations with no durable storage.
+
+For custom Python limits or registered algorithms, use
+`runtime.session(machine)`. For an explicit starting state and one batch,
+`runtime.execute_many(machine, state, commands)` and
+`compiled.execute_many(state, commands)` return a `BatchResult` with `state` and
+`events`. With a compiled bundle, select the machine using `machine="name"`.
+
+The raw `execute_many` request uses an array of objects with `command`,
+`inputs` and optional `current`. Omitting `state` starts at the initial state.
+The compiled engine checks the command array against the JSON resource
+limits, including a maximum of 10,000 items. Each step has its own execution
+budget. The native executable also supports named sessions. Send `op="open"`
+with a unique `session` string and optional `state`. Reuse the string with
+`execute_many` (returns events), `snapshot`, `render_view`, `complete`,
+`close_result` (returns an event) and `drop`. WebAssembly supports stateless
+batches only.
+
+### Keeping state in Rust
+
+For repeated simulations, use the generated library directly. The compiler
+can give fixed sets of map keys array indexes, represent strings with integer
+IDs, and combine filters and projections into one loop. It enables this path
+only for machines it can represent throughout, including the command guards,
+updates, view and completion condition. Check `compiled.native_modules` in Python
+or `data.native_modules` in the CLI receipt for the machine-to-module mapping.
+An empty mapping means the project uses the general Rust implementation.
+
+For a single machine with a `native` module, this helper takes a command and
+its inputs and keeps the state in memory.
+
+```rust
+use edsl_machine::native::State;
+use serde_json::Value;
+
+fn step(state: &State, command: &str, inputs: &Value) -> Option<State> {
+    let result = state.execute(command, inputs)?;
+    println!("{}", result.status());
+    Some(result.state)
+}
+```
+
+Start with `State::initial()` or `State::from_json(&snapshot)`. Use
+`state.render_view()` and `state.complete()` for queries. The transition borrows
+the command and inputs. Its state is an independent copy, and rejected commands
+return the unchanged state. Use `.to_json()` on a state, transition or view when
+you need the full JSON representation.
+
+For simulations that inspect many positions, generated state and record types
+provide read-only `read_<field>()` methods. They return numbers and booleans by
+value, string labels as `&str`, and maps and records by reference. Use
+`entries()` to iterate over a fixed map in its original key order. This allows
+an evaluator to inspect candidate states without creating intermediate JSON.
+
+These typed operations return `None` if they cannot handle a request, including
+invalid inputs, an unfamiliar string in state, or a different map key order.
+Retry through `edsl_machine::run(&request)` with the original snapshot to get
+the general result or error. The JSON entry points do this automatically.
+They pay for converting the state and result on each call. The executable and
+WebAssembly interface also encode and decode JSON.
+
+### WebAssembly
+
+The module runs without host imports. Use its exchange buffer to pass the same
+requests as UTF-8 JSON. Reacquire the memory buffer after each call because
+WebAssembly memory can grow.
+
+```js
+const bytes = await (await fetch("quota.wasm")).arrayBuffer()
+const { instance } = await WebAssembly.instantiate(bytes)
+const wasm = instance.exports
+
+function request(value) {
+  const input = new TextEncoder().encode(JSON.stringify(value))
+  const ptr = wasm.prepare(input.length)
+  new Uint8Array(wasm.memory.buffer, ptr, input.length).set(input)
+  const out = wasm.execute()
+  const response = new Uint8Array(wasm.memory.buffer, out, wasm.result_len())
+  return JSON.parse(new TextDecoder().decode(response))
+}
+
+const initial = request({ op: "initial_state" })
+console.log(request({ op: "render_view", state: initial.data }))
+```
+
+### Compatibility limits
+
+The compiler checks versioned capabilities before generating source. It supports
+the 19 bundled primitive machine examples. Supported reducers are `count_by`,
+`count_equal`, `latest_by`, `max`, `ranked_ballot_results`, `sort_records`, and
+`sum`. Use distinct text candidates and complete rankings for ballot results.
+Registered Python algorithms, algorithm views, matrix decoding, `sort_items`
+(including `sorted_by`), and other reducers fail at compilation.
+
+Use signed 64-bit integers, finite floats, string map keys, numeric multiplication,
+and sequence operands for indexing and slicing. The generated code checks
+dynamic values at runtime. Some Python coercions are unavailable. Unicode case
+folding, floating-point math, and resource accounting may differ across runtimes.
+The Rust limits are independent of Python's execution budget. Compare actual
+workloads before switching a study to compiled execution.
+
+To run the differential tests from the repository, install the Rust targets and
+Node.js, then run
+`EDSL_TEST_RUST=1 pytest -q tests/sharedstate/test_rust_compiler.py`.
+
+Run `PYTHONPATH=. python scripts/benchmark_shared_state_rust.py` from the checkout
+to replay the game fixtures against the Python interpreter and measure median
+command time in the generated Rust library. The benchmark uses in-memory JSON
+values and excludes compilation, process startup, and wire encoding.
+
+Add `--compare-python` to time the same commands using `Runtime.execute` and
+Python calling a persistent Rust worker. The output gives median microseconds
+per command for the in-process library (`median_us`), interpreter (`python_us`)
+and worker (`worker_us`). The worker measurement includes JSON encoding, pipe
+communication and decoding. Each speedup divides the interpreter time by the
+corresponding Rust time. The `batch_us` and `final_state_only_us` columns
+measure per-command costs of sending each trace in one request with and
+without events. Measurements exclude compilation, startup, fixture generation
+and correctness checks.

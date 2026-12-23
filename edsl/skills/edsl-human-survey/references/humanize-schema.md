@@ -313,7 +313,7 @@ schema = {
 
 Set it on the question the respondent submits, not the background question that runs afterward. `type` must be `"callout"`. `title` is optional (1–200 characters); omit it to get the default, "Processing your response...". The callout always carries the subtitle "We'll continue automatically when it's ready."
 
-Supported on every question type except `compute` and `image_generation` (both auto-advance, so they are never submitted), `interview`, and `distribution`. For those, set the indicator on the visible question that precedes them.
+See the support matrix below for exceptions.
 
 ### Full schema support matrix
 
@@ -353,13 +353,15 @@ Supported on every question type except `compute` and `image_generation` (both a
 
 `drawing` shows the plot with its axes, labels and any locked reference lines. Respondents drag to sketch or tap to add connected points, and can type a point's coordinates. With named lines, a button for each line chooses which one to draw and shows whether it's done, required or optional. **Undo**, **Redo** and clear buttons sit below the plot. An optional drawing can be left empty, which leaves the question unanswered.
 
+`file_upload` also supports `max_files` (1–10, default 10), `max_file_size_bytes` (up to 1 GB, the default) and `blocked_extensions` (lowercase, without the dot, e.g. `["exe", "zip"]`). Only the filename is checked against `blocked_extensions`, not the file's contents.
+
 `dropdown` uses the question's large option set. Respondents enter search terms in a combo box, choose from up to `top_k` ranked matches (5 by default), and the chosen option fills the input. The stored EDSL answer remains a one-item list holding the option's text. Respondents must choose a listed option.
 
-`javascript` (custom JavaScript hooks) is accepted by every question type except `compute` and `image_generation`, on approved accounts only — see `edsl:edsl-human-survey-javascript`.
+`compute`, `detect_ai`, `image_generation` and `random` run automatically. They accept neither `javascript` nor `submitting_indicator`. Approved accounts can add JavaScript to respondent-facing questions, including survey messages. See `edsl:edsl-human-survey-javascript`.
 
-`submitting_indicator` is accepted by every question type except `interview`, `distribution`, `compute`, and `image_generation` (the last two auto-advance, so they are never submitted) — see "Submitting indicator" above for when to set it.
+`interview`, `distribution` and `survey_message` also exclude `submitting_indicator`.
 
-`interview` also supports `interview_mode`: text (default), voice, or both. It also supports `intro_screen` (custom text shown before the interview starts, both modes), `voice_interview_config` (spoken language and `voice_option` for how the AI interviewer sounds in voice mode), and `text_interview_config` (language, interviewer name, end message, checklist, end policy, composer locking). A text interviewer can also show images inline from an attached scenario. See "Using QuestionInterview with humanize" below.
+`interview` also supports `interview_mode`: text (default), voice, or both. It also supports `intro_screen` (custom text shown before the interview starts, both modes), `voice_interview_config` (spoken language and `voice_option` for how the AI interviewer sounds in voice mode), and `text_interview_config` (language, interviewer name, end message, checklist, end policy, composer locking). A text interviewer can also show images inline from an attached scenario. See [interview questions](question-interview.md).
 
 ### Reading a deployed schema
 

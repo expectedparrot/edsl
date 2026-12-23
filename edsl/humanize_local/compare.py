@@ -26,6 +26,7 @@ from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from .check import CheckUnavailable
+from .session import simulated_answer
 
 VIEWPORT = {"width": 1280, "height": 900}
 
@@ -86,7 +87,7 @@ def answers_for(survey, answers: dict | None) -> dict:
         elif question.question_type in ("survey_message", "compute"):
             out[name] = None
         else:
-            out[name] = question._simulate_answer()["answer"]
+            out[name] = simulated_answer(question)
     return out
 
 

@@ -43,12 +43,42 @@ RENDERED_TYPES = frozenset(TYPE_FIELDS)
 COMPUTED_TYPES = frozenset({"compute"})
 # The renderer submits option labels for these; map them back to options.
 LABELLED_TYPES = frozenset(
-    {"multiple_choice", "checkbox", "linear_scale", "matrix", "checkbox_matrix"}
+    {"multiple_choice", "checkbox", "top_k", "linear_scale", "matrix", "checkbox_matrix"}
+)
+# These validate option codes when the question uses codes. Rank does too, but its
+# renderer submits ranks, so ``_typed`` converts it.
+CODED_TYPES = frozenset(
+    {"multiple_choice", "multiple_choice_with_other", "checkbox", "checkbox_with_other",
+     "top_k", "dropdown"}
 )
 
 
 class LocalRunError(ValueError):
     """The survey or schema can't run locally."""
+
+
+def _option_codes(question) -> list | None:
+    """The code of each option, in order, or None when answers aren't coded."""
+    if question.question_type not in CODED_TYPES:
+        return None
+    count = len(question.question_options)
+    if hasattr(question, "enumeration"):
+        return question.enumeration.codes_for(count)
+    return list(range(count)) if question.use_code else None
+
+
+def simulated_answer(question):
+    """EDSL's simulated answer, with codes changed to the options a respondent would pick."""
+    answer = question._simulate_answer()["answer"]
+    codes = _option_codes(question)
+    if codes is None:
+        return answer
+    options = dict(zip(codes, question.question_options))
+
+    def one(value):
+        return value if value in question.question_options else options.get(value, value)
+
+    return [one(value) for value in answer] if isinstance(answer, list) else one(answer)
 
 
 def _now() -> str:
@@ -65,6 +95,8 @@ class Response:
     plan: dict = field(default_factory=dict)
     rendered: Any = None
     presented_options: dict[str, list] = field(default_factory=dict)
+    # question -> when it was shown (started_at) and answered (answered_at)
+    question_times: dict[str, dict[str, str]] = field(default_factory=dict)
     current: str | None = None
     completed_at: str | None = None
     path: list[str] = field(default_factory=list)
@@ -97,12 +129,11 @@ class LocalHumanizeRun:
 
         ``state_maps`` are SharedStateMap objects (for example loaded from a .ep
         package at some ref). Each replaces the definition the survey's steps
-        carry for its ``state_id``, to test a survey against another version."""
-        from edsl.coop.coop_humanize_schema import (
-            HumanizeSchemaValidationError,
-            refuse_unsupported_state,
-            validate_humanize_schema,
-        )
+        carry for its ``state_id``, to test a survey against another version.
+
+        The run holds ``output_dir`` until ``close()``, so two runs can't
+        overwrite each other's events."""
+        from edsl._data_contracts import definition_fingerprint
 
         self.survey = survey
         self.script_files = {
@@ -126,7 +157,37 @@ class LocalHumanizeRun:
         self.state_dir = self.output_dir / "state"
         if self.state_dir.is_symlink():
             raise LocalRunError("Local state directory cannot be a symbolic link.")
-        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        # Answers only make sense with the questions they were given to.
+        # The JSON form, since fingerprints need text keys and scale labels have numeric ones.
+        questions = [question.to_dict(add_edsl_version=False) for question in survey.questions]
+        self.questions_hash = definition_fingerprint(json.loads(json.dumps(questions)))
+        self._folder_lock = self._hold_folder()
+        try:
+            self._open_folder(fresh_state, state_maps or [])
+        except BaseException:
+            self.close()
+            raise
+
+    def _hold_folder(self):
+        from filelock import FileLock, Timeout
+
+        lock = FileLock(str(self.output_dir / ".serve-local.lock"), timeout=0, thread_local=False)
+        try:
+            lock.acquire()
+        except Timeout:
+            raise LocalRunError(
+                f"Another local run is using {self.output_dir}. Stop it first (it saves its "
+                "results when it stops), or choose another output folder."
+            ) from None
+        return lock
+
+    def close(self) -> None:
+        """Let another run use the output folder."""
+        self._folder_lock.release()
+
+    def _open_folder(self, fresh_state: bool, state_maps: list) -> None:
+        self.state_dir.mkdir(exist_ok=True)
         self.responses_path = self.output_dir / "responses.jsonl"
         self.events_path = self.output_dir / "events.jsonl"
         self._lock = threading.RLock()
@@ -137,7 +198,7 @@ class LocalHumanizeRun:
                 if line.strip():
                     self._events.append(json.loads(line))
         self._bindings: dict[str, Any] = {}
-        self.state_overrides = {m.state_id: m for m in (state_maps or [])}
+        self.state_overrides = {m.state_id: m for m in state_maps}
         self._check_overrides()
         if fresh_state and self.state_ids:
             # A new store cannot describe the previous respondents' history.
@@ -375,9 +436,12 @@ class LocalHumanizeRun:
                 options = getattr(response.rendered, "question_options", None)
                 if isinstance(options, list):
                     response.presented_options[name] = list(options)
+                response.question_times[name] = {"started_at": _now()}
                 return
+            response.question_times[name] = {"started_at": _now()}
             result = nxt.answer_question_directly(self._render_context(response), agent_traits={})
             response.answers[name] = result["answer"]
+            response.question_times[name]["answered_at"] = _now()
             self._write(response, self.survey._state_writes.get(name, []), "after")
             after = name
         response.rendered = None
@@ -474,7 +538,7 @@ class LocalHumanizeRun:
         def one(label):
             return by_label.get(label, label) if isinstance(label, str) else label
 
-        if question.question_type == "checkbox":
+        if question.question_type in {"checkbox", "top_k"}:
             return [one(v) for v in value] if isinstance(value, list) else value
         if question.question_type in {"matrix", "checkbox_matrix"} and isinstance(value, dict):
             return {
@@ -482,6 +546,40 @@ class LocalHumanizeRun:
                 for row, cell in value.items()
             }
         return one(value)
+
+    def _validated(self, question, value):
+        """Check a submitted value and return the answer to store."""
+        codes = _option_codes(question)
+        if codes is None:
+            answer = self._typed(question, value)
+            validated = question._validate_answer({"answer": answer})
+            answer = validated["answer"] if isinstance(validated, dict) else answer
+            if question.question_type == "rank" and question.use_code:
+                answer = question._translate_answer_code_to_answer(answer)
+            return answer
+
+        # The validator wants codes, but answers hold the options themselves.
+        by_label = {
+            str(option): (option, code) for option, code in zip(question.question_options, codes)
+        }
+        reserved = {str(code) for code in codes}
+        allows_other = question.question_type.endswith("_with_other")
+
+        def one(label):
+            if str(label) in by_label:
+                return by_label[str(label)]
+            # A bare code must not pass as a typed-in "Other" answer.
+            if allows_other and str(label) not in reserved:
+                return label, label
+            raise ValueError("Expected one of the displayed options")
+
+        if isinstance(value, list):
+            pairs = [one(label) for label in value]
+            answer, coded = [option for option, _ in pairs], [code for _, code in pairs]
+        else:
+            answer, coded = one(value)
+        question._validate_answer({"answer": coded})
+        return answer
 
     def submit(self, response_uuid: str, question_name: str, value: Any, *, skip: bool = False) -> dict:
         """Record an answer (or a skip) for the current question and move on."""
@@ -501,11 +599,7 @@ class LocalHumanizeRun:
                 answer = None
             else:
                 try:
-                    answer = self._typed(question, value)
-                    validated = question._validate_answer({"answer": answer})
-                    answer = validated["answer"] if isinstance(validated, dict) else answer
-                    if question.question_type == "rank" and question.use_code:
-                        answer = question._translate_answer_code_to_answer(answer)
+                    answer = self._validated(question, value)
                 except Exception as exc:
                     detail = next(
                         (line.strip() for line in str(exc).splitlines()[1:] if line.strip() and not line.startswith(" ")),
@@ -514,6 +608,8 @@ class LocalHumanizeRun:
                     return {"error": "Please enter a valid answer for this question."
                             + (f" ({detail})" if detail else "")}
             response.answers[question_name] = answer
+            if not skip:
+                response.question_times[question_name]["answered_at"] = _now()
             self._write(response, self.survey._state_writes.get(question_name, []), "after")
             self._advance(response, question_name)
             return self.page(response_uuid)
@@ -586,6 +682,10 @@ class LocalHumanizeRun:
     # ---- Results ------------------------------------------------------------------
 
     def completed_records(self) -> list[dict]:
+        """Completed responses to this survey's current questions."""
+        return [r for r in self._saved_records() if r.get("questions_hash") == self.questions_hash]
+
+    def _saved_records(self) -> list[dict]:
         if not self.responses_path.exists():
             return []
         return [
@@ -621,7 +721,7 @@ class LocalHumanizeRun:
         return {"version": 1, "bindings": bindings} if bindings else None
 
     def results(self):
-        """Human Results for every completed local response, as hosted surveys return them."""
+        """Human Results for completed responses to the current questions, as hosted surveys return them."""
         with self._lock:
             return self._build_results()
 
@@ -630,15 +730,23 @@ class LocalHumanizeRun:
 
         records = self.completed_records()
         if not records:
+            others = len(self._saved_records())
+            if others:
+                raise LocalRunError(
+                    f"No completed local responses to these questions yet. {self.responses_path} "
+                    f"has {others} from another version of the survey."
+                )
             raise LocalRunError("No completed local responses yet.")
         rows = []
         for record in records:
             presented = set(record.get("path") or [])
+            times = record.get("question_times") or {}
             entries = {
                 name: {
                     "question_presented": name in presented,
                     "answer": record["answers"].get(name),
                     "question_options": record.get("presented_options", {}).get(name),
+                    **times.get(name, {}),
                 }
                 for name in self.survey.question_names
             }
@@ -667,10 +775,16 @@ class LocalHumanizeRun:
         target = Path(path) if path else self.output_dir / "results.ep"
         with self._lock:
             results = self._build_results()
+            left_out = len(self._saved_records()) - len(results)
             info = results.git.save(
                 target, sync_coop=False, allow_new_commit=True, message="local serve-local responses"
             )
-        return {"path": str(target), "responses": len(results), "commit": info.get("commit")}
+        return {
+            "path": str(target),
+            "responses": len(results),
+            "other_version_responses": left_out,
+            "commit": info.get("commit"),
+        }
 
     # ---- output -------------------------------------------------------------------
 
@@ -695,11 +809,13 @@ class LocalHumanizeRun:
     def _save_response(self, response: Response) -> None:
         record = {
             "response_uuid": response.response_uuid,
+            "questions_hash": self.questions_hash,
             "started_at": response.started_at,
             "completed_at": response.completed_at,
             "answers": response.answers,
             "path": response.path,
             "presented_options": response.presented_options,
+            "question_times": response.question_times,
             "shared_state": response.shared_state,
             "state_outcomes": response.state_outcomes,
             "events": response.events,

@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .session import LocalHumanizeRun, LocalRunError
+from .session import LocalHumanizeRun, LocalRunError, simulated_answer
 
 
 class CheckUnavailable(RuntimeError):
@@ -31,7 +31,7 @@ def _answer_for(run: LocalHumanizeRun, name: str, index: int, answers: dict) -> 
     question = run.survey.get(name)
     if question.question_type == "survey_message":
         return None
-    return question._simulate_answer()["answer"]
+    return simulated_answer(question)
 
 
 def run_check(

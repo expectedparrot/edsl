@@ -3,22 +3,32 @@
 // hooks, and sends ep.log events in batches with the hosted limits applied.
 (() => {
   const MAX_NAME = 200, MAX_PAYLOAD = 4000, MAX_EVENTS = 10000;
+  // Browsers let requests outlive a closed page only while their bodies total under 64 KiB.
+  const KEEPALIVE_BYTES = 60000, CHUNK_BYTES = 24000;
   const prefix = location.pathname.endsWith("/") ? location.pathname : location.pathname + "/";
   const $ = id => document.getElementById(id);
   let generation = 0;
-  let page = null, buffer = [], flushTimer = null, payloadBytes = 0, loggedCount = 0, clientDropped = 0;
+  let page = null, buffer = [], flushTimer = null, bufferedBytes = 0, keepaliveBytes = 0, payloadBytes = 0, loggedCount = 0, clientDropped = 0;
+  let sending = Promise.resolve(), closing = false;
   const loadedHooks = new Set();
   const RESPONSE_KEY = "ep-local-response:" + prefix;   // per tab, survives reloads
   const DRAWER_KEY = "ep-local-dev-open";
 
+  const byteLength = text => new TextEncoder().encode(text).length;
+
   async function api(action, body = {}) {
-    const response = await fetch(prefix + "api", {
-      method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({action, ...body}),
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || response.statusText);
-    return data;
+    const text = JSON.stringify({action, ...body});
+    const size = byteLength(text);
+    const keepalive = action === "log" && keepaliveBytes + size <= KEEPALIVE_BYTES;
+    if (keepalive) keepaliveBytes += size;
+    try {
+      const response = await fetch(prefix + "api", {
+        method: "POST", headers: {"Content-Type": "application/json"}, body: text, keepalive,
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || response.statusText);
+      return data;
+    } finally { if (keepalive) keepaliveBytes -= size; }
   }
 
   // ---- developer panel ---------------------------------------------------------
@@ -86,31 +96,56 @@
         }
         loggedCount += 1;
         payloadBytes += json.length;
-        buffer.push({response_uuid: owner.response_uuid, question_name: questionName, event_name: name,
-                     payload: JSON.parse(json), client_ts: new Date().toISOString()});
+        const event = {response_uuid: owner.response_uuid, question_name: questionName, event_name: name,
+                       payload: JSON.parse(json), client_ts: new Date().toISOString()};
+        buffer.push(event);
+        bufferedBytes += byteLength(JSON.stringify(event));
         logLine(`${questionName} · ${name} ${json.length > 120 ? json.slice(0, 120) + "…" : json}`);
         facts();
         clearTimeout(flushTimer);
-        flushTimer = setTimeout(flush, 400);
+        // Steady logging keeps restarting the timer, so send a full buffer now.
+        if (closing) queueMicrotask(sendAll);
+        else if (bufferedBytes >= CHUNK_BYTES) flush();
+        else flushTimer = setTimeout(flush, 400);
       },
     });
   }
 
-  async function flush() {
+  function flush() {
+    // One batch at a time, so events are saved in the order they were logged.
     clearTimeout(flushTimer);
-    if (!buffer.length || !page) return;
-    const batch = buffer; buffer = [];
-    const byQuestion = new Map();
-    for (const event of batch) {
-      if (!byQuestion.has(event.question_name)) byQuestion.set(event.question_name, []);
-      byQuestion.get(event.question_name).push(event);
+    sending = sending.then(async () => {
+      // Unsent events stay in the buffer, so a closing page can still send them.
+      let left = buffer.length;
+      while (left > 0 && buffer.length) {
+        const chunk = takeChunk();
+        left -= chunk.length;
+        await sendEvents(chunk);
+      }
+    });
+    return sending;
+  }
+
+  function takeChunk() {
+    // Consecutive events of one question, small enough to send while the page closes.
+    const first = buffer[0];
+    let size = 0, count = 0;
+    for (const event of buffer) {
+      const bytes = byteLength(JSON.stringify(event));
+      if (count && (event.question_name !== first.question_name
+          || event.response_uuid !== first.response_uuid || size + bytes > CHUNK_BYTES)) break;
+      size += bytes; count += 1;
     }
-    for (const [question_name, events] of byQuestion) {
-      try {
-        const result = await api("log", {response_uuid: events[0].response_uuid, question_name, events, client_dropped: clientDropped});
-        for (const reason of result.dropped) problem(`Server dropped an event: ${reason}`);
-      } catch (error) { problem(`Could not save events: ${error.message}`); }
-    }
+    bufferedBytes -= size;
+    return buffer.splice(0, count);
+  }
+
+  async function sendEvents(events) {
+    const {response_uuid, question_name} = events[0];
+    try {
+      const result = await api("log", {response_uuid, question_name, events, client_dropped: clientDropped});
+      for (const reason of result.dropped) problem(`Server dropped an event: ${reason}`);
+    } catch (error) { problem(`Could not save events: ${error.message}`); }
   }
 
   // ---- hooks -------------------------------------------------------------------------
@@ -331,30 +366,11 @@
   document.addEventListener("securitypolicyviolation", event => {
     problem(`Blocked by the survey's script rules: ${event.violatedDirective} ${event.blockedURI || ""}`.trim());
   });
-  // On reload or close, ordinary requests are cancelled; keepalive ones finish.
-  // Browsers cap keepalive bodies at 64 KB, so send in chunks.
-  function flushOnExit() {
-    if (!buffer.length || !page) return;
-    const batch = buffer; buffer = [];
-    let chunk = [], size = 0;
-    const send = () => {
-      if (!chunk.length) return;
-      const byQuestion = new Map();
-      for (const e of chunk) (byQuestion.get(e.question_name) || byQuestion.set(e.question_name, []).get(e.question_name)).push(e);
-      for (const [question_name, events] of byQuestion) {
-        fetch(prefix + "api", {method: "POST", keepalive: true, headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({action: "log", response_uuid: events[0].response_uuid, question_name, events, client_dropped: clientDropped})});
-      }
-      chunk = []; size = 0;
-    };
-    for (const event of batch) {
-      const length = JSON.stringify(event).length + 200;
-      if (size + length > 60000) send();
-      chunk.push(event); size += length;
-    }
-    send();
-  }
-  window.addEventListener("pagehide", flushOnExit);
+  // A closing page can't wait its turn: start every remaining request now.
+  // A hook's own pagehide listener may still log after this one runs.
+  function sendAll() { clearTimeout(flushTimer); while (buffer.length) sendEvents(takeChunk()); }
+  window.addEventListener("pagehide", () => { closing = true; sendAll(); });
+  window.addEventListener("pageshow", () => { closing = false; });
   $("skip").addEventListener("click", () => page && submit(page, null, true));
   $("again").addEventListener("click", start);
   $("restart").addEventListener("click", start);

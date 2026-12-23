@@ -112,11 +112,11 @@ ep skills show edsl-human-survey --reference references/humanize-schema.md
 ep skills show <skill-name> --script scripts/<script-file>
 ep skills show edsl-surveys --html
 ep skills install --target ./skills
-ep skills install --target ./.agents/skills --skill edsl-harness
-ep skills install --target ./skills --skill edsl-harness --skill edsl-surveys
+ep skills install --target ./.agents/skills --skill expectedparrot
+ep skills install --target ./skills --skill expectedparrot --skill edsl-surveys
 ```
 
-`ep skills show --html` uses Pandoc to render the skill and its linked local
+`ep skills show` prints the skill or reference as Markdown, with the commands for its linked references at the end; add `--json` for the JSON envelope. Unlike most `ep` commands, it defaults to Markdown because its output is guidance to read. `--human` is still accepted and changes nothing. `ep skills show --html` uses Pandoc to render the skill and its linked local
 references into one temporary page, then opens that page in the default browser.
 `ep skills list --routing` returns each skill's name, description, tags, linked
 reference paths, bundled script paths, and exact commands to fetch them. Skill
@@ -124,6 +124,10 @@ search also searches bundled script text. Repeat `--skill <name>` to install
 selected skills; without it, `ep skills install` copies every bundled skill.
 Use `ep skills show <name> --script <path>` to retrieve script source through
 the CLI. Installation copies complete selected bundles; it does not run scripts.
+`--executable <path>` records an `ep` path in each copied `SKILL.md`, for agents
+whose shell PATH lacks it. A copy replaces links in the target that point into
+the same EDSL installation, and installing `expectedparrot` removes an earlier
+`edsl-harness` copy or link. `edsl-harness` still works as a name for the router.
 
 ## Playbooks
 
@@ -369,7 +373,7 @@ edsl humanize prolific delete <human_survey_uuid> <draft_study_id> --yes
 
 `edsl humanize schema create` and `edsl humanize schema set` take `--javascript QUESTION:HOOK=FILE` to attach a JavaScript file to a question's hook, for example `--javascript rating:question.ready=rating.js`; `question.ready` is the only hook today. `edsl humanize schema set` also takes `--clear-javascript QUESTION` to remove a question's JavaScript. Custom JavaScript is available on approved accounts only; check with `edsl humanize custom-js-access`. `edsl humanize events` returns the events a survey's scripts logged, oldest first, one batch at a time (`--limit`, at most 200); `--all` fetches every batch and requires `--output` (`.json` or `.jsonl`), so a whole log is written to a file rather than printed. Every result carries `next_cursor`: pass it as `--after` to get only newer events. Fetching only new events can occasionally miss one that was still being saved, so use it to check a survey while it collects, and download the full log for analysis once fielding has ended, at least an hour after the last response. `--count` returns how many events the survey has without fetching any.
 
-Survey email is available on approved accounts only; check with `edsl humanize email-access`.
+Emailing respondents, and any manual or scheduled send, is available on approved accounts only; check with `edsl humanize email-access`. Callbacks that only email the survey owner don't need approval.
 
 Delivery, schedule, and callback commands accept optional `--routes` JSON files where supported. A route file may be a single route object or a list of route objects. Simple routes can also be created with helper flags such as `--owner-email-template owner_response_received` or `--respondent-email-template respondent_invitation`.
 

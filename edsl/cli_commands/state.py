@@ -182,10 +182,122 @@ def diff_sources(before: _Source, after: _Source) -> dict:
     return result
 
 
+def _compile_definition(path, example):
+    from importlib import import_module
+    from pathlib import Path
+
+    from edsl.sharedstate import Machine, SharedState, SharedStateMap
+
+    if example:
+        from edsl.examples.shared_state.machine_primitives.__main__ import EXAMPLES
+
+        if example not in EXAMPLES:
+            raise ValueError("Choose an example from " + ", ".join(EXAMPLES))
+        return import_module(
+            f"edsl.examples.shared_state.machine_primitives.{example}"
+        ).build_machine()
+    if Path(path).is_dir() or Path(path).suffix == ".ep":
+        from edsl import Jobs, Survey
+        from edsl.cli_shared import load_any_object
+        from edsl.sharedstate.explorer import survey_flow
+        from edsl.sharedstate.model import StateStep
+
+        source = load_any_object(path, preview=True)
+        survey = source.survey if isinstance(source, Jobs) else source
+        if not isinstance(survey, Survey):
+            raise ValueError("Expected a Survey or Jobs package")
+        machines = {}
+        for _, step in survey_flow(survey):
+            if isinstance(step, StateStep):
+                machine = step.definition.machines[step.target]
+                previous = machines.setdefault(step.target, machine)
+                if previous.to_dict() != machine.to_dict():
+                    raise ValueError(f"Conflicting definitions for {step.target}")
+        if not machines:
+            raise ValueError("Survey has no shared-state bindings")
+        return SharedState(**machines)
+    data = read_json_file(path)
+    if not isinstance(data, dict):
+        raise ValueError("Expected a JSON object")
+    if data.get("type") == "shared_state_definition":
+        return SharedState.from_dict(data)
+    if data.get("type") == "shared_state_map":
+        return SharedStateMap.from_dict(data).definition
+    return Machine.from_dict(data)
+
+
 def register(app: click.Group, results: click.Group) -> None:
     @app.group("state")
     def state_group():
-        """Validate, inspect, and simulate serialized shared-state machines."""
+        """Validate, inspect, simulate, explore, and compile shared-state machines."""
+
+    @state_group.command("compile")
+    @click.argument("path", required=False, type=click.Path(exists=True))
+    @click.option(
+        "--file", "file_path", type=click.Path(exists=True), help="Alias for PATH."
+    )
+    @click.option(
+        "--example", help="Bundled machine, e.g. survey_quota or double_auction."
+    )
+    @click.option(
+        "--target",
+        type=click.Choice(["rust", "native", "wasm"]),
+        default="rust",
+        show_default=True,
+    )
+    @click.option(
+        "--no-cache",
+        is_flag=True,
+        help="Build without storing or using a cached native or Wasm binary.",
+    )
+    @click.option(
+        "-o",
+        "--output",
+        "destination",
+        required=True,
+        type=click.Path(),
+        help="New Cargo directory (rust) or binary file (native, wasm).",
+    )
+    def state_compile(path, file_path, example, target, no_cache, destination):
+        """Compile machines from Machine/SharedState JSON or a local Survey/Jobs .ep.
+
+        Only the machine logic is compiled. The host manages scope and storage.
+        Binary builds require Cargo and may fetch locked dependencies.
+        """
+        from edsl.sharedstate.exceptions import SharedStateError
+
+        if sum(bool(x) for x in (path, file_path, example)) != 1:
+            error(
+                "USAGE_ERROR",
+                "Choose one PATH, --file or --example.",
+                exit_code=EXIT_USAGE,
+            )
+        try:
+            compiled = _compile_definition(path or file_path, example).compile()
+        except (
+            SharedStateError,
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+        ) as exc:
+            error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
+        try:
+            result = (
+                compiled.write(destination)
+                if target == "rust"
+                else compiled.build(destination, target=target, cache=not no_cache)
+            )
+        except (OSError, RuntimeError) as exc:
+            error("BUILD_ERROR", str(exc), exit_code=EXIT_ERROR)
+        output(
+            {
+                "target": target,
+                "path": str(result),
+                "machines": list(compiled.names),
+                "native_modules": compiled.native_modules,
+            }
+        )
 
     @state_group.command("explore")
     @click.argument("path", required=False, type=click.Path(exists=True))
@@ -433,6 +545,103 @@ def register(app: click.Group, results: click.Group) -> None:
             }
         )
 
+    @state_group.command("check")
+    @click.option("--file", "file_path", required=True, help="Serialized Machine JSON.")
+    @click.option(
+        "--cases",
+        required=True,
+        help="JSON array of command calls or explicit close operations to try at every state.",
+    )
+    @click.option(
+        "--invariant", help="Boolean view that must hold in each reached state."
+    )
+    @click.option(
+        "--check-completion",
+        is_flag=True,
+        help="Check whether every reachable state has a path to completion.",
+    )
+    @click.option(
+        "--max-depth", default=12, type=click.IntRange(min=0), show_default=True
+    )
+    @click.option(
+        "--max-states", default=100, type=click.IntRange(min=1), show_default=True
+    )
+    @click.option(
+        "--max-transitions", default=1000, type=click.IntRange(min=1), show_default=True
+    )
+    @click.option(
+        "--diagram",
+        is_flag=True,
+        help="Include a Mermaid lifecycle diagram in the response.",
+    )
+    @click.option(
+        "--project",
+        multiple=True,
+        help="Group diagram nodes by this state JSON pointer. Repeatable.",
+    )
+    def state_check(
+        file_path,
+        cases,
+        invariant,
+        check_completion,
+        max_depth,
+        max_states,
+        max_transitions,
+        diagram,
+        project,
+    ):
+        """Check reachable states for a finite set of command calls."""
+        from edsl.sharedstate.exploration import explore_machine
+        from edsl.sharedstate.lifecycle import lifecycle_diagram
+
+        machine = _load_machine(file_path)
+        calls = read_json_file(cases)
+        try:
+            report = explore_machine(
+                machine,
+                calls,
+                invariant=invariant,
+                check_completion=check_completion,
+                max_depth=max_depth,
+                max_states=max_states,
+                max_transitions=max_transitions,
+            )
+            if diagram or project:
+                report["diagram"] = lifecycle_diagram(report, project=project)
+            output(report)
+        except Exception as exc:
+            error(
+                "VALIDATION_ERROR",
+                f"Exploration failed: {exc}",
+                exit_code=EXIT_VALIDATION,
+            )
+
+    @state_group.command("playground")
+    @click.option("--file", "file_path", help="Open a serialized Machine JSON file, or - for stdin.")
+    @click.option("--port", type=click.IntRange(0, 65535), default=0, help="Local port (default: an available port).")
+    @click.option("--open", "open_browser", is_flag=True, help="Open the explorer in the default browser.")
+    def state_playground(file_path, port, open_browser):
+        """Serve the interactive machine playground on localhost until interrupted."""
+        import sys
+        import webbrowser
+        from edsl.sharedstate.playground import playground_server
+
+        machine = _load_machine(file_path) if file_path else None
+        try:
+            server = playground_server(machine, port=port)
+        except OSError as exc:
+            error("RUN_ERROR", str(exc), exit_code=EXIT_ERROR)
+        with server:
+            url = f"http://127.0.0.1:{server.server_port}/"
+            output({"url": url})
+            sys.stdout.flush()
+            if open_browser:
+                webbrowser.open(url)
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                pass
+
     @state_group.command("simulate")
     @click.option(
         "--file",
@@ -445,9 +654,17 @@ def register(app: click.Group, results: click.Group) -> None:
         "--transitions",
         required=True,
         type=click.Path(),
-        help="JSON array of {command, inputs} transitions.",
+        help="JSON array of command calls or explicit close operations.",
     )
-    def state_simulate(file_path, ref, transitions):
+    @click.option(
+        "--diagram", is_flag=True, help="Include a Mermaid diagram of this trace."
+    )
+    @click.option(
+        "--project",
+        multiple=True,
+        help="Group diagram nodes by this state JSON pointer. Repeatable.",
+    )
+    def state_simulate(file_path, ref, transitions, diagram, project):
         """Run transitions against a machine locally and return each state/view."""
         source = _load_source(file_path, ref)
         machine = source.machine
@@ -462,33 +679,24 @@ def register(app: click.Group, results: click.Group) -> None:
             )
 
         from edsl.sharedstate.dsl_runtime import Runtime
+        from edsl.sharedstate.exploration import execute_call, validate_call
 
         runtime = Runtime()
         try:
-            state = runtime.initial_state(machine)
+            initial = state = runtime.initial_state(machine)
+            closed = False
             steps = []
             for index, transition in enumerate(transition_data):
-                if not isinstance(transition, dict) or not isinstance(
-                    transition.get("command"), str
-                ):
+                try:
+                    validate_call(transition)
+                except ValueError as exc:
                     error(
                         "USAGE_ERROR",
-                        f"Transition {index} must contain a command string and inputs object.",
+                        f"Invalid transition {index}: {exc}",
                         exit_code=EXIT_USAGE,
                     )
-                inputs = transition.get("inputs", {})
-                if not isinstance(inputs, dict):
-                    error(
-                        "USAGE_ERROR",
-                        f"Transition {index} inputs must be an object.",
-                        exit_code=EXIT_USAGE,
-                    )
-                result = runtime.execute(
-                    machine,
-                    state,
-                    transition["command"],
-                    inputs,
-                    current=transition.get("current"),
+                result, closed = execute_call(
+                    runtime, machine, state, transition, closed=closed
                 )
                 state = result.state
                 steps.append(
@@ -496,21 +704,30 @@ def register(app: click.Group, results: click.Group) -> None:
                         "index": index,
                         "event": result.event,
                         "state": state,
+                        "closed": closed,
                         "view": runtime.render_view(
-                            machine, state, current=transition.get("current")
+                            machine,
+                            state,
+                            current=transition.get("current"),
+                            closed=closed,
                         ),
                         "complete": runtime.complete(machine, state),
                     }
                 )
-            output(
-                {
-                    **source.identity(),
-                    "machine": machine.name,
-                    "initial_state": runtime.initial_state(machine),
-                    "steps": steps,
-                    "final_state": state,
-                }
-            )
+            data = {
+                **source.identity(),
+                "machine": machine.name,
+                "initial_state": initial,
+                "steps": steps,
+                "final_state": state,
+            }
+            if diagram or project:
+                from edsl.sharedstate.lifecycle import replay_diagram
+
+                data["diagram"] = replay_diagram(
+                    initial, transition_data, steps, project=project
+                )
+            output(data)
         except SystemExit:
             raise
         except Exception as exc:
