@@ -177,9 +177,9 @@ def bind_players(experiment, participants, executor):
 
 
 class PlayerDecisions:
-    def __init__(self, experiment, store, players, *, replay=False):
+    def __init__(self, experiment, store, players, *, replay=False, runtime=None):
         self.experiment, self.store, self.players = experiment, store, players
-        self.runtime = default_runtime()
+        self.runtime = runtime or default_runtime()
         self.machines = {}
         with store.connect() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS workflow_player_decisions (

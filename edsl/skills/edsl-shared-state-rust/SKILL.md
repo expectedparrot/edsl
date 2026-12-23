@@ -10,6 +10,7 @@ Start with one serialized machine and a short trace of real commands. For author
 ## Choose an execution path
 
 - For a Python simulation, use `machine.session()`. This default needs no Rust toolchain. For a compiled worker, use `machine.session(backend="rust")`. Reuse `machine.compile()` across episodes to avoid launching a worker for each game.
+- For a saved `WorkflowExperiment`, use `ep orchestration run --file experiment.json --backend rust --iterations N --output runs`. This retains SQLite journals and reuses one worker; see `edsl:edsl-orchestration` for backend and resume details.
 - For a standalone process, generate a native JSON Lines executable. For many candidate moves per decision, generate a Rust project and keep states in memory. For a browser host, choose WebAssembly.
 - For RL, start with the [self-play example](scripts/self_play.py) and [training and evaluation guide](references/self-play.md). The guide also covers adapting the Gruntz trainer to another game.
 

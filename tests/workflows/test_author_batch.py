@@ -308,3 +308,31 @@ def test_warning_and_diagnostic_receipts_and_raw_output_failure(tmp_path, monkey
         result.exit_code == 5 and "JSON status envelope" in payload["error"]["message"]
     )
     assert json.loads((tmp_path / "raw/0001.json").read_text()) == {"raw": True}
+
+
+def test_player_binding_is_construction_but_player_execution_is_not(tmp_path):
+    from edsl.cli_commands.orchestration_author_batch import read_commands
+
+    path = tmp_path / "commands.jsonl"
+    command = [
+        "orchestration",
+        "players",
+        "set",
+        "--file",
+        "game.json",
+        "--machine",
+        "strategy.json",
+        "--participant",
+        "A",
+    ]
+    path.write_text(json.dumps(command) + "\n")
+    assert read_commands(path) == [command]
+    for command in [
+        ["orchestration", "run", "--players", "bindings.json"],
+        ["orchestration", "players", "run"],
+    ]:
+        path.write_text(json.dumps(command) + "\n")
+        with pytest.raises(
+            ValueError, match="local state, survey or experiment construction"
+        ):
+            read_commands(path)

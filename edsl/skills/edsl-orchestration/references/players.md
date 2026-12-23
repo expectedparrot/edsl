@@ -144,10 +144,8 @@ types fail validation rather than being silently ignored.
 This executor interface currently runs through `ep orchestration run`, without
 a browser or hosted worker. Timed/live-observation games retain the existing
 batch-runner restriction. LiveWorkflow rejects these new executors explicitly;
-Coopr admission also does not enable them. Neither network training nor Rust
-execution is added here. Native machine definitions share the language targeted
-by the separate Rust compiler; a future backend can accelerate transitions while
-keeping this observation/action and persistence contract.
+Coopr admission also does not enable them. Network training is outside this executor.
+For Rust execution and repeated local games, see [execution backends](backends.md).
 
 See `examples/offline_players/` for an entirely CLI-built game and alternating
 machine plus a small untrained neural-network adapter.

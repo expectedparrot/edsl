@@ -59,10 +59,23 @@ class WorkflowExperiment:
             op for step in self.workflow.steps for op in (*step.reads, *step.writes)
         ]
         operations += [rule.read for rule in self.workflow.pause_rules]
+        fingerprints = {}
+
+        def fingerprint(definition):
+            # Shared definitions recur in many reads/writes. Reuse only within
+            # this validation pass; later calls must observe caller mutations.
+            key = id(definition)
+            if key not in fingerprints:
+                fingerprints[key] = (
+                    definition,
+                    definition_fingerprint(definition.to_dict()),
+                )
+            return fingerprints[key][1]
+
         for op in operations:
-            if op.state_id not in maps or definition_fingerprint(
-                op.definition.to_dict()
-            ) != definition_fingerprint(maps[op.state_id].definition.to_dict()):
+            if op.state_id not in maps or fingerprint(op.definition) != fingerprint(
+                maps[op.state_id].definition
+            ):
                 raise ValueError(
                     "workflow references an absent or different state definition"
                 )
@@ -149,6 +162,12 @@ class WorkflowExperiment:
     def load(cls, path, *, runtime=None):
         return cls.from_dict(json.loads(Path(path).read_text()), runtime=runtime)
 
+    def runner(self, *, backend="python", replay=False):
+        """Prepare a backend once; use its context to run independent games."""
+        from .experiment_runner import ExperimentRunner
+
+        return ExperimentRunner(self, backend=backend, replay=replay)
+
     def run(
         self,
         output,
@@ -157,6 +176,49 @@ class WorkflowExperiment:
         resume=False,
         instance_id="experiment",
         players=None,
+        backend="python",
+    ):
+        """Run a saved experiment with Python or compiled Rust machine execution."""
+        with self.runner(backend=backend, replay=responses is not None) as runner:
+            return runner.run(
+                output,
+                responses=responses,
+                resume=resume,
+                instance_id=instance_id,
+                players=players,
+            )
+
+    def run_many(
+        self,
+        output,
+        *,
+        iterations,
+        backend="python",
+        responses=None,
+        instance_id="experiment",
+        players=None,
+    ):
+        """Repeat into fresh directories, reusing one engine; no model calls on replay."""
+        with self.runner(backend=backend, replay=responses is not None) as runner:
+            return runner.run_many(
+                output,
+                iterations=iterations,
+                responses=responses,
+                instance_id=instance_id,
+                players=players,
+            )
+
+    def _run_offline(
+        self,
+        output,
+        *,
+        responses=None,
+        resume=False,
+        instance_id="experiment",
+        players=None,
+        runtime,
+        player_runtime,
+        backend_receipt,
     ):
         """Run offline; players maps adapter IDs to explicit local callables.
 
@@ -188,6 +250,9 @@ class WorkflowExperiment:
                     instance_id=instance_id,
                     players=players,
                     exporters=exporters,
+                    runtime=runtime,
+                    player_runtime=player_runtime,
+                    backend_receipt=backend_receipt,
                 )
             finally:
                 for decisions in exporters:
@@ -202,6 +267,9 @@ class WorkflowExperiment:
         instance_id="experiment",
         players=None,
         exporters,
+        runtime,
+        player_runtime,
+        backend_receipt,
     ):
         """Execute until a declared pause or completion.
 
@@ -236,6 +304,17 @@ class WorkflowExperiment:
                 raise ValueError("saved experiment specification changed")
         elif resume:
             raise FileNotFoundError("no experiment to resume")
+        from .players import write_player_manifest
+
+        backend_path = output / "execution-backend.json"
+        if pinned.exists():
+            saved_backend = (
+                json.loads(backend_path.read_text())
+                if backend_path.exists()
+                else {"backend": "python"}
+            )
+            if saved_backend["backend"] != backend_receipt["backend"]:
+                raise ValueError("Cannot change execution backend when resuming a run")
         replay = None
         if responses is not None:
             replay = {}
@@ -250,15 +329,22 @@ class WorkflowExperiment:
         if not pinned.exists():
             self.save(pinned)
         store = SQLiteWorkflowStore(output / "workflow.sqlite")
-        from .players import PlayerDecisions, write_player_manifest
+        from .players import PlayerDecisions
 
-        decisions = PlayerDecisions(self, store, players, replay=replay is not None)
+        decisions = PlayerDecisions(
+            self, store, players, replay=replay is not None, runtime=player_runtime
+        )
         mode_path = output / "player-run-mode.json"
         mode = {"replay": replay is not None}
         if mode_path.exists() and json.loads(mode_path.read_text()) != mode:
             raise ValueError(
                 "Cannot switch between player execution and replay when resuming"
             )
+        if backend_path.exists():
+            if json.loads(backend_path.read_text()) != backend_receipt:
+                raise ValueError("Saved execution backend metadata changed")
+        else:
+            write_player_manifest(backend_path, backend_receipt)
         if not mode_path.exists():
             write_player_manifest(mode_path, mode)
         if replay is None:
@@ -295,7 +381,7 @@ class WorkflowExperiment:
                 write_player_manifest(provenance_path, provenance)
         backends = {
             s.state_id: SQLiteStateBackend(
-                s, output / f"state-{i}.sqlite", runtime=self.runtime
+                s, output / f"state-{i}.sqlite", runtime=runtime
             )
             for i, s in enumerate(self.states)
         }

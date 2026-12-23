@@ -46,3 +46,20 @@ For larger models, instantiate a callable once in Python and pass it through
 starts one process per decision; a resident Python adapter can keep weights in
 memory and return its recurrent state as JSON or an external checkpoint reference.
 See [the player contract](../../edsl/skills/edsl-orchestration/references/players.md).
+
+## Run with Rust
+
+After building `machines.json`, run the same saved game with either backend:
+
+```sh
+ep orchestration run --file machines.json --backend python --output python-games --iterations 10
+ep orchestration run --file machines.json --backend rust --output rust-games --iterations 10
+```
+
+Cargo is required for Rust. Each collection gets separate `run-NNNN` directories
+and a `simulation.json` timing receipt. One compiled worker is reused across all
+iterations. In this example the alternating player machines compile; Battle of
+the Sexes payoff expressions belong to the workflow and continue to run in
+Python. Experiments with native shared-state game machines compile those too.
+For the mixed neural example, supply `--players bindings.json`; inference remains
+in the explicit adapter. The saved experiment does not change with the backend.
