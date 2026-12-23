@@ -58,6 +58,17 @@ version 2 to serve that combination.
 
 ## Native steps and payoffs
 
+For a deterministic partner or administrative step, repeat `--scripted-answer`
+with typed JSON values. These fixed answers apply to every step assigned to that
+participant; they do not call a model or execute source code. Use compatible
+question names and allowed answers across those steps. Scripted answers cannot
+be combined with `--model`/`--service`.
+
+```sh
+ep orchestration author participant draft.json --name Settler \
+  --instruction 'Apply the declared settlement.' --scripted-answer 'settle="Settle"'
+```
+
 Create surveys with `ep surveys create`, then add participants and steps:
 
 ```sh
