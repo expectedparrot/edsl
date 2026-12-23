@@ -128,6 +128,116 @@ def test_jobs_ledger_preserves_pagination_cost_unknowns_and_saved_output(
     assert len(paths) == 2
 
 
+def test_link_recovery_saves_private_receipt_and_reuses_without_rotation(
+    tmp_path, monkeypatch
+):
+    client = HostedClient.__new__(HostedClient)
+    client.url = "http://localhost:9999"
+    run_id = str(uuid4())
+    person = "Player / Ω"
+    token = "a" * 43
+    path = tmp_path / "replacement.json"
+    calls = []
+
+    def request(method, route, payload=None):
+        calls.append((method, route, payload))
+        if method == "GET":
+            return {
+                "participants": [
+                    {
+                        "name": person,
+                        "executor": {"kind": "human"},
+                        "link_generation": 0,
+                    },
+                    {
+                        "name": "AI",
+                        "executor": {"kind": "llm"},
+                        "link_generation": None,
+                    },
+                ]
+            }
+        assert json.loads(path.read_text())["request"] == payload
+        return {
+            "participant": person,
+            "generation": 1,
+            "replacement_id": str(uuid4()),
+            "path": f"/api/v0/experiment-runs/{run_id}/play#token={token}",
+        }
+
+    monkeypatch.setattr(client, "request", request)
+    monkeypatch.setattr(cli, "HostedClient", lambda url: client)
+    assert invoke("links", run_id)["participants"] == [
+        {"participant": person, "generation": 0}
+    ]
+    args = [
+        "replace-link",
+        run_id,
+        "--participant",
+        person,
+        "--expect-generation",
+        "0",
+        "--reason",
+        "Lost browser",
+        "--output",
+        str(path),
+    ]
+    first = invoke(*args)
+    second = invoke(*args)
+    assert first["reused"] is False and second["reused"] is True
+    assert len(calls) == 2
+    assert calls[1] == (
+        "POST",
+        f"experiment-runs/{run_id}/participant-links",
+        {"participant": person, "reason": "Lost browser", "expected_generation": 0},
+    )
+    assert token in path.read_text() and token not in json.dumps([first, second])
+    assert path.stat().st_mode & 0o777 == 0o600
+    args[args.index("Lost browser")] = "Different reason"
+    failed = CliRunner().invoke(app, ["orchestration", "hosted", *args])
+    assert failed.exit_code == 5 and token not in failed.output
+    assert len(calls) == 2
+
+
+def test_lost_link_acknowledgement_keeps_generation_and_pending_receipt(
+    tmp_path, monkeypatch
+):
+    client = HostedClient.__new__(HostedClient)
+    client.url = "http://localhost:9999"
+    run_id = str(uuid4())
+    path = tmp_path / "replacement.json"
+    calls = []
+
+    def request(method, route, payload=None):
+        calls.append(payload)
+        assert json.loads(path.read_text())["request"] == payload
+        if len(calls) == 1:
+            raise HostedError("Synthetic lost acknowledgement")
+        raise HostedError("Stale generation", 409)
+
+    monkeypatch.setattr(client, "request", request)
+    monkeypatch.setattr(cli, "HostedClient", lambda url: client)
+    args = [
+        "orchestration",
+        "hosted",
+        "replace-link",
+        run_id,
+        "--participant",
+        "person",
+        "--expect-generation",
+        "0",
+        "--reason",
+        "Lost link",
+        "--output",
+        str(path),
+    ]
+    first = CliRunner().invoke(app, args)
+    assert first.exit_code == 6 and len(calls) == 1
+    second = CliRunner().invoke(app, args)
+    assert second.exit_code == 5 and len(calls) == 2
+    assert "new output path" in json.loads(second.output)["error"]["message"]
+    assert calls[0] == calls[1] and "link" not in json.loads(path.read_text())
+
+
 def test_result_matches_claim_and_retains_actual_prompts(interview):
     execution, results = interview
     payload = settlement_for(execution, results)

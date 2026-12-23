@@ -6,6 +6,7 @@ from contextlib import redirect_stdout
 from functools import wraps
 from io import StringIO
 from pathlib import Path
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import click
@@ -186,6 +187,93 @@ def register_hosted_commands(group):
     @guarded
     def status(run_id, url):
         return HostedClient(url).status(run_id)
+
+    @hosted.command("links")
+    @click.argument("run_id", type=click.UUID)
+    @server_option
+    @guarded
+    def links(run_id, url):
+        """List human seats and link generations; never returns private links."""
+        return HostedClient(url).links(run_id)
+
+    @hosted.command("replace-link")
+    @click.argument("run_id", type=click.UUID)
+    @click.option("--participant", required=True)
+    @click.option("--expect-generation", required=True, type=click.IntRange(min=0))
+    @click.option("--reason", required=True)
+    @click.option(
+        "--output", "output_path", required=True, type=click.Path(path_type=Path)
+    )
+    @server_option
+    @guarded
+    def replace_link(run_id, participant, expect_generation, reason, output_path, url):
+        """Replace a human seat's link and save the capability privately."""
+        if not participant or not reason.strip() or len(reason.strip()) > 1000:
+            raise ValueError("Specify a participant and a reason of 1–1000 characters")
+        client = HostedClient(url)
+        request = {
+            "participant": participant,
+            "expected_generation": expect_generation,
+            "reason": reason.strip(),
+        }
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        with FileLock(str(output_path) + ".lock", timeout=0):
+            saved = {
+                "type": "hosted_participant_link",
+                "version": 1,
+                "server": client.url,
+                "run_id": str(run_id),
+                "request": request,
+            }
+            if output_path.exists():
+                existing = json.loads(output_path.read_text())
+                if {key: existing.get(key) for key in saved} != saved:
+                    raise ValueError(
+                        "Link receipt belongs to a different run, server or request"
+                    )
+                saved = existing
+            else:
+                write_json(output_path, saved)
+            reused = "link" in saved
+            if not reused:
+                try:
+                    link = client.replace_link(run_id, request)
+                except HostedError as exc:
+                    if exc.status == 409:
+                        raise HostedError(
+                            "The link generation changed. Run hosted links, then explicitly replace the current generation using a new output path.",
+                            409,
+                        ) from None
+                    raise
+                parsed = urlsplit(link.get("path", ""))
+                token = parsed.fragment.removeprefix("token=")
+                if (
+                    link.get("participant") != participant
+                    or type(link.get("generation")) is not int
+                    or link["generation"] != expect_generation + 1
+                    or parsed.scheme
+                    or parsed.netloc
+                    or parsed.path != f"/api/v0/experiment-runs/{run_id}/play"
+                    or not parsed.fragment.startswith("token=")
+                    or len(token) != 43
+                    or any(
+                        c
+                        not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
+                        for c in token
+                    )
+                ):
+                    raise ValueError(
+                        "The replacement response did not match the saved request"
+                    )
+                saved["link"] = link
+                write_json(output_path, saved)
+        return {
+            "id": str(run_id),
+            "participant": participant,
+            "generation": saved["link"]["generation"],
+            "path": str(output_path),
+            "reused": reused,
+        }
 
     @hosted.command("export")
     @click.argument("run_id", type=click.UUID)

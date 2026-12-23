@@ -97,6 +97,23 @@ class HostedClient:
             {"claim_id": identifier(claim_id)},
         )
 
+    def links(self, run_id):
+        """List human seats and versions, without returning capabilities."""
+        snapshot = self.request("GET", f"experiment-runs/{identifier(run_id)}/monitor")
+        return {
+            "id": identifier(run_id),
+            "participants": [
+                {"participant": person["name"], "generation": person["link_generation"]}
+                for person in snapshot["participants"]
+                if person["executor"]["kind"] == "human"
+            ],
+        }
+
+    def replace_link(self, run_id, request):
+        return self.request(
+            "POST", f"experiment-runs/{identifier(run_id)}/participant-links", request
+        )
+
     def jobs(self, run_id, *, page=1, page_size=25):
         if (
             type(page) is not int

@@ -48,6 +48,34 @@ file path. Retry launch using the same output file: the run UUID is saved before
 the request. If the server created a run but its initial response was lost, its
 tokens cannot be recovered; use the owner's seat-link API to rotate them.
 
+## Recover a human participant link
+
+List human seats and their current link generations, then replace one explicitly:
+
+```sh
+ep orchestration hosted links RUN_UUID
+ep orchestration hosted replace-link RUN_UUID --participant 'group-1-player-1' \
+  --expect-generation 0 --reason "Participant lost their browser link" \
+  --output replacement.json
+```
+
+Use the participant and generation returned by `links`. That command never
+returns capabilities. `replace-link` invalidates the previous link while
+preserving accepted answers and shared state. The new relative URL is saved in
+`replacement.json` under `link.path`; combine it with the saved `server` origin.
+The file is private (mode 0600), and stdout contains only its path and receipt
+metadata. The owner audit records the reason and generation without the token.
+
+The request is saved before HTTP. Repeat the same arguments and output path after
+an interrupted response. A successfully saved receipt is reused without a new
+request; it is a record of issuance, not confirmation that the link is still
+current. If the response was lost after the server replaced the link, retrying
+the pending request returns a stale-generation error and leaves the current
+link intact. Run `links` again and explicitly use its current generation with
+a **new output path** to issue another link. The CLI does not silently advance
+the generation or retry writes. Keep the same `--url` on each command for a
+development host. The browser owner monitor provides the same recovery operation.
+
 ## Coopr-managed LLM worker
 
 On a host with the experiment Celery worker and sweep scheduler configured:
