@@ -46,7 +46,9 @@ def _compiled_workflow(encoded: str) -> HumanWorkflow:
 
 def _detached_workflow(workflow: HumanWorkflow) -> HumanWorkflow:
     data = workflow.to_dict()
-    encoded = canonical_data(data)
+    # Preserve mapping insertion order, including experimenter-supplied metadata.
+    # Fingerprint canonicalization has a different purpose from cloning.
+    encoded = json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
     if (
         len(encoded.encode("utf-8")) > _MAX_CACHED_WORKFLOW_BYTES
         or data != json.loads(encoded)

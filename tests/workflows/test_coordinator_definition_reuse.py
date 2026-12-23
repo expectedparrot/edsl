@@ -99,6 +99,14 @@ def test_python_metadata_container_types_survive_cloning(tmp_path):
     assert len(workflow.metadata["pairs"]) == 2
 
 
+def test_mapping_insertion_order_survives_cached_cloning(tmp_path):
+    workflow, store, backend = setup_workflow(tmp_path)
+    workflow.metadata["labels"] = {"z": "first", "a": "second"}
+    for _ in range(2):
+        result = construct(workflow, store, backend)
+        assert list(result.workflow.metadata["labels"]) == ["z", "a"]
+
+
 def test_nonportable_functional_questions_keep_distinct_callables(tmp_path):
     from edsl.questions import QuestionFunctional
 
