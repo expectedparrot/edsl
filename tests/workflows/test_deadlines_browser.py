@@ -60,6 +60,13 @@ def test_countdown_and_expiry_without_reload(tmp_path, clock, action):
                     "The timed task has ended."
                 )
                 assert page.get_by_role("spinbutton").count() == 0
+                playwright.expect(
+                    page.get_by_role("status", name="Time limit record")
+                ).to_contain_text(
+                    "automatic defaults"
+                    if action == "answer"
+                    else "skipped without an answer"
+                )
             status = pages[0].evaluate(
                 """async id => {
                 const r = await fetch('/api/items/'+id+'/submit', {method:'POST', headers:{'Content-Type':'application/json','X-EDSL-Submit':'1'}, body:JSON.stringify({answers:{number:7}})});
