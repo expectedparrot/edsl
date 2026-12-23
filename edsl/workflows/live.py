@@ -180,6 +180,14 @@ class LiveWorkflow:
         if retry_failed and not resume:
             raise ValueError("retry_failed requires resume")
         experiment.validate()
+        if any(
+            experiment.execution_plan.resolve(a.traits).kind
+            in {"state_machine", "programmatic"}
+            for a in experiment.agents
+        ):
+            raise ValueError(
+                "Machine and programmatic players currently require offline orchestration run"
+            )
         if presentation is not None:
             if (
                 isinstance(presentation, dict)

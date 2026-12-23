@@ -1,0 +1,1 @@
+{"version": 1, "adapters": {"tiny-network-v1": {"argv": ["python3", "network.py"], "cwd": ".", "timeout": 30}}}
