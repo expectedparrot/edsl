@@ -21,6 +21,7 @@ from edsl import (
     Survey,
 )
 from edsl.__main__ import app
+from edsl.sharedstate import SharedStateMap
 from edsl.cli_shared import GIT_OBJECT_MODULES
 from edsl.utilities.object_markdown import MarkdownPageError, object_markdown
 
@@ -96,6 +97,7 @@ def test_all_package_types_and_prompt(tmp_path):
         FileTree.example(),
         ResearchAgentSession.example(),
         job.survey.to_evaluation().by(JudgmentModel()),
+        SharedStateMap.example(),
         Results.example(),
     ]
     assert {type(obj).__name__ for obj in objects} == set(GIT_OBJECT_MODULES)
@@ -117,6 +119,7 @@ def test_all_package_types_and_prompt(tmp_path):
     assert "**Answers**" in objects[-1].to_markdown()
     assert "12345678-1111-2222-3333-123456789abc" in collection.to_markdown()
     assert "**Service**" in job.models.to_markdown()
+    assert "| 1       | increment | by: number |" in SharedStateMap.example().to_markdown()
     assert "### Agent 1" in job.to_markdown(page=2, page_size=2)
     prompt = Prompt("First\nSecond\nThird")
     assert "Lines 3–3 of 3" in prompt.to_markdown(page=2, page_size=2)
