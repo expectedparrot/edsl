@@ -401,6 +401,12 @@ The respective answer values look like `"2026-05-20"`,
 questions, an answer without an offset (for example, `2026-05-20T14:30:00`) is
 invalid.
 
+Use bounds implied by the study. For an unbounded date, the Humanize calendar
+runs from 1900 to 100 years from now. For datetime bounds, establish the intended
+time zone first. Compare instants and use the offset in effect on each date.
+For example, 09:00 in New York is `2026-01-15T09:00:00-05:00` in January and
+`2026-05-15T09:00:00-04:00` in May.
+
 ### QuestionBudget
 
 Allocating a fixed budget across multiple options.

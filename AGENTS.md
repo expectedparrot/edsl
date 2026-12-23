@@ -53,7 +53,7 @@ Exit codes:
 
 Start with the relevant installed skill or command help. There is no universal
 startup checklist: a CSV import does not need job, model, or results discovery.
-Use `ep skills show edsl-harness --reference SKILL.md` when you need routing.
+Use `ep skills show expectedparrot --reference SKILL.md` when you need routing.
 For a known operation, load its skill directly with `--reference SKILL.md`:
 
 | Task | Skill | Targeted help when needed |
@@ -86,7 +86,7 @@ ep skills show <skill-name> --reference SKILL.md
 ```
 
 Parse the JSON response and inspect `status` and `warnings`. Load only skills
-relevant to the task. For harness setup and the `edsl-harness` routing skill, see
+relevant to the task. For harness setup and the `expectedparrot` routing skill, see
 [`harnesses/README.md`](harnesses/README.md). For work requiring a specialized
 Expected Parrot package, use the [package directory](https://github.com/expectedparrot/directory),
 then follow that package repository's own README and agent guidance.

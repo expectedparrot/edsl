@@ -78,7 +78,7 @@ class BridgeTests(unittest.TestCase):
         compose = env / "docker-compose.yaml"
         compose.write_text((run.HERE / "docker-compose.yaml").read_text())
         hashes = run.mount_guidance(self.work, ["example"], "working")
-        self.assertEqual(set(hashes), {"edsl-harness", "edsl-results"})
+        self.assertEqual(set(hashes), {"expectedparrot", "edsl-results"})
         for skill, digest in hashes.items():
             expected = (run.ROOT / "edsl/skills" / skill / "SKILL.md").read_bytes()
             self.assertEqual((env / f"{skill}.md").read_bytes(), expected)

@@ -1,16 +1,18 @@
 ---
-name: edsl-harness
-description: Orientation for EDSL and Expected Parrot tasks, including surveys, simulated respondents, and response analysis. Find version-matched skills, research playbooks, and package guidance, and check cloud access.
+name: expectedparrot
+description: "Expected Parrot (EDSL) for research with AI and human respondents. Use whenever the user wants to design, review, run or analyze a survey, questionnaire, poll, interview or experiment; simulate respondents, personas or AI agents; label, classify, code or rate text, images or other data with LLMs; compare models or LLM judges on a task; field a survey to people (links, Prolific); or work with EDSL objects or the ep CLI. Finds the version-matched guidance for the task."
 tags: [edsl, harness, routing]
 ---
 
-# Choose EDSL guidance
+# Expected Parrot
 
-When checking sources for use as written, save packages only for inputs that pass unchanged. For a rejected input, report the exact correction and leave the package unbuilt unless the user requests a repair.
+EDSL is the Python package behind Expected Parrot, and `ep` is its CLI. Its detailed guidance ships with the installed package, so look it up instead of working from memory:
 
-Reserve the requested filename for a complete import. If a row has too few fields, identify it and ask the source owner for the entire corrected row. Missing delimiters can shift values. Never guess which field is blank. Save useful partial work under a separate name.
+1. Find guidance for the task: `ep skills search "<task in a few words>" --snippets`. Load a match with `ep skills show NAME --reference SKILL.md`, which prints Markdown, and run the reference commands listed at its end for specific references. Omitting `--reference` loads the whole bundle.
+2. For a research method or companion package, use `ep search "<research decision>"` and follow `data.results[].next_command`.
+3. Before cloud operations, check access with `ep auth status`.
 
-Run `ep skills show NAME --reference SKILL.md` for the matching task.
+Common tasks map directly to a skill:
 
 | Task | Skill or command |
 | --- | --- |
@@ -36,10 +38,14 @@ Match the method to the requested deliverable. For a simple descriptive report, 
 
 To ask the person in the current conversation, use the host's question tool or chat. If the host advertises EDSL user-input cards, use `ep ask`. Never supply answers on the user's behalf. [Asking the researcher](references/research-and-project-guidance.md)
 
-For other operations use `ep skills search "<task topic>" --snippets`. Follow `reference_commands` for a specific reference. Omitting `--reference` loads the whole bundle. For research methods and companion packages, use `ep search "<research decision>"` and follow `data.results[].next_command`.
-
 CLI output defaults to a JSON envelope with `status`, `data` or `error`, and `warnings`. Help, Markdown and raw CSV use the exit code. For a missing documented command, compare the executable, interpreter and revision in `ep info`.
 
 Local packages work offline. Before cloud operations, `ep auth status` checks for a configured key and `ep check` tests server access. [Research packages, project files and approval history](references/research-and-project-guidance.md)
 
 When a cloud command fails, run `ep check --timeout 10` in the same environment before suggesting a fix. A connection failure is not evidence of an invalid key. [Diagnosing cloud access](references/research-and-project-guidance.md)
+
+## Source files
+
+When checking sources for use as written, save packages only for inputs that pass unchanged. For a rejected input, report the exact correction and leave the package unbuilt unless the user requests a repair.
+
+Reserve the requested filename for a complete import. If a row has too few fields, identify it and ask the source owner for the entire corrected row. Missing delimiters can shift values. Never guess which field is blank. Save useful partial work under a separate name.

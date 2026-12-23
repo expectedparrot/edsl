@@ -61,6 +61,7 @@ Each path starts from fresh in-memory state. Jobs default to one interview per d
 ep state validate --file machine.json
 ep state inspect --file machine.json
 ep state simulate --file machine.json --transitions transitions.json
+ep state check --file machine.json --cases transitions.json --diagram
 ep results state --file results.ep
 ep results state --file results.ep --binding 0
 ```
@@ -84,7 +85,49 @@ The response includes each event, resulting state, rendered view, and completion
 status. Simulation is local and does not create a backend or mutate a saved
 Results object.
 
+`check` tries each supplied call at every reached state. Inspect
+`data.coverage`, `limits_hit`, `completion_reached`, and `findings`.
+The supported coverage values are `exhausted` (for the supplied cases),
+`truncated`, and `execution_error`. Use `--invariant VIEW` for a Boolean
+state property. Finding traces can be replayed with `state simulate`.
+Use `--check-completion` to check that completion remains reachable from
+every state in the supplied case domain. Read `completion_check` for the
+verdict. A truncated search or an execution error makes it inconclusive.
+The check also evaluates result views using each case's participant context.
+Include `{"operation": "close"}` in the cases or replay trace to exercise
+explicit close effects. Each occurrence represents a fresh request. Read the
+`closed` flag to distinguish an accepted close with unchanged fields from
+a rejected first close.
+Both commands accept `--diagram` for Mermaid source and repeatable
+`--project /field/nested_key` to group diagram nodes by state values.
+
 `ep results state` reads the `shared_state` provenance stored with Results. It
 returns all bindings by default; `--binding` selects one zero-based binding
 index. It does not filter by scope or snapshot type yet. CLI stdout uses the
 standard JSON status envelope.
+
+## Compiling a machine
+
+```bash
+ep state compile --example survey_quota --target rust -o quota-src
+ep state compile machine.json --target native -o quota
+ep state compile survey.ep --target wasm -o mechanisms.wasm
+```
+
+Use a new output directory for Rust source or a new file for a binary.
+The experimental compiler accepts local Machine, SharedState and SharedStateMap
+JSON or a Survey or Jobs package. Cargo builds use a lockfile and can fetch
+dependencies. WebAssembly builds require the `wasm32-unknown-unknown` target.
+Native and WebAssembly builds reuse a private per-user artifact cache. Use
+`--no-cache` to bypass it or set `EDSL_RUST_CACHE_DIR` to choose the directory.
+The host handles scope, storage and concurrency. Native executables accept JSON
+Lines requests such as `{"op":"initial_state"}`. For multiple machines, set
+`machine` to a key from `data.machines`. For in-process Rust simulations, check
+`data.native_modules` for generated modules with a typed `State` API. The JSON
+interface automatically falls back to general Rust code for unsupported layouts.
+For repeated commands, `machine.session()` runs locally in pure Python.
+Choose `machine.session(backend="rust")` to keep state in a Rust worker.
+Both accept `session.execute_many([(command, inputs), ...])`. Save
+`session.snapshot()` before exit if the state should survive. Check the manual's
+testing and serialization chapter for the protocol and limits, including signed 64-bit
+integers and unsupported Python algorithms.

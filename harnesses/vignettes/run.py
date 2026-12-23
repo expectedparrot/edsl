@@ -116,13 +116,15 @@ timeout_sec = 90
 def mount_guidance(work, names, revision):
     """Vary only the router and Results guide in otherwise identical containers."""
     hashes = {}
-    for skill in ("edsl-harness", "edsl-results"):
+    for skill in ("expectedparrot", "edsl-results"):
         path = f"edsl/skills/{skill}/SKILL.md"
-        content = (
-            (ROOT / path).read_bytes()
-            if revision == "working"
-            else git("show", f"{revision}:{path}")
-        )
+        if revision == "working":
+            content = (ROOT / path).read_bytes()
+        else:
+            source = path
+            if skill == "expectedparrot" and not git("ls-tree", revision, "--", path):
+                source = "edsl/skills/edsl-harness/SKILL.md"
+            content = git("show", f"{revision}:{source}")
         hashes[skill] = hashlib.sha256(content).hexdigest()
         for name in names:
             env = work / "tasks" / name / "environment"
