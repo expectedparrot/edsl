@@ -67,6 +67,27 @@ def _option_codes(question) -> list | None:
     return list(range(count)) if question.use_code else None
 
 
+def simulated_answer(question):
+    """EDSL's simulated answer, in the form the respondent page submits it."""
+    answer = question._simulate_answer()["answer"]
+    if question.question_type == "budget":
+        return [{str(option): amount} for option, amount in zip(question.question_options, answer)]
+    if question.question_type == "rank":
+        options = question.question_options
+        if question.use_code and not all(isinstance(option, str) for option in options):
+            answer = [options[index] for index in answer]  # simulated as positions
+        return {str(option): rank for rank, option in enumerate(answer, 1)}
+    codes = _option_codes(question)
+    if codes is None:
+        return answer
+    options = dict(zip(codes, question.question_options))
+
+    def one(value):
+        return value if value in question.question_options else options.get(value, value)
+
+    return [one(value) for value in answer] if isinstance(answer, list) else one(answer)
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
@@ -89,6 +110,8 @@ class Response:
     state_outcomes: list[dict[str, Any]] = field(default_factory=list)
     events: int = 0
     client_seq: int = 0
+    dropped: int = 0          # events this server refused
+    client_dropped: int = 0   # events the page reported dropping
 
     @property
     def completed(self) -> bool:
@@ -106,36 +129,26 @@ class LocalHumanizeRun:
         output_dir: str | Path,
         fresh_state: bool = False,
         script_files: dict[str, dict[str, str | Path]] | None = None,
+        state_maps: list | None = None,
     ):
         """``script_files`` maps question -> hook event -> a .js file. Those files
         are read again for each new respondent, so edits need no restart.
 
+        ``state_maps`` are SharedStateMap objects (for example loaded from a .ep
+        package at some ref). Each replaces the definition the survey's steps
+        carry for its ``state_id``, to test a survey against another version.
+
         The run holds ``output_dir`` until ``close()``, so two runs can't
         overwrite each other's events."""
         from edsl._data_contracts import definition_fingerprint
-        from edsl.coop.coop_humanize_schema import (
-            HumanizeSchemaValidationError,
-            refuse_unsupported_state,
-            validate_humanize_schema,
-        )
 
         self.survey = survey
-        self.schema = json.loads(json.dumps(humanize_schema or {}))
         self.script_files = {
             q: {event: Path(path) for event, path in events.items()}
             for q, events in (script_files or {}).items()
         }
-        for q, events in self.script_files.items():
-            entry = self.schema.setdefault("questions", {}).setdefault(q, {})
-            hooks = entry.setdefault("javascript", {}).setdefault("hooks", {})
-            for event, path in events.items():
-                hooks[event] = path.read_text(encoding="utf-8")
-        try:
-            if self.schema:
-                validate_humanize_schema(survey, self.schema)
-            refuse_unsupported_state(survey, self.schema)
-        except HumanizeSchemaValidationError as exc:
-            raise LocalRunError(str(exc)) from exc
+        self.schema = {}
+        self.reload_schema(humanize_schema or {})
         unsupported = [
             f"{q.question_name} ({q.question_type})"
             for q in survey.questions
@@ -158,7 +171,7 @@ class LocalHumanizeRun:
         self.questions_hash = definition_fingerprint(json.loads(json.dumps(questions)))
         self._folder_lock = self._hold_folder()
         try:
-            self._open_folder(fresh_state)
+            self._open_folder(fresh_state, state_maps or [])
         except BaseException:
             self.close()
             raise
@@ -180,7 +193,7 @@ class LocalHumanizeRun:
         """Let another run use the output folder."""
         self._folder_lock.release()
 
-    def _open_folder(self, fresh_state: bool) -> None:
+    def _open_folder(self, fresh_state: bool, state_maps: list) -> None:
         self.state_dir.mkdir(exist_ok=True)
         self.responses_path = self.output_dir / "responses.jsonl"
         self.events_path = self.output_dir / "events.jsonl"
@@ -192,6 +205,8 @@ class LocalHumanizeRun:
                 if line.strip():
                     self._events.append(json.loads(line))
         self._bindings: dict[str, Any] = {}
+        self.state_overrides = {m.state_id: m for m in state_maps}
+        self._check_overrides()
         if fresh_state and self.state_ids:
             # A new store cannot describe the previous respondents' history.
             # Archive the local run together, leaving versioned Results intact.
@@ -203,6 +218,33 @@ class LocalHumanizeRun:
                         path.rename(archive / path.name)
                 self.state_dir.mkdir()
                 self._events.clear()
+        # Open every store now, so a definition clash fails before anything is served.
+        for phase in self._phases():
+            for steps in phase.values():
+                for step in steps:
+                    self._binding(step)
+
+    def reload_schema(self, humanize_schema: dict) -> None:
+        """Validate and use a (possibly edited) humanize schema; script files are merged in."""
+        from edsl.coop.coop_humanize_schema import (
+            HumanizeSchemaValidationError,
+            refuse_unsupported_state,
+            validate_humanize_schema,
+        )
+
+        schema = json.loads(json.dumps(humanize_schema))
+        for q, events in self.script_files.items():
+            entry = schema.setdefault("questions", {}).setdefault(q, {})
+            hooks = entry.setdefault("javascript", {}).setdefault("hooks", {})
+            for event, path in events.items():
+                hooks[event] = path.read_text(encoding="utf-8")
+        try:
+            if schema:
+                validate_humanize_schema(self.survey, schema)
+            refuse_unsupported_state(self.survey, schema)
+        except HumanizeSchemaValidationError as exc:
+            raise LocalRunError(str(exc)) from exc
+        self.schema = schema
 
     # ---- survey facts ------------------------------------------------------------
 
@@ -247,12 +289,52 @@ class LocalHumanizeRun:
                 for q in self.survey.questions
             ],
             "state_ids": self.state_ids,
+            "state_replaced": sorted(self.state_overrides),
             "output_dir": str(self.output_dir),
             "responses": str(self.responses_path),
             "events": str(self.events_path),
         }
 
     # ---- shared state ---------------------------------------------------------
+
+    def _check_overrides(self) -> None:
+        used = set(self.state_ids)
+        unknown = sorted(set(self.state_overrides) - used)
+        if unknown:
+            raise LocalRunError(
+                f"No step in this survey uses state_id {', '.join(map(repr, unknown))}; "
+                f"its steps use {', '.join(map(repr, sorted(used))) or 'no shared state'}."
+            )
+        problems = []
+        for phase in self._phases():
+            for anchor, steps in phase.items():
+                for step in steps:
+                    override = self.state_overrides.get(step.state_id)
+                    if override is None:
+                        continue
+                    machines = override.definition.machines
+                    if step.target not in machines:
+                        problems.append(f"{anchor}: machine {step.target!r} isn't in the replacement")
+                        continue
+                    command = getattr(step, "command", None)
+                    if command is None:
+                        continue
+                    commands = machines[step.target].commands
+                    if command not in commands:
+                        problems.append(f"{anchor}: command {step.target}.{command} isn't in the replacement")
+                    elif set(commands[command].inputs) != set(step.inputs):
+                        problems.append(
+                            f"{anchor}: {step.target}.{command} takes {sorted(commands[command].inputs)}, "
+                            f"but the survey passes {sorted(step.inputs)}"
+                        )
+        if problems:
+            raise LocalRunError(
+                "The replacement state definition doesn't fit this survey:\n- " + "\n- ".join(problems)
+            )
+
+    def definition_for(self, step):
+        override = self.state_overrides.get(step.state_id)
+        return override.definition if override is not None else step.definition
 
     def _state_path(self, state_id: str) -> Path:
         # Preserve existing simple IDs. Reserve the encoded namespace for
@@ -272,10 +354,18 @@ class LocalHumanizeRun:
             from edsl.sharedstate.backend import SQLiteStateBackend
             from edsl.sharedstate.model import SharedStateMap
 
-            state_map = SharedStateMap(step.definition, state_id=step.state_id)
-            self._bindings[step.state_id] = SQLiteStateBackend(
-                state_map, self._state_path(step.state_id)
-            )
+            state_map = SharedStateMap(self.definition_for(step), state_id=step.state_id)
+            try:
+                self._bindings[step.state_id] = SQLiteStateBackend(
+                    state_map, self._state_path(step.state_id)
+                )
+            except Exception as exc:
+                if "definition changed" not in str(exc):
+                    raise
+                raise LocalRunError(
+                    f"The local store for {step.state_id!r} holds state under another definition. "
+                    "Hosted surveys refuse this too. Start over with --fresh-state, or use a new state_id."
+                ) from exc
         return self._bindings[step.state_id]
 
     def _context(self, response: Response):
@@ -395,6 +485,10 @@ class LocalHumanizeRun:
                 "shared_state": dict(response.shared_state),
                 "state_outcomes": list(response.state_outcomes),
                 "events": response.events,
+                "payload_bytes": sum(
+                    len(json.dumps(e["payload"], separators=(",", ":"), ensure_ascii=False)) for e in self._events
+                    if e["response_uuid"] == response.response_uuid
+                ),
             }
             if response.completed:
                 return data
@@ -415,6 +509,11 @@ class LocalHumanizeRun:
                 },
             )
             return data
+
+    def rendered_question(self, response_uuid: str):
+        """The question this respondent is on, with earlier answers filled in."""
+        with self._lock:
+            return self._response(response_uuid).rendered
 
     def _renderer_question(self, response: Response, question) -> dict:
         item = response.rendered.to_dict(add_edsl_version=False)
@@ -529,15 +628,20 @@ class LocalHumanizeRun:
 
     # ---- events -----------------------------------------------------------------
 
-    def log(self, response_uuid: str, question_name: str, events: list[dict]) -> dict:
-        """Record a batch of ep.log calls. Returns counts of accepted and dropped events."""
+    def log(self, response_uuid: str, question_name: str, events: list[dict], client_dropped: int = 0) -> dict:
+        """Record a batch of ep.log calls. Returns counts of accepted and dropped events.
+
+        Follows coopr's event_log.py: payloads are measured as compact JSON, and a
+        session with any dropped event is reported as ``truncated``."""
         with self._lock:
             response = self._response(response_uuid)
+            response.client_dropped = max(response.client_dropped, int(client_dropped or 0))
             accepted, dropped = 0, []
             for event in events:
                 name = event.get("event_name")
                 if not isinstance(name, str) or not name:
                     dropped.append("event_name must be a non-empty string")
+                    response.dropped += 1
                     continue
                 payload = event.get("payload")
                 try:
@@ -546,12 +650,15 @@ class LocalHumanizeRun:
                     size = len(text.encode("utf-16-le")) // 2
                 except (TypeError, ValueError):
                     dropped.append(f"{name}: payload isn't JSON")
+                    response.dropped += 1
                     continue
                 if size > MAX_PAYLOAD_CHARS:
                     dropped.append(f"{name}: payload is {size} characters; the limit is {MAX_PAYLOAD_CHARS}")
+                    response.dropped += 1
                     continue
                 if response.events >= MAX_EVENTS_PER_RESPONSE:
                     dropped.append(f"{name}: the response already has {MAX_EVENTS_PER_RESPONSE} events")
+                    response.dropped += 1
                     continue
                 self._events.append(
                     {
@@ -694,10 +801,17 @@ class LocalHumanizeRun:
     # ---- output -------------------------------------------------------------------
 
     def _save_events(self) -> None:
-        done = {r.response_uuid for r in self._responses.values() if r.completed}
+        # As coopr reports it: truncated if events are known to be missing,
+        # complete if the session ended cleanly, otherwise unknown.
+        states = {}
+        for r in self._responses.values():
+            if r.dropped or r.client_dropped:
+                states[r.response_uuid] = "truncated"
+            elif r.completed:
+                states[r.response_uuid] = "complete"
         for event in self._events:
-            if event["response_uuid"] in done:
-                event["session_state"] = "complete"
+            if event["response_uuid"] in states:
+                event["session_state"] = states[event["response_uuid"]]
         temporary = self.events_path.with_suffix(".jsonl.tmp")
         temporary.write_text(
             "".join(json.dumps(e, default=str) + "\n" for e in self._events), encoding="utf-8"

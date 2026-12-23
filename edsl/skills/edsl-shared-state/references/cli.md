@@ -7,7 +7,9 @@ on this computer the way a respondent sees it, with question scripts, and runs
 its shared-state steps against SQLite files in the output directory. Those files
 persist between runs, so open several respondents to check how they interact.
 `--fresh-state` resets them. Use it to try a leaderboard, quota or market before
-deploying. `ep state explore` (below) walks through state step by step instead.
+deploying. `--state board.ep@v2` runs the survey against another version of a
+SharedStateMap package; the survey's commands and inputs must exist in it, and a
+store holding state under an older definition is refused, as hosted surveys do. `ep state explore` (below) walks through state step by step instead.
 
 ## Local state explorer
 

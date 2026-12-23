@@ -864,8 +864,13 @@ def register(humanize: click.Group) -> None:
     @click.option("--fresh-state", is_flag=True, help="Delete this survey's local shared state before starting.")
     @click.option("--port", type=click.IntRange(0, 65535), default=0, help="Local port. Default picks a free port.")
     @click.option("--no-browser", is_flag=True, help="Print the URL without opening a browser.")
+    @click.option("--state", "state_specs", multiple=True, metavar="PATH[@REF]", help="SharedStateMap .ep package (optionally at a commit, tag or branch) or JSON. Replaces the definition for the survey's steps with the same state_id. Repeat for more.")
+    @click.option("--check", is_flag=True, help="Don't serve interactively: visit every page in headless Chromium, report hook errors, blocked code and ep.log problems, screenshot each page, and exit (non-zero status on problems).")
+    @click.option("--respondents", type=click.IntRange(1, 50), default=1, help="With --check: how many respondents, advancing in turns so they share state.")
+    @click.option("--answers", "answers_path", type=click.Path(exists=True, dir_okay=False), help="With --check or --compare-hosted: JSON {question: value} or {question: [value per respondent]}. Other questions get simulated answers.")
+    @click.option("--compare-hosted", "hosted_url", metavar="URL", help="Don't serve interactively: walk this survey's hosted preview link and the local page with the same answers, and report how each page differs (layout, ep.log events, console errors). Screenshots both. Non-zero status when they differ.")
     @click.option("--export-results", is_flag=True, help="Don't serve: build results.ep from the output folder's completed responses and exit.")
-    def humanize_serve_local(survey_path, schema_path, javascript_specs, optional_questions, output_dir, fresh_state, port, no_browser, export_results):
+    def humanize_serve_local(survey_path, schema_path, javascript_specs, optional_questions, output_dir, fresh_state, port, no_browser, state_specs, check, respondents, answers_path, hosted_url, export_results):
         """Run a human survey on this computer, with its scripts and shared state.
 
         Opens the survey in a local browser page that uses Expected Parrot's
@@ -883,6 +888,8 @@ def register(humanize: click.Group) -> None:
           ep humanize serve-local survey.ep --javascript game:question.ready=game.js --optional comments
           ep humanize serve-local survey.ep --schema humanize.json --fresh-state --output runs/pilot
           ep humanize serve-local survey.ep --output runs/pilot --export-results
+          ep humanize serve-local survey.ep --schema humanize.json --state board.ep@v2 --fresh-state
+          ep humanize serve-local survey.ep --schema humanize.json --check --respondents 3
 
         On Ctrl-C, completed responses are saved as Results in results.ep in the
         output folder, with agent.response_uuid and the local shared-state
@@ -893,9 +900,19 @@ def register(humanize: click.Group) -> None:
         from edsl.humanize_local.session import LocalHumanizeRun, LocalRunError
 
         survey = _load_survey_object(survey_path, local=True)
-        schema = _read_json_or_gzip(schema_path) if schema_path else {}
-        if not isinstance(schema, dict):
-            error("VALIDATION_ERROR", "--schema must contain a JSON object.", exit_code=EXIT_VALIDATION)
+
+        def load_schema():
+            loaded = _read_json_or_gzip(schema_path) if schema_path else {}
+            if not isinstance(loaded, dict):
+                raise ValueError("--schema must contain a JSON object.")
+            for name in optional_questions:
+                loaded.setdefault("questions", {}).setdefault(name, {})["optional"] = True
+            return loaded
+
+        try:
+            schema = load_schema()
+        except ValueError as exc:
+            error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
         script_files: dict[str, dict[str, str]] = {}
         for spec in javascript_specs:
             question, _, rest = spec.partition(":")
@@ -906,32 +923,105 @@ def register(humanize: click.Group) -> None:
             if not Path(file_name).is_file():
                 error("FILE_NOT_FOUND", f"No script file {file_name}.", exit_code=EXIT_NOT_FOUND)
             script_files.setdefault(question, {})[event] = file_name
-        for name in optional_questions:
-            schema.setdefault("questions", {}).setdefault(name, {})["optional"] = True
+        state_maps = []
+        for spec in state_specs:
+            from edsl.sharedstate import SharedStateMap
+
+            path_text, ref = spec, None
+            if "@" in spec and spec.rsplit("@", 1)[0].endswith(".ep"):
+                path_text, ref = spec.rsplit("@", 1)
+            if not Path(path_text).exists():
+                error("FILE_NOT_FOUND", f"No state file {path_text}.", exit_code=EXIT_NOT_FOUND)
+            try:
+                if path_text.endswith(".ep"):
+                    state_maps.append(SharedStateMap.git.load(path_text, ref=ref or "HEAD", sync_coop=False))
+                else:
+                    state_maps.append(SharedStateMap.from_dict(_read_json_or_gzip(path_text)))
+            except Exception as exc:
+                error("VALIDATION_ERROR", f"Could not load a SharedStateMap from {spec}: {exc}",
+                      suggestion="Make one with 'ep state create --machine <machine.json> --state-id <id> --save <path>.ep'.",
+                      exit_code=EXIT_VALIDATION)
         survey_file = Path(survey_path)
         folder = Path(output_dir) if output_dir else survey_file.with_name(
             Path(survey_file.name.removesuffix(".gz")).stem + "-local"
         )
+        if check and hosted_url:
+            error("USAGE_ERROR", "Choose --check or --compare-hosted, not both.", exit_code=EXIT_USAGE)
+        if (check or hosted_url) and not output_dir:
+            # Checks get their own fresh state, apart from interactive runs.
+            folder, fresh_state = folder / ("check" if check else "compare"), True
         try:
             run = LocalHumanizeRun(survey, schema, output_dir=folder, fresh_state=fresh_state,
-                                   script_files=script_files)
+                                   script_files=script_files, state_maps=state_maps)
         except (LocalRunError, ValueError) as exc:
             error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
+        # However this command ends, let another run use the folder.
+        click.get_current_context().call_on_close(run.close)
+        if hosted_url:
+            from edsl.humanize_local.check import CheckUnavailable
+            from edsl.humanize_local.compare import compare
+            from edsl.humanize_local.server import serve
+
+            answers = _read_json_or_gzip(answers_path) if answers_path else {}
+            if not isinstance(answers, dict):
+                error("VALIDATION_ERROR", "--answers must contain a JSON object.", exit_code=EXIT_VALIDATION)
+            try:
+                server = serve(run, port=port, open_browser=False)
+            except Exception as exc:
+                error("RENDERER_UNAVAILABLE", f"Could not start the local survey: {exc}", exit_code=EXIT_ERROR)
+            try:
+                report = compare(run.survey, server.url, hosted_url, answers=answers,
+                                 screenshots=folder / "screenshots",
+                                 reads_state=set(run.survey._state_reads), run=run)
+            except CheckUnavailable as exc:
+                error("CHECK_UNAVAILABLE", str(exc), exit_code=EXIT_ERROR)
+            finally:
+                server.shutdown()
+            report["output_dir"] = str(folder)
+            (folder / "compare.json").write_text(json.dumps(report, indent=2))
+            output(report, warnings=report.pop("notes"))
+            if not report["same"]:
+                sys.exit(EXIT_VALIDATION)
+            return
+        if check:
+            from edsl.humanize_local.check import CheckUnavailable, run_check
+            from edsl.humanize_local.server import serve
+
+            answers = _read_json_or_gzip(answers_path) if answers_path else {}
+            if not isinstance(answers, dict):
+                error("VALIDATION_ERROR", "--answers must contain a JSON object.", exit_code=EXIT_VALIDATION)
+            try:
+                server = serve(run, port=port, open_browser=False)
+            except Exception as exc:
+                error("RENDERER_UNAVAILABLE", f"Could not start the local survey: {exc}", exit_code=EXIT_ERROR)
+            try:
+                report = run_check(run, server.url, respondents=respondents, answers=answers,
+                                   screenshots=folder / "screenshots")
+            except CheckUnavailable as exc:
+                error("CHECK_UNAVAILABLE", str(exc), exit_code=EXIT_ERROR)
+            finally:
+                server.shutdown()
+            report["output_dir"] = str(folder)
+            output(report, warnings=report.pop("warnings"))
+            if not report["ok"]:
+                sys.exit(EXIT_VALIDATION)
+            return
         if export_results:
             try:
                 output({"results": run.save_results()})
             except LocalRunError as exc:
                 error("NO_RESPONSES", str(exc),
                       suggestion="Complete a response with 'ep humanize serve-local' first.", exit_code=EXIT_NOT_FOUND)
-            finally:
-                run.close()
             return
         try:
-            from edsl.humanize_local.server import serve
+            from edsl.humanize_local.server import Watcher, serve
 
-            server = serve(run, port=port, open_browser=not no_browser)
+            watcher = Watcher(
+                run, survey=survey_path, schema=schema_path, load_schema=load_schema,
+                scripts=[f for events in script_files.values() for f in events.values()],
+            )
+            server = serve(run, port=port, open_browser=not no_browser, watcher=watcher)
         except Exception as exc:
-            run.close()
             error("RENDERER_UNAVAILABLE", f"Could not start the local survey: {exc}",
                   suggestion="The first run downloads Expected Parrot's respondent renderer; connect once, then it's cached.",
                   exit_code=EXIT_ERROR)
@@ -954,8 +1044,6 @@ def register(humanize: click.Group) -> None:
                 click.echo(json.dumps({"status": "ok", "data": {"stopped": True, "results": saved}}, indent=2))
             except LocalRunError:
                 click.echo(json.dumps({"status": "ok", "data": {"stopped": True, "results": None}}, indent=2))
-            finally:
-                run.close()
 
     @humanize.command("preview")
     @click.option("--survey", "survey_path", required=True, type=click.Path(exists=True), help="Survey .ep, JSON, or package directory.")

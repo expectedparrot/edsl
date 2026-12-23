@@ -134,7 +134,12 @@ class Handler(BaseHTTPRequestHandler):
                     skip=bool(data.get("skip")),
                 )
             elif action == "log":
-                result = run.log(data["response_uuid"], data["question_name"], data.get("events") or [])
+                result = run.log(data["response_uuid"], data["question_name"], data.get("events") or [],
+                                 client_dropped=data.get("client_dropped") or 0)
+            elif action == "events":
+                result = {"events": run.events(data["response_uuid"])}
+            elif action == "version":
+                result = self.server.watcher.check() if self.server.watcher else {"version": 0, "changed": []}
             elif action == "describe":
                 result = run.describe() | {"state": run.state_views()}
             else:
@@ -144,6 +149,47 @@ class Handler(BaseHTTPRequestHandler):
             self.respond({"error": str(exc)}, 409)
         except Exception as exc:  # keep the dev loop alive; show the error in the page
             self.respond({"error": f"{type(exc).__name__}: {exc}"}, 500)
+
+
+class Watcher:
+    """Notices edits to the survey's files. Schema edits are reloaded; scripts are
+    read on each request anyway; a changed survey needs a restart."""
+
+    def __init__(self, run: LocalHumanizeRun, *, survey=None, schema=None, scripts=(), load_schema=None):
+        self.run, self.load_schema = run, load_schema
+        self.files = {}
+        for kind, path in [("survey", survey), ("schema", schema)] + [("script", p) for p in scripts]:
+            if path:
+                self.files[Path(path)] = kind
+        self.mtimes = {path: self._mtime(path) for path in self.files}
+        self.version, self.notes = 0, []
+        self.lock = threading.Lock()
+
+    @staticmethod
+    def _mtime(path):
+        try:
+            return path.stat().st_mtime_ns
+        except OSError:
+            return None
+
+    def check(self) -> dict:
+        with self.lock:
+            changed = [p for p in self.files if self._mtime(p) != self.mtimes[p]]
+            for path in changed:
+                self.mtimes[path] = self._mtime(path)
+                kind = self.files[path]
+                note = {"path": str(path), "kind": kind}
+                if kind == "schema" and self.load_schema:
+                    try:
+                        self.run.reload_schema(self.load_schema())
+                        note["reloaded"] = True
+                    except Exception as exc:
+                        note["error"] = f"Kept the previous schema: {exc}"
+                elif kind == "survey":
+                    note["error"] = "The survey file changed. Restart serve-local to use it."
+                self.notes.append(note)
+                self.version += 1  # one per note: the page shows as many as the version grew
+            return {"version": self.version, "changed": self.notes[-10:]}
 
 
 class LocalServer(ThreadingHTTPServer):
@@ -160,9 +206,10 @@ class LocalServer(ThreadingHTTPServer):
         # ThreadingMixIn joins non-daemon handlers here before Results export.
         self.server_close()
 
-    def __init__(self, run: LocalHumanizeRun, port: int = 0):
+    def __init__(self, run: LocalHumanizeRun, port: int = 0, watcher: "Watcher | None" = None):
         super().__init__(("127.0.0.1", port), Handler)
         self.run = run
+        self.watcher = watcher
         self.renderer = renderer_assets()
         host, actual_port = self.server_address[:2]
         self.address = f"{host}:{actual_port}"
@@ -171,9 +218,10 @@ class LocalServer(ThreadingHTTPServer):
         self.url = self.origin + self.prefix
 
 
-def serve(run: LocalHumanizeRun, *, port: int = 0, open_browser: bool = True) -> LocalServer:
+def serve(run: LocalHumanizeRun, *, port: int = 0, open_browser: bool = True,
+          watcher: "Watcher | None" = None) -> LocalServer:
     """Start the server on a background thread and return it."""
-    server = LocalServer(run, port)
+    server = LocalServer(run, port, watcher)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     if open_browser:
         webbrowser.open(server.url)

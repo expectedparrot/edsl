@@ -1,6 +1,7 @@
 """ep humanize serve-local: the local runtime for human surveys with scripts and shared state."""
 
 import json
+from pathlib import Path
 import os
 import time
 import urllib.error
@@ -273,13 +274,14 @@ def test_log_limits_and_event_shape(tmp_path):
         "id", "received_at", "client_ts", "response_uuid", "log_session_uuid", "session_state",
         "client_seq", "question_name", "event_name", "payload", "hook_event", "event_type", "source",
     }
-    assert events[0]["session_state"] == "unknown"
+    # Events were dropped, so the session is known to be incomplete, as coopr reports it.
+    assert events[0]["session_state"] == "truncated"
 
     page = run.submit(rid, "game", 10)
     page = run.submit(rid, "player", "Ada")
     run.submit(rid, "comments", "fun")
     saved = [json.loads(line) for line in run.events_path.read_text().splitlines()]
-    assert {e["session_state"] for e in saved} == {"complete"}
+    assert {e["session_state"] for e in saved} == {"truncated"}  # still missing the dropped two
 
 
 def test_script_files_are_reread(tmp_path):
@@ -382,7 +384,7 @@ def test_browser_run_with_real_renderer(tmp_path):
         "const input = this.getQuestionContainer().querySelector('input');\n"
         "const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;\n"
         "set.call(input, '42'); input.dispatchEvent(new Event('input', {bubbles: true}));\n"
-        "ep.log('ready', {q: context.questionName});\n"
+        "ep.log('ready', {q: context.questionName, element: this.getQuestionContainer().className, of: this.getQuestionContainer().closest('[data-question-name]').dataset.questionName});\n"
         "try { eval('1'); } catch (e) { ep.log('eval_blocked'); }\n"
     )
     run = LocalHumanizeRun(game_survey(), {"questions": {"comments": {"optional": True}}},
@@ -406,11 +408,503 @@ def test_browser_run_with_real_renderer(tmp_path):
         record_ = json.loads(run.responses_path.read_text().splitlines()[-1])
         assert record_["answers"]["game"] == 42 and record_["answers"]["player"] == "Robot"
         assert [e["event_name"] for e in run.events()] == ["ready", "eval_blocked"]
+        # Hooks get the question's container, as hosted surveys do, not the page area.
+        assert run.events()[0]["payload"] == {"q": "game", "element": "edsl-question-container", "of": "game"}
     finally:
         instance.shutdown()
 
 
-def test_browser_saves_events_logged_as_the_page_closes(tmp_path):
+# ---- replacing the state definition --------------------------------------------------
+
+
+def board_v2(commands=True):
+    from edsl.sharedstate import local
+
+    old = board_map().machine
+    view = dict(old.view)
+    view["top"] = field("scores").sorted_by(item="e", key=local("e").get("score"), descending=True).taken(2)
+    machine = Machine(name=old.name, constants=old.constants, fields=old.fields,
+                      commands=old.commands if commands else {}, view=view)
+    return SharedStateMap(SharedState(board=machine), state_id="local-board-test")
+
+
+def test_a_replacement_definition_is_used(tmp_path):
+    run = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path, state_maps=[board_v2()])
+    assert run.describe()["state_replaced"] == ["local-board-test"]
+    finish(run, "Ada", 10)
+    page = play(run, "Bo", 90)
+    assert [e["name"] for e in page["shared_state"]["board"]["top"]] == ["Bo", "Ada"]
+    assert "top" in json.dumps(run.results().shared_state["bindings"][0]["definition"])
+
+
+def test_a_replacement_must_fit_the_survey(tmp_path):
+    with pytest.raises(LocalRunError, match="command board.submit isn't in the replacement"):
+        LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path, state_maps=[board_v2(commands=False)])
+    other = SharedStateMap(board_v2().definition, state_id="someone-else")
+    with pytest.raises(LocalRunError, match="No step in this survey uses state_id 'someone-else'"):
+        LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path, state_maps=[other])
+
+
+def test_a_changed_definition_over_existing_state_is_refused(tmp_path):
+    first = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path)
+    finish(first)
+    first.close()
+    with pytest.raises(LocalRunError, match="another definition.*--fresh-state"):
+        LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path, state_maps=[board_v2()])
+    run = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path, state_maps=[board_v2()], fresh_state=True)
+    assert play(run)["shared_state"]["board"]["plays"] == 1
+
+
+def test_cli_state_option_reads_a_package_at_a_ref(tmp_path):
+    from edsl.__main__ import app
+
+    package = tmp_path / "board.ep"
+    board_map().git.save(package, sync_coop=False)
+    first = SharedStateMap.git.load(package, sync_coop=False).git.commit
+    board_v2().git.save(package, message="add top", sync_coop=False)
+    survey_path = tmp_path / "survey.json"
+    survey_path.write_text(json.dumps(game_survey().to_dict()))
+    out = tmp_path / "out"
+
+    runner = CliRunner()
+    base = ["humanize", "serve-local", str(survey_path), "--schema", _schema_file(tmp_path), "--output", str(out)]
+    result = runner.invoke(app, base + ["--state", f"{package}@{first}", "--export-results"])
+    assert json.loads(result.output)["error"]["code"] == "NO_RESPONSES"  # loaded fine; nobody played yet
+    result = runner.invoke(app, base + ["--state", str(package), "--export-results"])
+    assert "another definition" in json.loads(result.output)["error"]["message"]
+    result = runner.invoke(app, base + ["--state", str(tmp_path / "missing.ep")])
+    assert json.loads(result.output)["error"]["code"] == "FILE_NOT_FOUND"
+
+
+# ---- watching files, resuming, drawer --------------------------------------------------
+
+
+def test_watcher_reloads_schema_and_flags_survey_changes(tmp_path):
+    import os
+    from edsl.humanize_local.server import Watcher
+
+    schema_path = tmp_path / "humanize.json"
+    schema_path.write_text(json.dumps(SCHEMA))
+    survey_path = tmp_path / "survey.json"
+    survey_path.write_text("{}")
+    run = LocalHumanizeRun(game_survey(), SCHEMA, output_dir=tmp_path / "out")
+    watcher = Watcher(run, survey=survey_path, schema=schema_path,
+                      load_schema=lambda: json.loads(schema_path.read_text()))
+    assert watcher.check() == {"version": 0, "changed": []}
+
+    def touch(path, text):
+        path.write_text(text)
+        stamp = time.time() + watcher.version + 5
+        os.utime(path, (stamp, stamp))
+
+    edited = json.loads(json.dumps(SCHEMA))
+    edited["questions"]["game"]["javascript"]["hooks"]["question.ready"] = "ep.log('v2');"
+    touch(schema_path, json.dumps(edited))
+    result = watcher.check()
+    assert result["version"] == 1 and result["changed"][-1]["reloaded"] is True
+    assert run.hooks("game") == {"question.ready": "ep.log('v2');"}
+
+    touch(schema_path, json.dumps({"questions": {"nope": {"optional": True}}}))
+    assert "Kept the previous schema" in watcher.check()["changed"][-1]["error"]
+    assert run.hooks("game") == {"question.ready": "ep.log('v2');"}
+
+    touch(survey_path, "{ }")
+    assert "Restart serve-local" in watcher.check()["changed"][-1]["error"]
+
+    # Two files changed at once: the page shows as many notes as the version grew.
+    before = watcher.version
+    touch(schema_path, json.dumps({"questions": {"nope": {"optional": True}}}))
+    touch(survey_path, "{  }")
+    result = watcher.check()
+    assert result["version"] == before + 2
+    assert all(note["error"] for note in result["changed"][-2:])
+
+
+def test_page_reports_payload_bytes_and_events_for_resuming(server):
+    _, _, raw = request(server, server.prefix + "api", {"action": "start"})
+    rid = json.loads(raw)["response_uuid"]
+    request(server, server.prefix + "api", {"action": "log", "response_uuid": rid, "question_name": "game",
+                                            "events": [{"event_name": "a", "payload": {"x": 1}}]})
+    _, _, raw = request(server, server.prefix + "api", {"action": "page", "response_uuid": rid})
+    page = json.loads(raw)
+    assert (page["events"], page["payload_bytes"]) == (1, len('{"x":1}'))  # compact, as coopr counts
+    _, _, raw = request(server, server.prefix + "api", {"action": "events", "response_uuid": rid})
+    assert [e["event_name"] for e in json.loads(raw)["events"]] == ["a"]
+    _, _, raw = request(server, server.prefix + "api", {"action": "version"})
+    assert json.loads(raw) == {"version": 0, "changed": []}
+
+
+def _browser_or_skip():
+    channel = os.environ.get("EDSL_OFFLINE_BROWSER")
+    if not channel:
+        pytest.skip("Set EDSL_OFFLINE_BROWSER=chrome to run the installed browser.")
+    return channel, pytest.importorskip("playwright.sync_api")
+
+
+def test_browser_reload_resumes_and_script_edits_reload(tmp_path):
+    channel, playwright = _browser_or_skip()
+    from edsl.humanize_local.server import Watcher, serve
+
+    script = tmp_path / "game.js"
+    script.write_text("ep.log('v1');")
+    run = LocalHumanizeRun(game_survey(), output_dir=tmp_path / "out",
+                           script_files={"game": {"question.ready": script}})
+    instance = serve(run, open_browser=False, watcher=Watcher(run, scripts=[script]))
+    try:
+        with playwright.sync_playwright() as p, p.chromium.launch(channel=channel) as browser:
+            page = browser.new_page(viewport={"width": 800, "height": 900})
+            page.set_default_timeout(10000)
+            page.goto(instance.url)
+            page.wait_for_selector('body[data-hooks-done="game"]')
+            rid = page.get_attribute("body", "data-response-uuid")
+            assert page.is_hidden("#dev")  # narrow window: drawer starts closed
+            page.click("#dev-toggle")
+            assert page.is_visible("#dev")
+
+            page.reload()
+            page.wait_for_selector('body[data-hooks-done="game"]')
+            assert page.get_attribute("body", "data-response-uuid") == rid
+            page.locator("#event-log", has_text="same respondent").wait_for()
+
+            script.write_text("ep.log('v2');")
+            page.locator("#event-log", has_text="script changed").wait_for()
+            page.locator("#event-log", has_text="game · v2").wait_for()
+            deadline = time.time() + 5  # events are sent in batches
+            while len(run.events(rid)) < 3 and time.time() < deadline:
+                time.sleep(0.1)
+        assert [e["event_name"] for e in run.events(rid)] == ["v1", "v1", "v2"]
+    finally:
+        instance.shutdown()
+
+
+def test_check_mode_reports_and_shares_state(tmp_path):
+    _browser_or_skip()
+    from edsl.__main__ import app
+
+    survey_path = tmp_path / "survey.json"
+    survey_path.write_text(json.dumps(game_survey().to_dict()))
+    answers = tmp_path / "answers.json"
+    answers.write_text(json.dumps({"player": ["Ada", "Bo"], "game": [5, 50]}))
+    good = tmp_path / "good.js"
+    good.write_text("ep.log('ready');")
+    base = ["humanize", "serve-local", str(survey_path), "--optional", "comments", "--check"]
+
+    result = CliRunner().invoke(app, base + ["--javascript", f"game:question.ready={good}", "--respondents", "2",
+                                             "--answers", str(answers), "--output", str(tmp_path / "ok")])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)["data"]
+    assert data["ok"] and data["pages_checked"] == 6
+    assert [s["name"] for s in data["shared_state"]["board"]["scores"]] == ["Ada", "Bo"]
+    assert all(Path(p["screenshot"]).exists() for p in data["pages"])
+
+    bad = tmp_path / "bad.js"
+    bad.write_text("ep.log('big', 'x'.repeat(5000)); throw new Error('boom');")
+    result = CliRunner().invoke(app, base + ["--javascript", f"game:question.ready={bad}", "--output", str(tmp_path / "bad")])
+    assert result.exit_code != 0
+    problems = json.loads(result.output)["data"]["pages"][0]["problems"]
+    assert any("boom" in p for p in problems) and any("limit is 4000" in p for p in problems)
+
+
+@pytest.mark.parametrize("question_type", ["multiple_choice", "dropdown"])
+@pytest.mark.parametrize("use_code", [True, False])
+def test_check_simulates_displayed_options(tmp_path, question_type, use_code):
+    from edsl.humanize_local.check import _answer_for
+    from edsl.questions.question_registry import get_question_class
+
+    options = ["Red", "Green"]
+    question = get_question_class(question_type)(
+        question_name="pick", question_text="Pick", question_options=options, use_code=use_code)
+    run = LocalHumanizeRun(Survey([question]), output_dir=tmp_path)
+    rid = run.start()["response_uuid"]
+    page = run.submit(rid, "pick", _answer_for(run, rid, "pick", 0, {}))
+    answer = page["answers"]["pick"]
+    assert set(answer if isinstance(answer, list) else [answer]) <= set(options)
+
+
+def test_check_simulates_filled_in_options(tmp_path):
+    from edsl.humanize_local.check import _answer_for
+
+    survey = Survey([
+        QuestionFreeText(question_name="player", question_text="Name?"),
+        QuestionMultipleChoice(question_name="pick", question_text="Pick",
+                               question_options=["{{ player.answer }}", "{{ player.answer }} again"]),
+    ])
+    run = LocalHumanizeRun(survey, output_dir=tmp_path)
+    rid = run.start()["response_uuid"]
+    run.submit(rid, "player", "Ada")
+    page = run.submit(rid, "pick", _answer_for(run, rid, "pick", 0, {}))
+    assert page["status"] == "completed" and page["answers"]["pick"] in ("Ada", "Ada again")
+
+
+def test_check_simulates_budget_and_rank(tmp_path):
+    from edsl import QuestionBudget, QuestionRank
+    from edsl.humanize_local.check import _answer_for
+
+    survey = Survey([
+        QuestionBudget(question_name="spend", question_text="Split", question_options=["A", "B"], budget_sum=10),
+        QuestionRank(question_name="words", question_text="Rank", question_options=["A", "B"], num_selections=2),
+        QuestionRank(question_name="numbers", question_text="Rank", question_options=[10, 20], num_selections=2),
+    ])
+    run = LocalHumanizeRun(survey, output_dir=tmp_path)
+    page = run.start()
+    rid = page["response_uuid"]
+    for name in survey.question_names:
+        page = run.submit(rid, name, _answer_for(run, rid, name, 0, {}))
+        assert "error" not in page, page
+    assert sum(page["answers"]["spend"]) == 10
+    assert sorted(page["answers"]["words"]) == ["A", "B"] and sorted(map(str, page["answers"]["numbers"])) == ["10", "20"]
+
+
+def test_check_reports_hook_cleanup_errors(tmp_path):
+    channel, _ = _browser_or_skip()
+    from edsl.humanize_local.check import run_check
+    from edsl.humanize_local.server import serve
+
+    script = tmp_path / "game.js"
+    script.write_text("ep.log('ready'); return () => { throw new Error('cleanup boom'); };")
+    run = LocalHumanizeRun(game_survey(), output_dir=tmp_path / "out",
+                           script_files={"game": {"question.ready": script}})
+    instance = serve(run, open_browser=False)
+    try:
+        report = run_check(run, instance.url, answers={"game": 5}, settle=0.5, channel=channel)
+    finally:
+        instance.shutdown()
+    assert [page["question"] for page in report["pages"]] == ["game", "player", "comments"]
+    assert any("cleanup boom" in problem for problem in report["pages"][0]["problems"])
+    assert report["pages_with_problems"] == 1
+
+
+def test_browser_script_edits_keep_the_draft_answer(tmp_path):
+    channel, playwright = _browser_or_skip()
+    from edsl.humanize_local.server import Watcher, serve
+
+    script = tmp_path / "name.js"
+    script.write_text("ep.log('v1');")
+    survey = Survey([QuestionFreeText(question_name="name", question_text="Name?")])
+    run = LocalHumanizeRun(survey, output_dir=tmp_path / "out", script_files={"name": {"question.ready": script}})
+    instance = serve(run, open_browser=False, watcher=Watcher(run, scripts=[script]))
+    try:
+        with playwright.sync_playwright() as p, p.chromium.launch(channel=channel) as browser:
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page.set_default_timeout(10000)
+            page.goto(instance.url)
+            page.locator("#event-log", has_text="v1").wait_for()
+            page.fill("#respondent textarea", "Half an answer")
+            page.wait_for_timeout(1200)  # the page has polled at least once
+            script.write_text("ep.log('v2');")
+            page.locator("#event-log", has_text="name · v2").wait_for()
+            assert page.input_value("#respondent textarea") == "Half an answer"
+    finally:
+        instance.shutdown()
+
+
+@pytest.mark.parametrize("leave", ["next", "close"])
+def test_browser_reports_events_dropped_after_the_last_batch(tmp_path, leave):
+    channel, playwright = _browser_or_skip()
+    from edsl.humanize_local.server import serve
+
+    script = tmp_path / "name.js"
+    script.write_text("ep.log('ok'); window.logBig = () => ep.log('big', 'x'.repeat(5000));")
+    survey = Survey([QuestionFreeText(question_name="name", question_text="Name?")])
+    run = LocalHumanizeRun(survey, output_dir=tmp_path / "out", script_files={"name": {"question.ready": script}})
+    instance = serve(run, open_browser=False)
+
+    def wait_until(condition):
+        deadline = time.monotonic() + 5
+        while not condition() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert condition()
+
+    try:
+        with playwright.sync_playwright() as p, p.chromium.launch(channel=channel) as browser:
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page.set_default_timeout(10000)
+            page.goto(instance.url)
+            wait_until(lambda: len(run.events()) == 1)
+            page.fill("#respondent textarea", "Ada")
+            if leave == "next":
+                page.evaluate("() => { window.logBig(); document.querySelector('.edsl-next-button').click(); }")
+                wait_until(run.completed_records)
+            else:
+                page.evaluate("() => window.addEventListener('pagehide', window.logBig)")
+                page.goto("about:blank")
+            wait_until(lambda: run.events()[0]["session_state"] == "truncated")
+    finally:
+        instance.shutdown()
+
+
+def test_compare_listens_before_opening_the_page(tmp_path):
+    from edsl.humanize_local.compare import walk
+
+    calls = []
+
+    class Page:
+        def on(self, event, handler):
+            calls.append(event)
+
+        def goto(self, url):
+            calls.append("goto")
+
+        def wait_for_selector(self, *args, **kwargs):
+            raise TimeoutError
+
+    assert walk(Page(), "http://x.test", game_survey(), {}, label="local", shots=tmp_path)["finished"] is False
+    assert calls == ["console", "pageerror", "goto"]
+
+
+def test_browser_compare_fills_dropdowns_and_displayed_options(tmp_path):
+    channel, _ = _browser_or_skip()
+    from edsl import QuestionDropdown
+    from edsl.humanize_local.compare import compare
+    from edsl.humanize_local.server import serve
+
+    survey = Survey([
+        QuestionDropdown(question_name="city", question_text="Where?", question_options=["Oslo", "Lima", "New Lima"]),
+        QuestionMultipleChoice(question_name="again", question_text="Again?",
+                               question_options=["Yes, {{ city.answer }}", "No, not {{ city.answer }}"]),
+    ])
+    runs = [LocalHumanizeRun(survey, output_dir=tmp_path / name) for name in ("here", "there")]
+    servers = [serve(run, open_browser=False) for run in runs]
+    try:
+        report = compare(survey, servers[0].url, servers[1].url, answers={"city": "Lima"}, settle=0.3,
+                         screenshots=tmp_path / "shots", channel=channel, run=runs[0])
+    finally:
+        for server in servers:
+            server.shutdown()
+    assert report["same"], report
+    answers = [run.completed_records()[0]["answers"] for run in runs]
+    assert answers[0] == answers[1] and "Lima" in str(answers[0]["city"]) and "Lima" in answers[0]["again"]
+
+
+def test_compare_preview_url_and_answers():
+    from edsl.humanize_local.compare import answers_for, preview_url
+
+    assert preview_url("https://x.test/respond/human-surveys/abc?token=t&save_response=true") == \
+        "https://x.test/respond/human-surveys/abc?token=t&save_response=false"
+    given = answers_for(game_survey(), {"player": ["Ada", "Bo"], "game": 7})
+    assert given["player"] == "Ada" and given["game"] == 7 and given["double"] is None
+
+
+def test_compare_differences_separate_renderer_and_state_noise():
+    from edsl.humanize_local.compare import _differences
+
+    def page(**layout):
+        base = {"container_class": "edsl-question-container", "width": 768, "height": 300, "elements": 4,
+                "canvases": 0, "inputs": ["textarea"], "edsl_classes": ["edsl-question"],
+                "elements_below_next": 0, "bottom_below_first_screen": False, "next_top": 400}
+        return {"layout": {**base, **layout}, "events": [], "errors": []}
+
+    diffs, minor = _differences(page(), page(elements=6))
+    assert diffs == [] and "wrapper" in minor[0]
+    diffs, _ = _differences(page(canvases=0, height=80), page(canvases=1, height=548))
+    assert any("canvases" in d for d in diffs) and any("height" in d for d in diffs)
+    diffs, minor = _differences(page(height=250), page(height=460, edsl_classes=["edsl-question", "edsl-table"]),
+                                shows_state=True)
+    assert diffs == [] and len(minor) == 2
+    a, b = page(), page()
+    a["events"] = [{"event_name": "ready", "payload_keys": ["x"]}]
+    b["events"] = [{"event_name": "ready", "payload_keys": ["x", "y"]}]
+    diffs, _ = _differences(a, b)
+    assert "payload keys" in diffs[0]
+
+
+def test_browser_compare_against_another_server(tmp_path):
+    """Two local servers stand in for local and hosted: same script, then a different one."""
+    _browser_or_skip()
+    from edsl.humanize_local.compare import compare
+    from edsl.humanize_local.server import serve
+
+    def start(name, body):
+        script = tmp_path / f"{name}.js"
+        script.write_text(body)
+        run = LocalHumanizeRun(game_survey(), output_dir=tmp_path / name,
+                               script_files={"game": {"question.ready": script}})
+        return run, serve(run, open_browser=False)
+
+    draw = ("const c = document.createElement('canvas'); this.getQuestionContainer().appendChild(c);"
+            "ep.log('ready', {w: 1});")
+    run, here = start("here", draw)
+    _, same = start("same", draw)
+    _, other = start("other", "ep.log('ready', {w: 1, extra: 2});")
+    answers = {"game": 5, "player": "Ada", "comments": "ok"}
+    try:
+        report = compare(run.survey, here.url, same.url, answers=answers, settle=0.5,
+                         screenshots=tmp_path / "shots-same", reads_state=set(run.survey._state_reads))
+        assert report["same"], report["pages"]
+        assert report["path"]["local"] == ["game", "player", "comments"]
+        game = report["pages"][0]
+        assert [e["event_name"] for e in game["local"]["events"]] == ["ready"]
+        assert game["local"]["layout"]["canvases"] == 1
+
+        report = compare(run.survey, here.url, other.url, answers=answers, settle=0.5,
+                         screenshots=tmp_path / "shots-other")
+        assert not report["same"] and report["pages_differing"] == ["game"]
+        diffs = report["pages"][0]["differences"]
+        assert any("canvases: 1 local, 0 hosted" in d for d in diffs)
+        assert any("payload keys" in d for d in diffs)
+    finally:
+        for server in (here, same, other):
+            server.shutdown()
+
+
+def test_session_state_follows_coopr(tmp_path):
+    run = LocalHumanizeRun(game_survey(), output_dir=tmp_path)
+    clean, lossy = run.start()["response_uuid"], run.start()["response_uuid"]
+    run.log(clean, "game", [{"event_name": "ok", "payload": {}}])
+    run.log(lossy, "game", [{"event_name": "ok", "payload": {}}], client_dropped=1)
+    assert {e["session_state"] for e in run.events(clean)} == {"unknown"}  # not ended yet
+    for rid in (clean, lossy):
+        run.submit(rid, "game", 1); run.submit(rid, "player", "A"); run.submit(rid, "comments", "c")
+    saved = {e["response_uuid"]: e["session_state"]
+             for e in map(json.loads, run.events_path.read_text().splitlines())}
+    assert saved == {clean: "complete", lossy: "truncated"}
+
+
+def test_restart_ignores_old_submissions_and_hooks(tmp_path):
+    channel, playwright = _browser_or_skip()
+    from edsl.humanize_local.server import serve
+
+    hook = tmp_path / "game.js"
+    hook.write_text("window.firstHook = window.firstHook || ep; ep.log('ready');")
+    run = LocalHumanizeRun(game_survey(), output_dir=tmp_path / "out",
+                           script_files={"game": {"question.ready": hook}})
+    instance = serve(run, open_browser=False)
+    try:
+        with playwright.sync_playwright() as p, p.chromium.launch(channel=channel) as browser:
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page.set_default_timeout(10000)
+            page.goto(instance.url)
+            page.wait_for_selector('body[data-hooks-done="game"]')
+            first = page.get_attribute("body", "data-response-uuid")
+            # Hold the old response after the server has accepted its answer.
+            page.evaluate("""() => {
+                const send = window.fetch;
+                window.fetch = async (url, options) => {
+                    const result = await send(url, options);
+                    if (options?.body && JSON.parse(options.body).action === "submit") {
+                        await new Promise(resolve => { window.release = resolve; });
+                    }
+                    return result;
+                };
+            }""")
+            page.locator("#respondent input").first.fill("42")
+            page.click(".edsl-next-button")
+            page.wait_for_function("() => !!window.release")
+            page.click("#restart")
+            page.wait_for_function("""first => document.body.dataset.responseUuid !== first &&
+                document.body.dataset.hooksDone === 'game'""", arg=first)
+            second = page.get_attribute("body", "data-response-uuid")
+            page.evaluate("() => { window.firstHook.log('late'); window.release(); }")
+            page.wait_for_timeout(650)  # Includes the 400ms event flush.
+            assert page.get_attribute("body", "data-response-uuid") == second
+            assert [event["event_name"] for event in run.events(second)] == ["ready"]
+    finally:
+        instance.shutdown()
+
+
+# Browsers deliver about 64 KB after a page closes, so each case leaves less than that.
+@pytest.mark.parametrize("early, late, wait", [(30, 10, True), (12, 4, False)], ids=["sent", "queued"])
+def test_browser_saves_events_logged_as_the_page_closes(tmp_path, early, late, wait):
     channel = os.environ.get("EDSL_OFFLINE_BROWSER")
     if not channel:
         pytest.skip("Set EDSL_OFFLINE_BROWSER=chrome to run the installed browser.")
@@ -419,9 +913,9 @@ def test_browser_saves_events_logged_as_the_page_closes(tmp_path):
 
     script = tmp_path / "game.js"
     script.write_text(
-        "for (let i = 0; i < 30; i++) ep.log('early', {i, text: 'x'.repeat(3000)});\n"
+        f"for (let i = 0; i < {early}; i++) ep.log('early', {{i, text: 'x'.repeat(3000)}});\n"
         "window.addEventListener('pagehide', () => {\n"
-        "  for (let i = 0; i < 10; i++) ep.log('late', {i, text: 'x'.repeat(3000)});\n"
+        f"  for (let i = 0; i < {late}; i++) ep.log('late', {{i, text: 'x'.repeat(3000)}});\n"
         "}, {capture: true});\n"
     )
     run = LocalHumanizeRun(game_survey(), output_dir=tmp_path / "out",
@@ -432,13 +926,20 @@ def test_browser_saves_events_logged_as_the_page_closes(tmp_path):
             page = browser.new_page()
             page.goto(instance.url)
             page.locator("#event-log", has_text="early").wait_for()
+
+            def wait_for_events(count):
+                deadline = time.monotonic() + 5
+                while len(run.events()) < count and time.monotonic() < deadline:
+                    time.sleep(0.05)
+
+            if wait:
+                wait_for_events(early)
+                assert [e["payload"]["i"] for e in run.events()] == list(range(early))
             page.goto("about:blank")
-            deadline = time.monotonic() + 5
-            while len(run.events()) < 40 and time.monotonic() < deadline:
-                time.sleep(0.05)
+            wait_for_events(early + late)
         events = run.events()
-        assert [e["payload"]["i"] for e in events if e["event_name"] == "early"] == list(range(30))
-        assert sorted(e["payload"]["i"] for e in events if e["event_name"] == "late") == list(range(10))
+        assert sorted(e["payload"]["i"] for e in events if e["event_name"] == "early") == list(range(early))
+        assert sorted(e["payload"]["i"] for e in events if e["event_name"] == "late") == list(range(late))
     finally:
         instance.shutdown()
 
