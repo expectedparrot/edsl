@@ -33,10 +33,122 @@ def _load_machine(path: str):
         )
 
 
+def _compile_definition(path, example):
+    from importlib import import_module
+    from pathlib import Path
+
+    from edsl.sharedstate import Machine, SharedState, SharedStateMap
+
+    if example:
+        from edsl.examples.shared_state.machine_primitives.__main__ import EXAMPLES
+
+        if example not in EXAMPLES:
+            raise ValueError("Choose an example from " + ", ".join(EXAMPLES))
+        return import_module(
+            f"edsl.examples.shared_state.machine_primitives.{example}"
+        ).build_machine()
+    if Path(path).is_dir() or Path(path).suffix == ".ep":
+        from edsl import Jobs, Survey
+        from edsl.cli_shared import load_any_object
+        from edsl.sharedstate.explorer import survey_flow
+        from edsl.sharedstate.model import StateStep
+
+        source = load_any_object(path, preview=True)
+        survey = source.survey if isinstance(source, Jobs) else source
+        if not isinstance(survey, Survey):
+            raise ValueError("Expected a Survey or Jobs package")
+        machines = {}
+        for _, step in survey_flow(survey):
+            if isinstance(step, StateStep):
+                machine = step.definition.machines[step.target]
+                previous = machines.setdefault(step.target, machine)
+                if previous.to_dict() != machine.to_dict():
+                    raise ValueError(f"Conflicting definitions for {step.target}")
+        if not machines:
+            raise ValueError("Survey has no shared-state bindings")
+        return SharedState(**machines)
+    data = read_json_file(path)
+    if not isinstance(data, dict):
+        raise ValueError("Expected a JSON object")
+    if data.get("type") == "shared_state_definition":
+        return SharedState.from_dict(data)
+    if data.get("type") == "shared_state_map":
+        return SharedStateMap.from_dict(data).definition
+    return Machine.from_dict(data)
+
+
 def register(app: click.Group, results: click.Group) -> None:
     @app.group("state")
     def state_group():
-        """Validate, inspect, simulate, and explore shared-state machines."""
+        """Validate, inspect, simulate, explore, and compile shared-state machines."""
+
+    @state_group.command("compile")
+    @click.argument("path", required=False, type=click.Path(exists=True))
+    @click.option(
+        "--file", "file_path", type=click.Path(exists=True), help="Alias for PATH."
+    )
+    @click.option(
+        "--example", help="Bundled machine, e.g. survey_quota or double_auction."
+    )
+    @click.option(
+        "--target",
+        type=click.Choice(["rust", "native", "wasm"]),
+        default="rust",
+        show_default=True,
+    )
+    @click.option(
+        "--no-cache",
+        is_flag=True,
+        help="Build without storing or using a cached native or Wasm binary.",
+    )
+    @click.option(
+        "-o",
+        "--output",
+        "destination",
+        required=True,
+        type=click.Path(),
+        help="New Cargo directory (rust) or binary file (native, wasm).",
+    )
+    def state_compile(path, file_path, example, target, no_cache, destination):
+        """Compile machines from Machine/SharedState JSON or a local Survey/Jobs .ep.
+
+        Only the machine logic is compiled. The host manages scope and storage.
+        Binary builds require Cargo and may fetch locked dependencies.
+        """
+        from edsl.sharedstate.exceptions import SharedStateError
+
+        if sum(bool(x) for x in (path, file_path, example)) != 1:
+            error(
+                "USAGE_ERROR",
+                "Choose one PATH, --file or --example.",
+                exit_code=EXIT_USAGE,
+            )
+        try:
+            compiled = _compile_definition(path or file_path, example).compile()
+        except (
+            SharedStateError,
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+        ) as exc:
+            error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
+        try:
+            result = (
+                compiled.write(destination)
+                if target == "rust"
+                else compiled.build(destination, target=target, cache=not no_cache)
+            )
+        except (OSError, RuntimeError) as exc:
+            error("BUILD_ERROR", str(exc), exit_code=EXIT_ERROR)
+        output(
+            {
+                "target": target,
+                "path": str(result),
+                "machines": list(compiled.names),
+                "native_modules": compiled.native_modules,
+            }
+        )
 
     @state_group.command("explore")
     @click.argument("path", required=False, type=click.Path(exists=True))

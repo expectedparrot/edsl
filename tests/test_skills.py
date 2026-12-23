@@ -1,4 +1,5 @@
 import json
+import runpy
 import shlex
 from pathlib import Path
 from unittest.mock import Mock
@@ -102,6 +103,21 @@ def test_html_heading_and_link_fragments_share_a_slug():
     fragment = "per-question-model--system-prompt-thinking_question"
 
     assert _anchor_slug(heading) == _anchor_slug(fragment)
+
+
+def test_installed_self_play_example_learns_winning_moves_without_rust(tmp_path):
+    name = "edsl-shared-state-rust"
+    result = CliRunner().invoke(
+        skills_command, ["install", "--skill", name, "--target", str(tmp_path)]
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["status"] == "ok"
+    demo = runpy.run_path(str(tmp_path / name / "scripts" / "self_play.py"))
+    policy = demo["train"](demo["game"](), episodes=500, seed=7)
+    for left in range(1, 11):
+        assert 1 <= policy[left] <= min(2, left)
+        if left % 3:
+            assert (left - policy[left]) % 3 == 0
 
 
 def test_skills_routing_lists_linked_worked_example_reference():

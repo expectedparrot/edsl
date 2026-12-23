@@ -312,3 +312,253 @@ Path("cases.json").write_text(json.dumps(cases))
 ```bash
 ep state check --file review.json --cases cases.json --check-completion
 ```
+
+## Compiling machines to Rust
+
+The experimental compiler generates a Cargo project from a Machine, SharedState,
+or SharedStateMap JSON file. A local Survey or Jobs `.ep` supplies the machines
+its survey steps reference. For example, to try the bundled quota machine, use
+a fresh directory for source and a fresh file for each binary.
+
+```bash
+ep state compile --example survey_quota --target rust -o quota-src
+ep state compile --example survey_quota --target native -o quota
+ep state compile --example survey_quota --target wasm -o quota.wasm
+```
+
+Replace `--example survey_quota` with a path such as `machine.json` or `survey.ep`.
+Source generation needs only EDSL. Binary builds need a current stable Rust
+toolchain and Cargo. Cargo may download the dependencies pinned in the generated
+lockfile. For WebAssembly, install the target with
+`rustup target add wasm32-unknown-unknown`.
+
+Inspect the generated functions in `quota-src/src/machines.rs`. They call shared
+Rust primitives in `runtime.rs` for JSON values, type checks, arithmetic, and
+transaction outcomes. You can build the project independently with
+`cargo build --locked --release --manifest-path quota-src/Cargo.toml`.
+
+### Running a compiled machine
+
+The native executable accepts one JSON request per line on standard input and
+writes one response per line. By default each request supplies its own state.
+Two independent requests might look like this.
+
+```bash
+./quota <<'JSON'
+{"op":"initial_state"}
+{"op":"execute","state":{"admissions":{},"enrollment_closed":false},"command":"screen","inputs":{"respondent_id":"Amina","group":"A"}}
+JSON
+```
+
+On success, read `data` from the response. For `execute` and `close_result`, pass
+`data.state` to the next operation. Check `data.event.status` for `applied`, `noop`,
+or `rejected`. A rejected command returns the original state. Invalid requests
+return `{"status":"error","error":"..."}`. For a multi-machine project, set
+`machine` to one of the keys listed in the compile receipt on every request.
+
+| Operation | Required request fields beyond `op` | Optional fields | Result |
+| --- | --- | --- | --- |
+| `initial_state` | None | | State |
+| `execute` | `state`, `command`, `inputs` | `current` | State and event |
+| `execute_many` | `commands` | `state`, `events` | Final state and event list |
+| `render_view` | `state` | `current`, `closed` | View |
+| `complete` | `state` | | Boolean |
+| `close_result` | `state` | | State and event |
+
+The host chooses the scope, persists the resulting state, coordinates concurrent
+writers, and runs the survey. The compiled artifact includes constants and
+internal logic. Only distribute it to people who can see that information.
+
+### Python
+
+```python
+from edsl.examples.shared_state.machine_primitives.survey_quota import build_machine
+
+with build_machine().compile(target="rust") as compiled:
+    compiled.build()
+    result = compiled.execute(
+        compiled.initial_state(), "screen", {"respondent_id": "Amina", "group": "A"}
+    )
+    assert result.event["status"] == "applied"
+    view = compiled.render_view(result.state, current={"respondent_id": "Amina"})
+    assert view["admitted"]
+```
+
+Use `compiled.source()` for the machine-specific module or
+`compiled.write("quota-project")` for the full project. The first Python request
+starts a native worker. Further calls on the same compiler reuse it, one request
+at a time. Leaving the context manager or calling `compiled.close()` stops it.
+
+### Reusing builds
+
+Native and WebAssembly builds cache the executable under the current user's
+EDSL cache directory. The key covers the generated source, runtime, Cargo
+manifest and lockfile, Rust compiler version, host, target and build flags.
+Cached builds still require the toolchain to identify compatible artifacts.
+The binary includes machine constants. Use a private directory, configurable
+with `EDSL_RUST_CACHE_DIR` or `compiled.build(cache_dir=...)`.
+
+Use `compiled.build("quota-bin")` to export a separate executable. For a
+temporary build without a persistent cache entry, call
+`compiled.build(cache=False)` before the first request. The CLI accepts
+`ep state compile --no-cache` for a fresh build.
+
+### Sessions and batches
+
+Python remains the default and needs no Rust installation. Use the same
+commands with either backend. The following simulation uses pure Python.
+
+```python
+from edsl.examples.shared_state.machine_primitives.survey_quota import build_machine
+
+machine = build_machine(quota_a=1, quota_b=1)
+commands = [
+    ("screen", {"respondent_id": "Amina", "group": "A"}),
+    ("screen", {"respondent_id": "Ben", "group": "B"}),
+]
+with machine.session() as session:
+    events = session.execute_many(commands)
+    assert session.complete()
+    saved = session.snapshot()
+```
+
+Use `machine.session(backend="rust")` to opt into Rust. For repeated runs, keep
+the compiler and its worker open and start independent sessions.
+
+```python
+with machine.compile() as compiled:
+    with compiled.session() as session:
+        assert session.execute_many(commands) == events
+        assert session.snapshot() == saved
+    with compiled.session(state=saved) as resumed:
+        assert resumed.render_view()["quotas_full"]
+        resumed.finish()
+```
+
+Each session keeps its own state. Use `session.execute(name, inputs)` when the
+next decision depends on the last event. Use `execute_many` for a known trace.
+Each step accepts `(name, inputs)` or `(name, inputs, current)`. A rejected
+command leaves state unchanged and later commands still run. A validation
+error discards the batch. Passing `events=False` returns an empty list and
+skips event delivery, including rejections. Use it only when the final state
+is sufficient. `finish()` applies machine close effects. Exiting a session
+releases resources without applying those effects. Take snapshots to recover
+from worker loss. Sessions are in-memory simulations with no durable storage.
+
+For custom Python limits or registered algorithms, use
+`runtime.session(machine)`. For an explicit starting state and one batch,
+`runtime.execute_many(machine, state, commands)` and
+`compiled.execute_many(state, commands)` return a `BatchResult` with `state` and
+`events`. With a compiled bundle, select the machine using `machine="name"`.
+
+The raw `execute_many` request uses an array of objects with `command`,
+`inputs` and optional `current`. Omitting `state` starts at the initial state.
+The compiled engine checks the command array against the JSON resource
+limits, including a maximum of 10,000 items. Each step has its own execution
+budget. The native executable also supports named sessions. Send `op="open"`
+with a unique `session` string and optional `state`. Reuse the string with
+`execute_many` (returns events), `snapshot`, `render_view`, `complete`,
+`close_result` (returns an event) and `drop`. WebAssembly supports stateless
+batches only.
+
+### Keeping state in Rust
+
+For repeated simulations, use the generated library directly. The compiler
+can give fixed sets of map keys array indexes, represent strings with integer
+IDs, and combine filters and projections into one loop. It enables this path
+only for machines it can represent throughout, including the command guards,
+updates, view and completion condition. Check `compiled.native_modules` in Python
+or `data.native_modules` in the CLI receipt for the machine-to-module mapping.
+An empty mapping means the project uses the general Rust implementation.
+
+For a single machine with a `native` module, this helper takes a command and
+its inputs and keeps the state in memory.
+
+```rust
+use edsl_machine::native::State;
+use serde_json::Value;
+
+fn step(state: &State, command: &str, inputs: &Value) -> Option<State> {
+    let result = state.execute(command, inputs)?;
+    println!("{}", result.status());
+    Some(result.state)
+}
+```
+
+Start with `State::initial()` or `State::from_json(&snapshot)`. Use
+`state.render_view()` and `state.complete()` for queries. The transition borrows
+the command and inputs. Its state is an independent copy, and rejected commands
+return the unchanged state. Use `.to_json()` on a state, transition or view when
+you need the full JSON representation.
+
+For simulations that inspect many positions, generated state and record types
+provide read-only `read_<field>()` methods. They return numbers and booleans by
+value, string labels as `&str`, and maps and records by reference. Use
+`entries()` to iterate over a fixed map in its original key order. This allows
+an evaluator to inspect candidate states without creating intermediate JSON.
+
+These typed operations return `None` if they cannot handle a request, including
+invalid inputs, an unfamiliar string in state, or a different map key order.
+Retry through `edsl_machine::run(&request)` with the original snapshot to get
+the general result or error. The JSON entry points do this automatically.
+They pay for converting the state and result on each call. The executable and
+WebAssembly interface also encode and decode JSON.
+
+### WebAssembly
+
+The module runs without host imports. Use its exchange buffer to pass the same
+requests as UTF-8 JSON. Reacquire the memory buffer after each call because
+WebAssembly memory can grow.
+
+```js
+const bytes = await (await fetch("quota.wasm")).arrayBuffer()
+const { instance } = await WebAssembly.instantiate(bytes)
+const wasm = instance.exports
+
+function request(value) {
+  const input = new TextEncoder().encode(JSON.stringify(value))
+  const ptr = wasm.prepare(input.length)
+  new Uint8Array(wasm.memory.buffer, ptr, input.length).set(input)
+  const out = wasm.execute()
+  const response = new Uint8Array(wasm.memory.buffer, out, wasm.result_len())
+  return JSON.parse(new TextDecoder().decode(response))
+}
+
+const initial = request({ op: "initial_state" })
+console.log(request({ op: "render_view", state: initial.data }))
+```
+
+### Compatibility limits
+
+The compiler checks versioned capabilities before generating source. It supports
+the 19 bundled primitive machine examples. Supported reducers are `count_by`,
+`count_equal`, `latest_by`, `max`, `ranked_ballot_results`, `sort_records`, and
+`sum`. Use distinct text candidates and complete rankings for ballot results.
+Registered Python algorithms, algorithm views, matrix decoding, `sort_items`
+(including `sorted_by`), and other reducers fail at compilation.
+
+Use signed 64-bit integers, finite floats, string map keys, numeric multiplication,
+and sequence operands for indexing and slicing. The generated code checks
+dynamic values at runtime. Some Python coercions are unavailable. Unicode case
+folding, floating-point math, and resource accounting may differ across runtimes.
+The Rust limits are independent of Python's execution budget. Compare actual
+workloads before switching a study to compiled execution.
+
+To run the differential tests from the repository, install the Rust targets and
+Node.js, then run
+`EDSL_TEST_RUST=1 pytest -q tests/sharedstate/test_rust_compiler.py`.
+
+Run `PYTHONPATH=. python scripts/benchmark_shared_state_rust.py` from the checkout
+to replay the game fixtures against the Python interpreter and measure median
+command time in the generated Rust library. The benchmark uses in-memory JSON
+values and excludes compilation, process startup, and wire encoding.
+
+Add `--compare-python` to time the same commands using `Runtime.execute` and
+Python calling a persistent Rust worker. The output gives median microseconds
+per command for the in-process library (`median_us`), interpreter (`python_us`)
+and worker (`worker_us`). The worker measurement includes JSON encoding, pipe
+communication and decoding. Each speedup divides the interpreter time by the
+corresponding Rust time. The `batch_us` and `final_state_only_us` columns
+measure per-command costs of sending each trace in one request with and
+without events. Measurements exclude compilation, startup, fixture generation
+and correctness checks.

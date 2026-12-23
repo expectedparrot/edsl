@@ -63,6 +63,12 @@ class SharedState:
         object.__setattr__(self, "machines", dict(machines))
         object.__setattr__(self, "definition_version", 1)
 
+    def compile(self, target="rust"):
+        """Generate one Rust project containing all named machines."""
+        from .rust_compiler import RustCompiler
+
+        return RustCompiler(self, target=target)
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "type": "shared_state_definition",

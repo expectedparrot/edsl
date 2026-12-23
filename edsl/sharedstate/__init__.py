@@ -95,6 +95,8 @@ from .dsl import (
 )
 
 from .dsl_runtime import Runtime
+from .session import BatchResult
+from .rust_compiler import RustCompiler
 
 __all__ = [
     "balanced_allocator",
@@ -147,6 +149,8 @@ __all__ = [
     "ObservedState",
     "Machine",
     "Runtime",
+    "BatchResult",
+    "RustCompiler",
     "Command",
     "Effect",
     "Expr",
