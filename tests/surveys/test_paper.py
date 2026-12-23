@@ -96,12 +96,14 @@ def test_coop_paper_methods(monkeypatch, tmp_path):
     result = client.create_paper_form(
         "survey",
         target,
+        name="Week 6 course evaluation",
         collection_mode="self_upload",
         packets=5,
         transcribe_handwriting=True,
     )
     assert result["uuid"] == "form" and target.read_bytes() == pdf
     assert send.call_args.kwargs["payload"] == {
+        "name": "Week 6 course evaluation",
         "collection_mode": "self_upload",
         "packets": 5,
         "transcribe_handwriting": True,
@@ -130,6 +132,15 @@ def test_coop_paper_methods(monkeypatch, tmp_path):
     assert client.upload_paper_scan(
         "survey", "form", target, idempotency_key="retry", transcribe=True
     )["queued"]
+    response.json.return_value = {"name": "Front desk"}
+    assert client.rename_paper_form("survey", "form", "Front desk") == {
+        "name": "Front desk"
+    }
+    assert send.call_args.kwargs == {
+        "uri": "api/v0/human-surveys/survey/paper-forms/form",
+        "method": "PATCH",
+        "payload": {"name": "Front desk"},
+    }
     response.json.return_value = {"queued": True}
     assert client.request_paper_upload_drafts("survey", "form", "upload")["queued"]
     assert send.call_args.kwargs["method"] == "POST"

@@ -26,9 +26,11 @@ def configure(target, ep, root, python=sys.executable):
     server = "plugin:edsl-user-input:forms"
 
     def collect(event):
+        # These run on every prompt and Bash call. If the forms server is down, let the
+        # session continue; hook.py still pauses tool calls while a survey is pending.
         return {"type": "mcp_tool", "server": server, "tool": "collect",
                 "input": {"session_id": "${session_id}", "cwd": "${cwd}", "event": event},
-                "timeout": 86400, "onFailure": "block", "statusMessage": "Waiting for your EDSL survey answers"}
+                "timeout": 86400, "onFailure": "continue", "statusMessage": "Waiting for your EDSL survey answers"}
 
     hooks = {"SessionStart": [{"hooks": [command]}],
              "PostToolUse": [{"matcher": "Bash", "hooks": [collect("PostToolUse")]}],

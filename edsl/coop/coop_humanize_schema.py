@@ -917,6 +917,12 @@ class FileUploadHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the file upload question type."""
 
     optional: bool = False
+    max_files: int = Field(default=10, strict=True, ge=1, le=10)
+    max_file_size_bytes: int = Field(default=1024**3, strict=True, ge=1, le=1024**3)
+    # Lowercase, without the dot. Matched against the end of the filename.
+    blocked_extensions: list[
+        Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+$")]
+    ] = Field(default_factory=list)
     time_limit: Optional[TimeLimit] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
@@ -1208,6 +1214,8 @@ class InterviewHumanizeSchema(QuestionHumanizeSchemaBase):
 
     optional: bool = False
     interview_mode: Literal["text", "voice", "both"] = "text"
+    # The AI's conversational role. Transcript speaker IDs stay unchanged.
+    interview_role: Literal["interviewer", "interviewee"] = "interviewer"
     # The intro screen shown before the interview starts. The intro screen is
     # always shown; None falls back to the default text ("This will be a
     # conversation with an AI agent."). When set, ``instruction`` supplies the
@@ -1216,6 +1224,24 @@ class InterviewHumanizeSchema(QuestionHumanizeSchemaBase):
     voice_interview_config: Optional[VoiceInterviewConfig] = None
     text_interview_config: Optional[TextInterviewConfig] = None
     javascript: Optional[QuestionJavaScript] = None
+
+    @model_validator(mode="after")
+    def _validate_interview_role(self) -> "InterviewHumanizeSchema":
+        text = self.text_interview_config
+        if (
+            self.interview_role == "interviewee"
+            and text
+            and (
+                (text.checklist and text.checklist.initial.items)
+                or text.structured_questions
+                or text.end_policy.control == "interviewer_gated"
+            )
+        ):
+            raise ValueError(
+                "An AI interviewee cannot lead a checklist, ask structured questions, "
+                "or control when the participant may end the interview."
+            )
+        return self
 
 
 class LikertHumanizeSchema(QuestionHumanizeSchemaBase):

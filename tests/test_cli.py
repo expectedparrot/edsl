@@ -4483,6 +4483,43 @@ class TestHumanizeCli:
         out = json.loads(result.output)
         assert out["data"]["valid"] is True
 
+    def test_interview_role_create_and_validate(self, tmp_path):
+        from edsl import QuestionInterview, Survey
+
+        question = QuestionInterview(
+            question_name="conversation", question_text="You are the COO.",
+            interview_guide="Answer in character.",
+        )
+        path, schema = tmp_path / "study.ep", tmp_path / "web.json"
+        Survey([question]).git.save(path, sync_coop=False)
+        create = ["humanize", "schema", "create", "--survey", str(path), "--output", str(schema)]
+        run_cli(*create, "--interview-mode", "conversation=both",
+                "--interview-role", "conversation=interviewee")
+        check = run_cli("humanize", "schema", "validate", "--survey", str(path), "--schema", str(schema))
+        info = check["data"]["interviews"]["conversation"]
+        assert info["role"] == "interviewee"
+        assert info["mode"] == "both"
+        assert run_cli(*create, "--interview-role", "conversation=other", expect_exit=2)["status"] == "error"
+
+    def test_interview_role_set_patches_only_role(self, monkeypatch):
+        import edsl.coop
+
+        patches = []
+
+        class FakeCoop:
+            def patch_human_survey_humanize_schema(self, human_survey_uuid, partial):
+                patches.append(partial)
+                return {"humanize_schema": partial}
+
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+        for role in ("interviewee", "interviewer"):
+            result = CliRunner().invoke(
+                cli_module.app,
+                ["humanize", "schema", "set", "survey-uuid", "--interview-role", f"call={role}"],
+            )
+            assert result.exit_code == 0, result.output
+            assert patches[-1] == {"questions": {"call": {"interview_role": role}}}
+
     def test_schema_validate_interview_context_and_languages(self, tmp_path):
         from edsl import QuestionFreeText, QuestionInterview, Survey
 
@@ -4507,6 +4544,7 @@ class TestHumanizeCli:
         assert diagnostic[0]["prior_questions"] == ["other"]
         assert "{{ other.answer }}" in diagnostic[0]["message"]
         info = report["interviews"]["followup"]
+        assert info["role"] == "interviewer"
         assert info["prior_question_references"] == ["rating"]
         assert info["unreferenced_sample_answers"] == ["other"]
         assert info["rendered_interview_guide"] == "What went wrong?"

@@ -5,15 +5,16 @@ usage() {
   cat <<'USAGE'
 Install EDSL from GitHub main (or EDSL_REQUIREMENT),
 authenticate with Expected Parrot,
-and install the EDSL harness skill for one coding harness.
+and install the expectedparrot skill for one coding harness.
 
-Usage: bash harnesses/install.sh <harness> [--setup project|user|router] [--launch]
+Usage: bash harnesses/install.sh <harness> [--setup user|full|project] [--launch]
 
 Harnesses: codex, claude-code, opencode, pi, antigravity, fx, muse, vibe, copilot, cursor, amp, kiro, cline
 
-project: link bundled skills in this project, using its .edsl-venv
-user:    one EDSL installation for all projects (default)
-router:  copy only edsl-harness to user skills
+user:    one EDSL installation for all projects; the agent gets only the
+         expectedparrot skill, which looks up other guidance with ep (default)
+full:    the same installation, with every bundled skill linked in user skills
+project: link every bundled skill in this project, using its .edsl-venv
 USAGE
 }
 
@@ -31,7 +32,9 @@ while [[ $# -gt 0 ]]; do
     --launch) launch=true ;;
     --setup)
       case "${2:-}" in
-        project|user|router) setup=$2; shift ;;
+        user|full|project) setup=$2; shift ;;
+        # router used the project environment; user now gives the same single skill account-wide.
+        router) setup=user; shift ;;
         *) usage >&2; exit 2 ;;
       esac ;;
     *) usage >&2; exit 2 ;;
@@ -67,7 +70,7 @@ case "$harness" in
     command_name=claude
     install_kind=claude-code
     project_skill_dir="$PWD/.claude/skills"
-    skill_dir="$HOME/.claude/skills"
+    skill_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills"
     ;;
   opencode)
     command_name=opencode
@@ -104,11 +107,10 @@ case "$harness" in
     ;;
 esac
 
-skill_args=(--link)
+shared_env="${XDG_DATA_HOME:-$HOME/.local/share}/edsl/harness-venv"
 case "$setup" in
+  user|full) edsl_env=$shared_env ;;
   project) skill_dir=$project_skill_dir; edsl_env="$PWD/.edsl-venv" ;;
-  user) edsl_env="${XDG_DATA_HOME:-$HOME/.local/share}/edsl/harness-venv" ;;
-  router) edsl_env=${VIRTUAL_ENV:-"$PWD/.edsl-venv"}; skill_args=(--skill edsl-harness) ;;
 esac
 
 user_ep=$(command -v ep || true)
@@ -220,12 +222,18 @@ else
   "$edsl_cli" auth login
 fi
 
+if [[ "$setup" == user ]]; then
+  # The copy records this ep, since an agent's shell may not have ~/.local/bin on PATH.
+  skill_args=(--skill expectedparrot --executable "$edsl_cli")
+else
+  skill_args=(--link)
+fi
 printf 'Installing EDSL skills (%s) in %s...\n' "$setup" "$skill_dir"
 if skill_install=$("$edsl_cli" skills install --target "$skill_dir" "${skill_args[@]}"); then
   :
 else
   printf '%s\n' "$skill_install" >&2
-  printf 'Could not install edsl-harness.\n' >&2
+  printf 'Could not install the EDSL skills.\n' >&2
   exit 1
 fi
 printf '%s' "$skill_install" | "$edsl_env/bin/python" -c '
@@ -341,9 +349,9 @@ PYTHON
   claude plugin install edsl-user-input@edsl-local --scope "$claude_scope"
   claude plugin update edsl-user-input@edsl-local --scope "$claude_scope"
 fi
-if [[ "$setup" == user ]]; then
+if [[ "$setup" != project ]]; then
   # Give new shells a stable entry point without replacing an existing command.
-  user_bin="$HOME/.local/bin"
+  user_bin="${XDG_BIN_HOME:-$HOME/.local/bin}"
   mkdir -p "$user_bin"
   if [[ ! -e "$user_bin/ep" && ! -L "$user_bin/ep" ]]; then
     ln -s "$edsl_cli" "$user_bin/ep"
