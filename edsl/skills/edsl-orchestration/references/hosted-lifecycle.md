@@ -1,6 +1,6 @@
 # Hosted experiments
 
-These commands require Coopr's `feat/hosted-experiments` API; they are not a
+Remote commands require Coopr's `feat/hosted-experiments` API; they are not a
 claim that the feature is deployed. Experiments remain serializable data.
 Authentication uses the configured owner API key. No command prompts for a key.
 
@@ -50,6 +50,55 @@ Analyze accepted `items[].answers` together with item status and timeout
 attribution. Rejected execution replies, skipped tasks, and missing answers
 remain in `run.json`; the package does not turn them into synthetic Results rows.
 
+## Analyze recorded work items
+
+Project a saved JSON export or FileTree into Results locally, with no API key,
+server access, or model calls:
+
+```sh
+ep orchestration hosted results --file completed-run.ep \
+  --step 'g*-r*-choose' --output choices.ep
+ep validate --file choices.ep
+ep results sql choices.ep --query "SELECT [scenario.hosted_response_source] AS source, [answer.action] AS choice, COUNT(*) AS items FROM self WHERE [scenario.hosted_response_source] IN ('human', 'llm') GROUP BY 1, 2"
+```
+
+Use step names from the protocol diagram. Repeat `--step` or quote a glob to
+combine rounds/groups. Every pattern must match. Selected steps must have the
+same question names, order and types; use separate packages for different forms.
+Output must be a new `.ep` path. The receipt lists selected steps, row count,
+status counts and response sources without printing answers.
+
+Each row is one assigned work item, not one participant. Skipped, failed and
+unfinished items remain as rows with no answer. Timeout defaults remain as their
+accepted answers. Filter explicitly to count participant or worker choices:
+
+| Scenario column | Meaning |
+| --- | --- |
+| `hosted_run_id`, `hosted_work_item_id`, `hosted_step` | Stable identifiers for joining to the full export. |
+| `hosted_status`, `hosted_run_status` | Item and run status at the saved snapshot. |
+| `hosted_response_source` | `human`: accepted participant submission; `llm`: accepted worker submission; `timeout`: default; `unanswered`: no accepted answer. |
+| `hosted_executor_kind` | The assigned human or LLM executor. |
+| `hosted_evidence_source` | Accepted worker evidence label, such as `scripted_test`, `owner_worker` or `coopr_worker`; null otherwise. |
+| `hosted_model_placeholder` | True for the existing human-import convention, which uses the test model in Results' required model slot. |
+| `hosted_form_frozen`, `hosted_execution_id` | Whether a frozen form is available, and the accepted worker execution, if any. |
+
+Model fields for LLM seats describe the saved executor configuration, not a
+provider-call count or a reconstruction of unrecorded generation defaults. Use
+the source columns rather than the model name alone to identify who answered.
+Iteration is zero; repeated rounds are distinct work items identified by step.
+
+Accepted worker prompts come from the accepted execution; late or failed replies
+never replace them. `metadata.hosted_experiment` preserves the original work item
+and related executions, including rejected replies. The whole run's event/state
+journals and interventions remain in the source FileTree/JSON.
+
+The package's Survey is the first selected step's authored survey. Each row's
+question attributes retain its frozen wording and menu, including claim-time
+worker information. Without a frozen form, wording and options remain unknown.
+Freezing or accepting an answer alone is not evidence that a human viewed the
+form: exposure stays unknown instead of being inferred. Inspect the recorded
+observations when exposure matters.
+
 `hosted jobs` reads the owner's managed job ledger: participant/step, remote job
 status, answer acceptance receipt, and recorded cost in Coopr credits. Without
 `--output`, the selected page is returned in `data`; with it, the page is saved
@@ -61,7 +110,8 @@ Queued estimates are excluded from cost totals. Null means no recorded terminal
 cost is available; zero means a zero amount was recorded. These are live job-log
 amounts, not a final invoice. Remote completion and answer acceptance are separate:
 a result arriving after a pause or deadline may be retained without accepting it.
-Add `--url http://localhost:8000` to **each** command for a development host.
+Add `--url http://localhost:8000` to each remote command for a development host.
+The local `results` projection does not accept or need a host URL.
 Publication accepts an optional `--presentation presentation.json`.
 For example, build an asset market and its browser desk entirely with CLI commands:
 

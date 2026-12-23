@@ -12,15 +12,14 @@ from filelock import FileLock
 from edsl.workflows.hosted import identifier
 
 
-def run_file_tree(record, run_id):
-    """Retain the complete export and add a protocol walkthrough and file index."""
-    from edsl import FileTree
+def validate_run_record(record, run_id):
+    """Validate the saved format, definition fingerprint and item counts."""
     from edsl._data_contracts import definition_fingerprint
     from edsl.workflows.experiment import WorkflowExperiment
-    from edsl.workflows.explain import render_html
 
     if (
-        record.get("type") != "hosted_experiment_run"
+        not isinstance(record, dict)
+        or record.get("type") != "hosted_experiment_run"
         or type(record.get("version")) is not int
         or record["version"] != 1
         or record.get("id") != identifier(run_id)
@@ -35,6 +34,16 @@ def run_file_tree(record, run_id):
     counts = Counter(item["status"] for item in record["items"])
     if dict(counts) != record["counts"]:
         raise ValueError("Export counts do not match its work items")
+    return experiment
+
+
+def run_file_tree(record, run_id):
+    """Retain the complete export and add a protocol walkthrough and file index."""
+    from edsl import FileTree
+    from edsl.workflows.explain import render_html
+
+    experiment = validate_run_record(record, run_id)
+    counts = Counter(item["status"] for item in record["items"])
 
     def cell(value):
         return escape(str(value)).replace("|", "&#124;").replace("\n", " ")
@@ -67,7 +76,18 @@ In `run.json`, `items[].answers` are accepted answers. Keep `items[].status` and
 `response_source` when analyzing them: timeout defaults are not participant
 choices, and blocked or skipped items are not observed decisions. Execution
 responses can include failed or rejected attempts; do not count them as accepted
-choices. Frozen questions and observed displays retain what each seat saw.
+choices. Frozen forms and recorded observations retain the available information;
+freezing a form alone is not proof that a person viewed it.
+
+To analyze compatible steps with the Results CLI, project this saved export:
+
+```sh
+ep orchestration hosted results --file run.json --step 'STEP_PATTERN' --output choices.ep
+```
+
+Replace `STEP_PATTERN` with a step name or quoted glob from the protocol diagram.
+The Results retain all selected assignments and label human, worker, timeout and
+unanswered sources. Filter explicitly when counting participant choices.
 
 This is a snapshot and may describe an unfinished run. No model calls are made
 to produce this index or walkthrough. This FileTree is an evidence
@@ -91,23 +111,11 @@ and shared through the ordinary FileTree commands.
 
 def save_run_file_tree(record, run_id, path):
     """Write a new private package atomically; leave existing snapshots intact."""
-    from edsl.cli_shared import private_output
-
     path = Path(path)
     if path.suffix != ".ep":
         raise ValueError("Use an .ep output path for a FileTree export")
     tree = run_file_tree(record, run_id)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with FileLock(str(path.with_name(f".{path.name}.lock")), timeout=0):
-        if path.exists() or path.is_symlink():
-            raise ValueError("Choose a new FileTree output path for this snapshot")
-        with TemporaryDirectory(prefix="edsl-hosted-export-") as directory:
-            package = Path(directory) / "run.ep"
-            tree.git.save(
-                package, message=f"Hosted run {identifier(run_id)}", sync_coop=False
-            )
-            with private_output(path) as temporary:
-                shutil.copyfile(package, temporary)
+    save_snapshot(tree, path, message=f"Hosted run {identifier(run_id)}")
     return {
         "id": identifier(run_id),
         "status": record["status"],
@@ -116,3 +124,23 @@ def save_run_file_tree(record, run_id, path):
         "files": list(tree),
         "model_calls": 0,
     }
+
+
+def save_snapshot(obj, path, *, message):
+    """Save a new private native package without publishing or overwriting it."""
+    from edsl.cli_shared import private_output
+
+    path = Path(path)
+    if path.suffix != ".ep":
+        raise ValueError("Use an .ep output path for a native package")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with FileLock(str(path.with_name(f".{path.name}.lock")), timeout=0):
+        if path.exists() or path.is_symlink():
+            raise ValueError(
+                f"Choose a new {type(obj).__name__} output path for this snapshot"
+            )
+        with TemporaryDirectory(prefix="edsl-hosted-export-") as directory:
+            package = Path(directory) / "run.ep"
+            obj.git.save(package, message=message, sync_coop=False)
+            with private_output(path) as temporary:
+                shutil.copyfile(package, temporary)

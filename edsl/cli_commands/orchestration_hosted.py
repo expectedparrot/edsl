@@ -12,6 +12,7 @@ from uuid import uuid4
 import click
 from filelock import FileLock, Timeout
 
+from edsl.base import BaseException as EDSLException
 from edsl.cli_shared import (
     EXIT_AUTH,
     EXIT_NOT_FOUND,
@@ -66,7 +67,7 @@ def guarded(function):
                 "Another command is using this output path",
                 exit_code=EXIT_USAGE,
             )
-        except (ValueError, KeyError, TypeError, OSError) as exc:
+        except (ValueError, KeyError, TypeError, OSError, EDSLException) as exc:
             error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
 
     return invoke
@@ -329,6 +330,33 @@ def register_hosted_commands(group):
             return save_run_file_tree(saved, run_id, output_path)
         write_json(output_path, saved)
         return {"id": str(run_id), "status": saved["status"], "path": str(output_path)}
+
+    @hosted.command("results")
+    @click.option(
+        "--file",
+        "file_path",
+        required=True,
+        type=click.Path(exists=True, path_type=Path),
+    )
+    @click.option(
+        "--step",
+        "patterns",
+        multiple=True,
+        required=True,
+        help="Step name or quoted glob; repeat to combine compatible steps.",
+    )
+    @click.option(
+        "--output", "output_path", required=True, type=click.Path(path_type=Path)
+    )
+    @guarded
+    def project_results(file_path, patterns, output_path):
+        """Project a saved JSON/FileTree run into Results, without server access."""
+        from edsl.workflows.hosted_export import save_snapshot
+        from edsl.workflows.hosted_results import read_run_export, run_results
+
+        results, receipt = run_results(read_run_export(file_path), patterns)
+        save_snapshot(results, output_path, message=f"Hosted Results {receipt['id']}")
+        return {**receipt, "path": str(output_path), "object_type": "Results"}
 
     @hosted.command("jobs")
     @click.argument("run_id", type=click.UUID)
