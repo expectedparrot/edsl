@@ -28,7 +28,9 @@ def test_timed_closing_preserves_trade_and_discards_unsubmitted_order(tmp_path, 
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(create_live_app(run), log_level="error"))
+    server = uvicorn.Server(
+        uvicorn.Config(create_live_app(run), loop="asyncio", log_level="error")
+    )
     thread = threading.Thread(target=lambda: server.run(sockets=[sock]), daemon=True)
     thread.start()
     try:
@@ -43,7 +45,7 @@ def test_timed_closing_preserves_trade_and_discards_unsubmitted_order(tmp_path, 
             for i, page in enumerate(pages, 1):
                 page.on("pageerror", lambda e: errors.append(str(e)))
                 page.goto(
-                    f'http://127.0.0.1:{port}/join/{run.tokens[f"group-1-player-{i}"]}'
+                    f"http://127.0.0.1:{port}/join/{run.tokens[f'group-1-player-{i}']}"
                 )
                 page.get_by_role("radio", name="Ready", exact=True).check()
                 page.get_by_role("button", name="Submit").click()
