@@ -184,8 +184,8 @@
     },
     {
       "alias": "premortem",
-      "title": "Run a prospective failure review",
-      "description": "Imagine a specific plan has failed, identify causal paths, and turn preventable failures into actions with owners.",
+      "title": "Premortem · What went wrong?",
+      "description": "Facilitate a premortem before a launch, investment or commitment. Elicit independent failure accounts, map mechanisms, score risks and design decision tests with named owners.",
       "file": "playbooks/premortem.md",
       "group": "Make decisions under uncertainty",
       "macaw_skills": [
