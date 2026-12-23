@@ -3,11 +3,11 @@
 import os
 
 import pytest
+from test_continuous_asset_template import experiment, person, send
 
 from edsl.workflows.live import LiveWorkflow
 from edsl.workflows.market_html import MARKET_HTML
 from edsl.workflows.market_presentation import market_presentation
-from test_continuous_asset_template import experiment, person, send
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("EDSL_LIVE_BROWSER_TEST") != "1", reason="opt-in browser test"
@@ -61,6 +61,8 @@ def test_slow_market_reads_are_coalesced_and_cannot_undo_submission(tmp_path):
             assert page.evaluate("window.readCount") == 1
             page.evaluate("data => window.reads.shift().resolve(data)", ready)
             playwright.expect(page.locator("#ready")).to_be_enabled()
+            timeout_notice = page.get_by_role("status", name="Time limit record")
+            playwright.expect(timeout_notice).to_be_hidden()
 
             # Accept a move while a pre-submit read is still in flight.
             page.wait_for_function("window.pending === 1")
@@ -91,6 +93,21 @@ def test_slow_market_reads_are_coalesced_and_cannot_undo_submission(tmp_path):
             page.wait_for_function("window.pending === 1")
             page.evaluate("data => window.reads.shift().resolve(data)", trading)
             playwright.expect(page.locator("#place")).to_be_enabled()
+            playwright.expect(price).to_have_value("33")
+            # Timeout history is cumulative, including skipped decisions. It
+            # must not claim that a particular order or Finish was submitted.
+            page.wait_for_function("window.pending === 1")
+            page.evaluate(
+                "data => window.reads.shift().resolve(data)",
+                {**trading, "timeout_summary": {"answer": 2, "skip": 1}},
+            )
+            playwright.expect(timeout_notice).to_contain_text(
+                "During this session, 2 of your decisions used the experiment’s "
+                "automatic timeout response."
+            )
+            playwright.expect(timeout_notice).to_contain_text(
+                "1 of your decisions was skipped without an answer when time expired."
+            )
             playwright.expect(price).to_have_value("33")
             assert page.evaluate("window.peakPending") == 1
             assert errors == []
