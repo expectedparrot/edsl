@@ -115,3 +115,55 @@ def test_settlement_panel_is_frozen_while_others_continue(tmp_path):
         assert final["market"]["values"]["remaining_value"] == 0
     finally:
         run.close()
+
+
+def test_arrival_acknowledgements_do_not_read_or_show_future_market_accounts(tmp_path):
+    from edsl.workflows.readiness import add_readiness
+
+    base = experiment(period_seconds=180)
+    assert market_presentation(base)["version"] == 1
+    exp, _ = add_readiness(base, name="arrival")
+    config = market_presentation(exp)
+    assert config["version"] == 2
+    run = LiveWorkflow(exp, tmp_path, presentation=config)
+    try:
+        for number in range(1, 5):
+            view = run.snapshot(person(number))
+            assert view["acknowledgement"] == {"watching": False}
+            assert "market" not in view
+            send(run, number, {"ready": "Ready"})
+            if number < 4:
+                waiting = run.snapshot(person(number))
+                assert waiting["acknowledgement"] == {"watching": True}
+                assert "market" not in waiting and not waiting["items"]
+        view = run.snapshot(person(1))
+        assert "acknowledgement" not in view
+        assert view["market"]["phase"] == "ready"
+        assert view["market"]["values"]["cash"] == 100
+        ready(run)
+        assert run.snapshot(person(1))["market"]["phase"] == "trade"
+    finally:
+        run.close()
+
+
+def test_acknowledgement_bindings_are_versioned_and_cannot_hide_market_actions():
+    from edsl.workflows.market_presentation import validate_presentation
+    from edsl.workflows.readiness import add_readiness
+
+    exp, receipt = add_readiness(experiment(), name="arrival")
+    config = market_presentation(exp)
+    old = {**config, "version": 1}
+    with pytest.raises(ValueError, match="acknowledgement"):
+        validate_presentation(exp, old)
+    bad = deepcopy(config)
+    arrival = receipt["ready_steps"][0]["step"]
+    bad["steps"][arrival]["target"] = "accounts"
+    with pytest.raises(ValueError, match="acknowledgement"):
+        validate_presentation(exp, bad)
+    bad = deepcopy(config)
+    trade = next(
+        name for name, spec in bad["steps"].items() if spec["phase"] == "trade"
+    )
+    bad["steps"][trade] = {"phase": "acknowledgement"}
+    with pytest.raises(ValueError, match="acknowledgement"):
+        validate_presentation(exp, bad)

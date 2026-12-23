@@ -20,6 +20,25 @@ def question(run, person):
     return run.snapshot(person)["items"][0]["questions"][0]
 
 
+def test_readiness_precedes_the_existing_matrix_presentation(tmp_path):
+    from edsl.workflows.readiness import add_readiness
+
+    exp, _ = add_readiness(experiment(), name="arrival")
+    run = LiveWorkflow(exp, tmp_path, presentation=matrix_presentation(exp))
+    try:
+        for name in ["group-1-player-1", "group-1-player-2"]:
+            item = run.snapshot(name)["items"][0]
+            assert item["questions"][0]["question_options"] == ["Ready"]
+            assert "payoff_table" not in item["questions"][0]
+            run.submit(name, item["id"], {"ready": "Ready"})
+        assert question(run, "group-1-player-1")["payoff_table"]["cells"] == [
+            [[3, 2], [0, 0]],
+            [[0, 0], [2, 3]],
+        ]
+    finally:
+        run.close()
+
+
 def test_table_is_native_and_own_perspective_survives_resume(tmp_path):
     exp = experiment()
     config = matrix_presentation(exp)
