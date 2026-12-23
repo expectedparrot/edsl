@@ -124,6 +124,60 @@ def test_templates_budget_and_rank_use_the_presented_choices(tmp_path):
     assert done["status"] == "completed" and done["answers"]["order"] == ["B", "A"]
 
 
+CHOICES = ["apple", "banana", "cherry"]
+
+
+@pytest.mark.parametrize(
+    "kind, options, submitted, stored",
+    [
+        ("QuestionTopK", {}, ["apple", "banana"], ["apple", "banana"]),
+        ("QuestionTopK", {"use_code": False}, ["apple", "banana"], ["apple", "banana"]),
+        ("QuestionTopK", {"question_options": [10, 20, 30]}, ["10", "30"], [10, 30]),
+        ("QuestionCheckBox", {"use_code": True}, ["apple", "cherry"], ["apple", "cherry"]),
+        ("QuestionCheckBox", {"use_code": True, "question_options": [1, 2, 3]}, ["1", "3"], [1, 3]),
+        ("QuestionDropdown", {"use_code": True}, ["banana"], ["banana"]),
+        ("QuestionMultipleChoice", {"use_code": True}, "banana", "banana"),
+        ("QuestionMultipleChoice", {"use_code": True, "question_options": [1, 2, 3]}, "1", 1),
+        ("QuestionMultipleChoice", {"enumeration": "letters"}, "banana", "banana"),
+        ("QuestionMultipleChoice", {"enumeration": "numeric_starts_with_1"}, "banana", "banana"),
+        ("QuestionCheckBoxWithOther", {"use_code": True}, ["apple", "Other: fig"], ["apple", "Other: fig"]),
+    ],
+)
+def test_coded_choices_store_the_option(tmp_path, kind, options, submitted, stored):
+    import edsl.questions
+
+    if kind == "QuestionTopK":
+        options = {"min_selections": 2, "max_selections": 2, **options}
+    question = getattr(edsl.questions, kind)(
+        **{"question_name": "q", "question_text": "Pick", "question_options": CHOICES, **options})
+    run = LocalHumanizeRun(Survey([question]), output_dir=tmp_path)
+    rid = run.start()["response_uuid"]
+    for invalid in ("unknown", "0", "A"):
+        assert "error" in run.submit(rid, "q", [invalid] if isinstance(submitted, list) else invalid)
+    done = run.submit(rid, "q", submitted)
+    assert done["status"] == "completed" and done["answers"]["q"] == stored
+
+
+def test_results_record_when_questions_were_shown_and_answered(tmp_path, monkeypatch):
+    from edsl.humanize_local import session
+
+    ticks = iter(range(60))
+    monkeypatch.setattr(session, "_now", lambda: f"2026-01-01T00:00:{next(ticks):02d}.000Z")
+    survey = Survey([QuestionFreeText(question_name=q, question_text=q) for q in ("one", "two", "three")])
+    survey = survey.add_skip_rule("two", "{{ one.answer }} == 'skip'")
+    run = LocalHumanizeRun(survey, {"questions": {"three": {"optional": True}}}, output_dir=tmp_path)
+    rid = run.start()["response_uuid"]
+    run.submit(rid, "one", "skip")
+    run.submit(rid, "three", None, skip=True)
+
+    record = run.results()[0]["randomization"]
+    assert record["exposure_order"] == ["one", "three"]
+    events = record["exposure_events"]
+    assert [events[q]["answered"] for q in ("one", "two", "three")] == [True, False, False]
+    assert events["one"]["started_at"] < events["one"]["answered_at"] < events["three"]["started_at"]
+    assert events["two"]["started_at"] is None
+
+
 def test_draw_once_and_count_browser_characters(tmp_path):
     survey = Survey([QuestionFreeText(question_name=q, question_text=q) for q in ("one", "two")])
     survey = survey.sample_questions(["one", "two"], sample_size=1)
@@ -344,6 +398,39 @@ def test_browser_run_with_real_renderer(tmp_path):
         record_ = json.loads(run.responses_path.read_text().splitlines()[-1])
         assert record_["answers"]["game"] == 42 and record_["answers"]["player"] == "Robot"
         assert [e["event_name"] for e in run.events()] == ["ready", "eval_blocked"]
+    finally:
+        instance.shutdown()
+
+
+def test_browser_saves_events_logged_as_the_page_closes(tmp_path):
+    channel = os.environ.get("EDSL_OFFLINE_BROWSER")
+    if not channel:
+        pytest.skip("Set EDSL_OFFLINE_BROWSER=chrome to run the installed browser.")
+    playwright = pytest.importorskip("playwright.sync_api")
+    from edsl.humanize_local.server import serve
+
+    script = tmp_path / "game.js"
+    script.write_text(
+        "for (let i = 0; i < 30; i++) ep.log('early', {i, text: 'x'.repeat(3000)});\n"
+        "window.addEventListener('pagehide', () => {\n"
+        "  for (let i = 0; i < 10; i++) ep.log('late', {i, text: 'x'.repeat(3000)});\n"
+        "}, {capture: true});\n"
+    )
+    run = LocalHumanizeRun(game_survey(), output_dir=tmp_path / "out",
+                           script_files={"game": {"question.ready": script}})
+    instance = serve(run, open_browser=False)
+    try:
+        with playwright.sync_playwright() as p, p.chromium.launch(channel=channel) as browser:
+            page = browser.new_page()
+            page.goto(instance.url)
+            page.locator("#event-log", has_text="early").wait_for()
+            page.goto("about:blank")
+            deadline = time.monotonic() + 5
+            while len(run.events()) < 40 and time.monotonic() < deadline:
+                time.sleep(0.05)
+        events = run.events()
+        assert [e["payload"]["i"] for e in events if e["event_name"] == "early"] == list(range(30))
+        assert sorted(e["payload"]["i"] for e in events if e["event_name"] == "late") == list(range(10))
     finally:
         instance.shutdown()
 

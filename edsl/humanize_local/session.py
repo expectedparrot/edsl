@@ -43,12 +43,28 @@ RENDERED_TYPES = frozenset(TYPE_FIELDS)
 COMPUTED_TYPES = frozenset({"compute"})
 # The renderer submits option labels for these; map them back to options.
 LABELLED_TYPES = frozenset(
-    {"multiple_choice", "checkbox", "linear_scale", "matrix", "checkbox_matrix"}
+    {"multiple_choice", "checkbox", "top_k", "linear_scale", "matrix", "checkbox_matrix"}
+)
+# These validate option codes when the question uses codes. Rank does too, but its
+# renderer submits ranks, so ``_typed`` converts it.
+CODED_TYPES = frozenset(
+    {"multiple_choice", "multiple_choice_with_other", "checkbox", "checkbox_with_other",
+     "top_k", "dropdown"}
 )
 
 
 class LocalRunError(ValueError):
     """The survey or schema can't run locally."""
+
+
+def _option_codes(question) -> list | None:
+    """The code of each option, in order, or None when answers aren't coded."""
+    if question.question_type not in CODED_TYPES:
+        return None
+    count = len(question.question_options)
+    if hasattr(question, "enumeration"):
+        return question.enumeration.codes_for(count)
+    return list(range(count)) if question.use_code else None
 
 
 def _now() -> str:
@@ -65,6 +81,8 @@ class Response:
     plan: dict = field(default_factory=dict)
     rendered: Any = None
     presented_options: dict[str, list] = field(default_factory=dict)
+    # question -> when it was shown (started_at) and answered (answered_at)
+    question_times: dict[str, dict[str, str]] = field(default_factory=dict)
     current: str | None = None
     completed_at: str | None = None
     path: list[str] = field(default_factory=list)
@@ -301,9 +319,12 @@ class LocalHumanizeRun:
                 options = getattr(response.rendered, "question_options", None)
                 if isinstance(options, list):
                     response.presented_options[name] = list(options)
+                response.question_times[name] = {"started_at": _now()}
                 return
+            response.question_times[name] = {"started_at": _now()}
             result = nxt.answer_question_directly(self._render_context(response), agent_traits={})
             response.answers[name] = result["answer"]
+            response.question_times[name]["answered_at"] = _now()
             self._write(response, self.survey._state_writes.get(name, []), "after")
             after = name
         response.rendered = None
@@ -396,7 +417,7 @@ class LocalHumanizeRun:
         def one(label):
             return by_label.get(label, label) if isinstance(label, str) else label
 
-        if question.question_type == "checkbox":
+        if question.question_type in {"checkbox", "top_k"}:
             return [one(v) for v in value] if isinstance(value, list) else value
         if question.question_type in {"matrix", "checkbox_matrix"} and isinstance(value, dict):
             return {
@@ -404,6 +425,40 @@ class LocalHumanizeRun:
                 for row, cell in value.items()
             }
         return one(value)
+
+    def _validated(self, question, value):
+        """Check a submitted value and return the answer to store."""
+        codes = _option_codes(question)
+        if codes is None:
+            answer = self._typed(question, value)
+            validated = question._validate_answer({"answer": answer})
+            answer = validated["answer"] if isinstance(validated, dict) else answer
+            if question.question_type == "rank" and question.use_code:
+                answer = question._translate_answer_code_to_answer(answer)
+            return answer
+
+        # The validator wants codes, but answers hold the options themselves.
+        by_label = {
+            str(option): (option, code) for option, code in zip(question.question_options, codes)
+        }
+        reserved = {str(code) for code in codes}
+        allows_other = question.question_type.endswith("_with_other")
+
+        def one(label):
+            if str(label) in by_label:
+                return by_label[str(label)]
+            # A bare code must not pass as a typed-in "Other" answer.
+            if allows_other and str(label) not in reserved:
+                return label, label
+            raise ValueError("Expected one of the displayed options")
+
+        if isinstance(value, list):
+            pairs = [one(label) for label in value]
+            answer, coded = [option for option, _ in pairs], [code for _, code in pairs]
+        else:
+            answer, coded = one(value)
+        question._validate_answer({"answer": coded})
+        return answer
 
     def submit(self, response_uuid: str, question_name: str, value: Any, *, skip: bool = False) -> dict:
         """Record an answer (or a skip) for the current question and move on."""
@@ -423,11 +478,7 @@ class LocalHumanizeRun:
                 answer = None
             else:
                 try:
-                    answer = self._typed(question, value)
-                    validated = question._validate_answer({"answer": answer})
-                    answer = validated["answer"] if isinstance(validated, dict) else answer
-                    if question.question_type == "rank" and question.use_code:
-                        answer = question._translate_answer_code_to_answer(answer)
+                    answer = self._validated(question, value)
                 except Exception as exc:
                     detail = next(
                         (line.strip() for line in str(exc).splitlines()[1:] if line.strip() and not line.startswith(" ")),
@@ -436,6 +487,8 @@ class LocalHumanizeRun:
                     return {"error": "Please enter a valid answer for this question."
                             + (f" ({detail})" if detail else "")}
             response.answers[question_name] = answer
+            if not skip:
+                response.question_times[question_name]["answered_at"] = _now()
             self._write(response, self.survey._state_writes.get(question_name, []), "after")
             self._advance(response, question_name)
             return self.page(response_uuid)
@@ -548,11 +601,13 @@ class LocalHumanizeRun:
         rows = []
         for record in records:
             presented = set(record.get("path") or [])
+            times = record.get("question_times") or {}
             entries = {
                 name: {
                     "question_presented": name in presented,
                     "answer": record["answers"].get(name),
                     "question_options": record.get("presented_options", {}).get(name),
+                    **times.get(name, {}),
                 }
                 for name in self.survey.question_names
             }
@@ -607,6 +662,7 @@ class LocalHumanizeRun:
             "answers": response.answers,
             "path": response.path,
             "presented_options": response.presented_options,
+            "question_times": response.question_times,
             "shared_state": response.shared_state,
             "state_outcomes": response.state_outcomes,
             "events": response.events,

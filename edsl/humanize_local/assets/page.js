@@ -3,20 +3,30 @@
 // hooks, and sends ep.log events in batches with the hosted limits applied.
 (() => {
   const MAX_NAME = 200, MAX_PAYLOAD = 4000, MAX_EVENTS = 10000;
+  // Browsers let requests outlive a closed page only while their bodies total under 64 KiB.
+  const KEEPALIVE_BYTES = 60000, CHUNK_BYTES = 24000;
   const prefix = location.pathname.endsWith("/") ? location.pathname : location.pathname + "/";
   const $ = id => document.getElementById(id);
   let generation = 0;
-  let page = null, buffer = [], flushTimer = null, payloadBytes = 0, loggedCount = 0;
+  let page = null, buffer = [], flushTimer = null, bufferedBytes = 0, keepaliveBytes = 0, payloadBytes = 0, loggedCount = 0;
+  let sending = Promise.resolve();
   const loadedHooks = new Set();
 
+  const byteLength = text => new TextEncoder().encode(text).length;
+
   async function api(action, body = {}) {
-    const response = await fetch(prefix + "api", {
-      method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({action, ...body}),
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || response.statusText);
-    return data;
+    const text = JSON.stringify({action, ...body});
+    const size = byteLength(text);
+    const keepalive = action === "log" && keepaliveBytes + size <= KEEPALIVE_BYTES;
+    if (keepalive) keepaliveBytes += size;
+    try {
+      const response = await fetch(prefix + "api", {
+        method: "POST", headers: {"Content-Type": "application/json"}, body: text, keepalive,
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || response.statusText);
+      return data;
+    } finally { if (keepalive) keepaliveBytes -= size; }
   }
 
   // ---- developer panel ---------------------------------------------------------
@@ -75,31 +85,48 @@
         }
         loggedCount += 1;
         payloadBytes += json.length;
-        buffer.push({response_uuid: owner.response_uuid, question_name: questionName, event_name: name,
-                     payload: JSON.parse(json), client_ts: new Date().toISOString()});
+        const event = {response_uuid: owner.response_uuid, question_name: questionName, event_name: name,
+                       payload: JSON.parse(json), client_ts: new Date().toISOString()};
+        buffer.push(event);
+        bufferedBytes += byteLength(JSON.stringify(event));
         logLine(`${questionName} · ${name} ${json.length > 120 ? json.slice(0, 120) + "…" : json}`);
         facts();
         clearTimeout(flushTimer);
-        flushTimer = setTimeout(flush, 400);
+        // Steady logging keeps restarting the timer, so send a full buffer now.
+        if (bufferedBytes >= CHUNK_BYTES) flush();
+        else flushTimer = setTimeout(flush, 400);
       },
     });
   }
 
-  async function flush() {
+  function flush() {
+    // One batch at a time, so events are saved in the order they were logged.
     clearTimeout(flushTimer);
-    if (!buffer.length || !page) return;
-    const batch = buffer; buffer = [];
-    const byQuestion = new Map();
+    sending = sending.then(async () => { for (const chunk of takeChunks()) await sendEvents(chunk); });
+    return sending;
+  }
+
+  function takeChunks() {
+    // Consecutive events of one question, small enough to send while the page closes.
+    const batch = buffer, chunks = [];
+    buffer = []; bufferedBytes = 0;
+    let size = 0;
     for (const event of batch) {
-      if (!byQuestion.has(event.question_name)) byQuestion.set(event.question_name, []);
-      byQuestion.get(event.question_name).push(event);
+      const bytes = byteLength(JSON.stringify(event)), last = chunks[chunks.length - 1];
+      if (last && last[0].question_name === event.question_name
+          && last[0].response_uuid === event.response_uuid && size + bytes <= CHUNK_BYTES) {
+        last.push(event); size += bytes;
+      } else { chunks.push([event]); size = bytes; }
     }
-    for (const [question_name, events] of byQuestion) {
-      try {
-        const result = await api("log", {response_uuid: events[0].response_uuid, question_name, events});
-        for (const reason of result.dropped) problem(`Server dropped an event: ${reason}`);
-      } catch (error) { problem(`Could not save events: ${error.message}`); }
-    }
+    return chunks;
+  }
+
+  async function sendEvents(events) {
+    const {response_uuid, question_name} = events[0];
+    try {
+      const result = await api("log", {response_uuid, question_name, events});
+      for (const reason of result.dropped) problem(`Server dropped an event: ${reason}`);
+    } catch (error) { problem(`Could not save events: ${error.message}`); }
   }
 
   // ---- hooks -------------------------------------------------------------------------
@@ -220,7 +247,8 @@
   document.addEventListener("securitypolicyviolation", event => {
     problem(`Blocked by the survey's script rules: ${event.violatedDirective} ${event.blockedURI || ""}`.trim());
   });
-  window.addEventListener("pagehide", () => { flush(); });
+  // A closing page can't wait its turn: start every remaining request now.
+  window.addEventListener("pagehide", () => { clearTimeout(flushTimer); takeChunks().forEach(sendEvents); });
   $("skip").addEventListener("click", () => page && submit(page, null, true));
   $("again").addEventListener("click", start);
   $("restart").addEventListener("click", start);
