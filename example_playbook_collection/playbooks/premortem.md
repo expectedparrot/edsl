@@ -109,7 +109,16 @@ On resume, state the last accepted decision, what changed and the next unresolve
 
 ## Use supporting files only when needed
 
-The instructions above are sufficient for a conversation. Use the [Premortem FileTree](https://www.expectedparrot.com/content/johnjhorton/premortem-filetree) for the following optional tasks. Paths are relative to its materialized directory.
+The instructions above are sufficient for a conversation. If the user wants to understand the method, share the [illustrated guide](https://www.expectedparrot.com/content/johnjhorton/premortem-guide). For a rehearsal, inspect the [Premortem Collection](https://www.expectedparrot.com/content/johnjhorton/premortem-collection) in a fresh directory.
+
+```bash
+ep clone johnjhorton/premortem-collection --path materials.ep
+ep collections metadata materials.ep
+```
+
+Use the survey for independent accounts. Supply your own case notes and role perspectives for a new decision. The example panel and Results are fictional and scripted. Keep them out of the user's evidence and avoid showing the example before participants give their own accounts.
+
+Use the [Premortem agent toolkit](https://www.expectedparrot.com/content/johnjhorton/premortem-filetree) for the following optional tasks. Paths are relative to its materialized directory.
 
 - For a live group, adapt `references/workshop.md` to the time available.
 - For a saved review, read `references/project.md`. Copy `templates/premortem.json` to the user's private workspace and populate it as the review progresses.
