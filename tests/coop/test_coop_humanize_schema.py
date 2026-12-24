@@ -1927,3 +1927,50 @@ def test_cli_required_removes_request_response(tmp_path):
     )
     assert result.exit_code == 0, result.output
     assert json.loads(out.read_text())["questions"]["amount"] == {"optional": False}
+
+
+@pytest.mark.parametrize(
+    "patch, args, sent",
+    [
+        # The stored request_response has to be turned off, not left out
+        ({}, ["--required", "amount"], {"optional": False, "request_response": False}),
+        ({"optional": False}, [], {"optional": False, "request_response": False}),
+        # The stored question may already be optional
+        ({"request_response": True}, [], {"request_response": True}),
+        # Invalid whatever is stored
+        ({"optional": False, "request_response": True}, [], None),
+    ],
+)
+def test_cli_set_patches_request_response(tmp_path, monkeypatch, patch, args, sent):
+    import json
+
+    import edsl.coop
+    from click.testing import CliRunner
+
+    from edsl.__main__ import app
+
+    patches = []
+
+    class FakeCoop:
+        def patch_human_survey_humanize_schema(self, human_survey_uuid, partial):
+            patches.append(partial)
+            return {"humanize_schema": partial}
+
+    monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+    survey = Survey(
+        [QuestionNumerical(question_name="amount", question_text="How much?")]
+    )
+    survey_path, schema_path = tmp_path / "survey.json", tmp_path / "patch.json"
+    survey_path.write_text(json.dumps(survey.to_dict()))
+    schema_path.write_text(json.dumps({"questions": {"amount": patch}}))
+    result = CliRunner().invoke(
+        app,
+        ["humanize", "schema", "set", "survey-uuid", "--survey", str(survey_path)]
+        + ["--schema", str(schema_path), *args],
+    )
+    if sent is None:
+        assert result.exit_code != 0
+        assert patches == []
+    else:
+        assert result.exit_code == 0, result.output
+        assert patches == [{"questions": {"amount": sent}}]
