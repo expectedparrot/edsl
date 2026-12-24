@@ -377,6 +377,24 @@ class Runtime:
             except ValueError as exc:
                 raise DSLValidationError(str(exc)) from exc
 
+        if value.op == "indexed_get":
+            # The table is an existing binding. Charge the lookup and the selected
+            # result, without walking every unrelated entry once per neighbor.
+            table, key, default = value.args
+            if (
+                not isinstance(table, Expr)
+                or table.op != "ref"
+                or set(table.kwargs) != {"namespace", "name"}
+                or table.kwargs["namespace"]
+                not in ("local", "state", "input", "constant")
+            ):
+                raise DSLValidationError("indexed_get requires a direct map reference")
+            source = self._evaluate(table, context)
+            name = self.evaluate(key, context)
+            fallback = self.evaluate(default, context)
+            if not isinstance(source, dict) or not isinstance(name, str):
+                raise DSLValidationError("indexed_get requires a map and text key")
+            return source.get(name, fallback)
         if value.op == "neural_network":
             from .neural import forward
             from .resources import ResourceLimitError
@@ -666,6 +684,12 @@ class Runtime:
             return [*args[0], args[1]]
         if op == "remove_value":
             return [item for item in args[0] if item != args[1]]
+        if op == "without_key":
+            if not isinstance(args[0], dict) or not isinstance(args[1], str):
+                raise DSLValidationError("without_key requires a map and text key")
+            result = args[0].copy()
+            result.pop(args[1], None)
+            return result
         if op == "put_value":
             return dict(args[0]) | {args[1]: args[2]}
         if op == "strip":

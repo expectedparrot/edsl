@@ -251,6 +251,10 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "deadpool-postgres",
+ "foldhash",
+ "indexmap",
+ "itoa",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "tokio",
@@ -453,6 +457,8 @@ checksum = "79f7d9f3c5adb32b20c91a75e49ba642d67cf8a0c3df7432e685f2bfefa14b78"
 dependencies = [
  "equivalent",
  "hashbrown",
+ "serde",
+ "serde_core",
 ]
 
 [[package]]

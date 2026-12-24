@@ -9,6 +9,7 @@ from typing import Any
 
 from .dsl import Effect, Expr, Machine, StateType
 from .exceptions import MachineValidationError
+from .portable import MATH_ARITIES
 
 
 def walk_paths(value: Any, path: str = "$"):
@@ -366,6 +367,10 @@ class _References:
                 self.expect(shape, {"integer"}, path, op)
             return StateType.integer()
         numeric = {"integer", "number"}
+        if op in MATH_ARITIES:
+            for shape in args:
+                self.expect(shape, numeric, path, op)
+            return StateType.integer() if op == "floor" else StateType.number()
         if op in {"subtract", "divide", "absolute", "exp"}:
             for shape in args:
                 self.expect(shape, numeric, path, op)
@@ -436,7 +441,7 @@ class _References:
                 args[0], {"sequence", "rank", "map", "record", "text"}, path, op
             )
             return StateType.integer()
-        if op in {"get", "values", "put_value"}:
+        if op in {"get", "indexed_get", "values", "put_value"}:
             self.expect(args[0], {"map", "record"}, path, op)
         if op in {
             "first",
@@ -458,7 +463,9 @@ class _References:
             return value
         if op == "record":
             return StateType.record(kwargs)
-        if op == "get":
+        if op in {"get", "indexed_get"}:
+            if op == "indexed_get":
+                self.expect(args[1], {"text"}, path, op)
             return (
                 (
                     self.member(args[0], value.args[1], path)
@@ -473,7 +480,11 @@ class _References:
                 )
             )
         if op in {"first", "at"}:
-            item = args[0].kwargs["item"] if _kind(args[0]) == "sequence" else StateType.any()
+            item = (
+                args[0].kwargs["item"]
+                if _kind(args[0]) == "sequence"
+                else StateType.any()
+            )
             return _join([item, args[1]]) if op == "first" else item
         if op in {"take", "drop_first", "remove_value"}:
             return args[0]
@@ -483,6 +494,10 @@ class _References:
                 if _kind(args[0]) == "sequence"
                 else StateType.any()
             )
+        if op == "without_key":
+            self.expect(args[0], {"map", "record"}, path, op)
+            self.expect(args[1], {"text"}, path, op)
+            return args[0] if _kind(args[0]) == "map" else StateType.map()
         if op == "put_value":
             if _kind(args[0]) == "record" and isinstance(value.args[1], str):
                 return StateType.record(

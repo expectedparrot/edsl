@@ -4,10 +4,12 @@ Manifest schema 1 is separate from Machine language version 1. These manifests
 are derived metadata and never participate in persisted definition fingerprints.
 """
 
+from .portable import MATH_ARITIES
 from .exceptions import UnsupportedCapabilityError
 from .resources import Budget, ExecutionLimits, _active_budget
 
 EXPRESSION_OPERATORS = {
+    *MATH_ARITIES,
     "seeded_integer",
     "seeded_order",
     "decimal_units",
@@ -37,6 +39,8 @@ EXPRESSION_OPERATORS = {
     "sort_items",
     "first",
     "get",
+    "indexed_get",
+    "without_key",
     "greater_than",
     "if",
     "less_than",

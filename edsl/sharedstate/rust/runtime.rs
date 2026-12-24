@@ -495,6 +495,32 @@ pub fn neural_network(c: &Context, features: &[V], layers: &[DenseLayer]) -> R<V
     }
 }
 
+pub fn sqrt(a: V) -> R<V> {
+    finite(number(&a)?.sqrt())
+}
+pub fn log(a: V) -> R<V> {
+    finite(number(&a)?.ln())
+}
+pub fn sin(a: V) -> R<V> {
+    finite(number(&a)?.sin())
+}
+pub fn cos(a: V) -> R<V> {
+    finite(number(&a)?.cos())
+}
+pub fn atan2(y: V, x: V) -> R<V> {
+    finite(number(&y)?.atan2(number(&x)?))
+}
+pub fn power(a: V, b: V) -> R<V> {
+    finite(number(&a)?.powf(number(&b)?))
+}
+pub fn floor(a: V) -> R<V> {
+    let n = number(&a)?.floor();
+    ensure(
+        (-9223372036854775808.0..9223372036854775808.0).contains(&n),
+        "floor outside i64",
+    )?;
+    Ok(V::from(n as i64))
+}
 pub fn exp(a: V) -> R<V> {
     finite(number(&a)?.exp())
 }
@@ -598,6 +624,12 @@ pub fn get(v: &V, key: V, default: V) -> R<V> {
 }
 pub fn values(v: V) -> R<V> {
     Ok(V::Array(map(&v)?.values().cloned().collect()))
+}
+pub fn without_key(mut v: V, key: V) -> R<V> {
+    v.as_object_mut()
+        .ok_or("expected map")?
+        .shift_remove(text(&key)?);
+    Ok(v)
 }
 pub fn put_value(mut v: V, key: V, x: V) -> R<V> {
     map(&v)?;
@@ -779,55 +811,75 @@ pub fn sort_records(mut v: V, opts: V) -> R<V> {
 }
 
 // Version 1 portable primitives, matching edsl/sharedstate/portable.py.
-fn component(hash: &mut Sha256, v: &V) -> R<()> {
-    let s = text(v)?;
+fn component(hash: &mut Sha256, s: &str) -> R<()> {
     ensure(!s.is_empty(), "empty random text component")?;
     hash.update((s.len() as u32).to_be_bytes());
     hash.update(s.as_bytes());
     Ok(())
 }
-fn prefix(op: &str, seed: &V, opts: &V) -> R<Sha256> {
+fn prefix(op: &str, seed: &str, scope: &str, key: &str) -> R<Sha256> {
     let mut hash = Sha256::new();
     hash.update(format!("edsl.machine.{op}@1\0"));
-    for part in [seed, &opts["scope"], &opts["key"]] {
+    for part in [seed, scope, key] {
         component(&mut hash, part)?;
     }
     Ok(hash)
 }
-pub fn seeded_order(v: V, opts: V) -> R<V> {
-    let base = prefix("seeded_order", &opts["seed"], &opts)?;
-    let mut ranked = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for item in array(&v)? {
+pub fn permutation(items: &[&str], seed: &str, scope: &str, key: &str) -> R<Vec<usize>> {
+    let base = prefix("seeded_order", seed, scope, key)?;
+    let mut ranked = Vec::with_capacity(items.len());
+    let mut seen = std::collections::HashSet::with_capacity(items.len());
+    for (i, &id) in items.iter().enumerate() {
         let mut hash = base.clone();
-        component(&mut hash, item)?;
-        let key = text(item)?;
-        ensure(seen.insert(key), "duplicate ID")?;
-        ranked.push((hash.finalize(), key));
+        component(&mut hash, id)?;
+        ensure(seen.insert(id), "duplicate ID")?;
+        ranked.push((hash.finalize(), id, i));
     }
-    ranked.sort();
+    ranked.sort_unstable();
+    Ok(ranked.into_iter().map(|(_, _, i)| i).collect())
+}
+pub fn seeded_order(v: V, opts: V) -> R<V> {
+    let items = array(&v)?.iter().map(text).collect::<R<Vec<_>>>()?;
+    let order = permutation(
+        &items,
+        text(&opts["seed"])?,
+        text(&opts["scope"])?,
+        text(&opts["key"])?,
+    )?;
     Ok(V::Array(
-        ranked.into_iter().map(|(_, s)| V::from(s)).collect(),
+        order.into_iter().map(|i| V::from(items[i])).collect(),
     ))
 }
 pub fn seeded_integer(seed: V, lo: V, hi: V, opts: V) -> R<V> {
-    let low = integer(&lo)? as i128;
-    let width = integer(&hi)? as i128 - low;
+    draw(
+        text(&seed)?,
+        integer(&lo)?,
+        integer(&hi)?,
+        text(&opts["scope"])?,
+        text(&opts["key"])?,
+    )
+    .map(V::from)
+}
+pub fn draw(seed: &str, lo: i64, hi: i64, scope: &str, key: &str) -> R<i64> {
+    let low = lo as i128;
+    let width = hi as i128 - low;
     ensure(width > 0, "invalid random bounds")?;
     let width = width as u128;
-    let base = prefix("seeded_integer", &seed, &opts)?;
+    let base = prefix("seeded_integer", seed, scope, key)?;
     // The rejected tail is shorter than 2^64, so only its low word can vary.
-    let tail = (0..32).fold(1u128, |r, _| (r << 8) % width);
+    // The width fits in u64. Each remainder therefore leaves 64 bits
+    // free in u128 for the next big-endian word.
+    let tail = (0..4).fold(1u128, |r, _| (r << 64) % width);
     for i in 0..1_000_000u64 {
         let bytes = base.clone().chain_update(i.to_be_bytes()).finalize();
-        let low_word = bytes[24..].iter().fold(0u128, |n, b| (n << 8) + *b as u128);
+        let low_word = u64::from_be_bytes(bytes[24..].try_into().unwrap()) as u128;
         if low_word >= (1u128 << 64) - tail && bytes[..24].iter().all(|b| *b == 255) {
             continue;
         }
-        let offset = bytes
-            .iter()
-            .fold(0u128, |r, b| ((r << 8) + *b as u128) % width);
-        return Ok(V::from((low + offset as i128) as i64));
+        let offset = bytes.chunks_exact(8).fold(0u128, |r, word| {
+            ((r << 64) + u64::from_be_bytes(word.try_into().unwrap()) as u128) % width
+        });
+        return Ok((low + offset as i128) as i64);
     }
     Err("random draw budget exhausted".into())
 }

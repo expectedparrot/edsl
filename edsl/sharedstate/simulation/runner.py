@@ -9,7 +9,7 @@ import json
 from ..dsl import seeded_order
 from ..dsl_runtime import default_runtime
 from .decisions import Decisions
-from .plan import Ask, Each, Pair, Parallel, Repeat, When, _source, _steps
+from .plan import Ask, Call, Each, Pair, Parallel, Repeat, Sweep, When, _source, _steps
 
 
 @dataclass
@@ -295,7 +295,22 @@ class _Trial:
 
     def execute(self, steps):
         for step in _steps(steps):
-            if isinstance(step, When):
+            if isinstance(step, Sweep):
+                items = self.read(step.items)
+                if not isinstance(items, (tuple, list)):
+                    raise ValueError("Sweep requires a sequence")
+                for value in items:
+                    for command in step.commands():
+                        self.group(
+                            [
+                                Call(
+                                    step.target,
+                                    command,
+                                    {**step.inputs, step.item: _source(value)},
+                                )
+                            ]
+                        )
+            elif isinstance(step, When):
                 if self.condition(step.condition):
                     self.execute(step.steps)
             elif isinstance(step, Repeat):

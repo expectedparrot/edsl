@@ -1,20 +1,40 @@
-"""Version-1 exact arithmetic and stateless SHA-256 random primitives.
+"""Portable exact arithmetic, finite real functions and stateless random draws.
 
 The byte protocol and rounding rules are specified in the canonical Machine manual.
 These do not replace the separately versioned legacy market algorithms.
 """
 
 import hashlib
+import math
 import re
 
 from .resources import BoundedCollection, _active_budget
 
 
-ARITIES = {"seeded_integer": 3, "seeded_order": 1, "decimal_units": 1, "round_ratio": 2}
+MATH_ARITIES = {
+    "sqrt": 1,
+    "log": 1,
+    "floor": 1,
+    "sin": 1,
+    "cos": 1,
+    "atan2": 2,
+    "power": 2,
+}
+ARITIES = {
+    **MATH_ARITIES,
+    "seeded_integer": 3,
+    "seeded_order": 1,
+    "decimal_units": 1,
+    "round_ratio": 2,
+}
 ROUNDING = {"half_even", "half_up", "toward_zero", "floor", "ceiling"}
 
 
 def validate_options(op, options):
+    if op in MATH_ARITIES:
+        if options:
+            raise ValueError(f"{op} takes no options")
+        return
     required = {
         "seeded_integer": {"scope", "key"},
         "seeded_order": {"seed", "scope", "key"},
@@ -83,6 +103,21 @@ def evaluate(op, args, options):
     validate_options(op, options)
     if len(args) != ARITIES[op]:
         raise ValueError(f"{op} requires {ARITIES[op]} operands")
+    if op in MATH_ARITIES:
+        if not all(type(x) in (float, int) for x in args):
+            raise ValueError(f"{op} requires numeric arguments")
+        try:
+            xs = [float(x) for x in args]
+            if not all(math.isfinite(x) for x in xs):
+                raise ValueError
+            result = getattr(math, "pow" if op == "power" else op)(*xs)
+            if not math.isfinite(result) or (
+                op == "floor" and not -(2**63) <= result < 2**63
+            ):
+                raise ValueError
+            return result
+        except (OverflowError, ValueError) as exc:
+            raise ValueError(f"Invalid {op} input or non-finite result") from exc
     budget = _active_budget.get()
     if op == "seeded_integer":
         seed, low, high = args

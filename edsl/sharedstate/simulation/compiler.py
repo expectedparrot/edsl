@@ -8,7 +8,18 @@ import tempfile
 from ..model import SharedState
 from ..rust_compiler import RustCompiler, _ASSETS, _constants, _quote
 from .decisions import Decisions
-from .plan import Ask, Each, Pair, Parallel, Population, Repeat, When, _source, _steps
+from .plan import (
+    Ask,
+    Each,
+    Pair,
+    Parallel,
+    Population,
+    Repeat,
+    Sweep,
+    When,
+    _source,
+    _steps,
+)
 from .runner import SimulationResults
 
 
@@ -113,7 +124,26 @@ def _call(call):
 def _schedule(steps):
     code = []
     for step in _steps(steps):
-        if isinstance(step, Repeat):
+        if isinstance(step, Sweep):
+            bindings = "".join(
+                f"inputs[{_quote(k)}]={_read(v)};" for k, v in step.inputs.items()
+            )
+            code.append(
+                f"""{{
+                let values={_read(step.items)};
+                for value in values.as_array().ok_or("Sweep requires a sequence")? {{
+                    for command in [{",".join(_quote(c) for c in step.commands())}] {{
+                        s.begin();
+                        let mut inputs=json!({{}});
+                        inputs[{_quote(step.item)}]=value.clone();
+                        {bindings}
+                        s.execute({_quote(step.target)},0,command,inputs,false)?;
+                        s.commit();
+                    }}
+                }}
+            }}"""
+            )
+        elif isinstance(step, Repeat):
             code.append(f"for _ in 0..{step.times}u64 {{ {_schedule(step.steps)} }}")
         elif isinstance(step, When):
             code.append(
@@ -158,11 +188,19 @@ fn record(s:&mut Trial,row:&mut V) -> R<()> {{ {record} Ok(()) }}
 
 
 class _Project(RustCompiler):
-    def __init__(self, plan, target):
+    def __init__(self, plan, target, optimize):
         super().__init__(
             SharedState(**{k: plan.machine(k) for k in plan.machines}), target=target
         )
+        from .typed import specialize
+
+        typed = specialize(plan) if optimize else None
+        self.is_typed = typed is not None
         self.plan_code = _generate(plan)
+        if typed is None:
+            self.plan_code += "\nfn specialized() -> Option<Tables> { None }\n"
+        else:
+            self.plan_code += (_ASSETS / "typed.rs").read_text(encoding="utf-8") + typed
 
     def write(self, directory, *, server=False):
         root = super().write(directory)
@@ -170,7 +208,7 @@ class _Project(RustCompiler):
         (src / "plan.rs").write_text(self.plan_code, encoding="utf-8")
         (src / "main.rs").write_bytes((_ASSETS / "simulation.rs").read_bytes())
         with (src / "lib.rs").open("a") as f:
-            f.write("\npub use runtime::seeded_order;\n")
+            f.write("\npub use runtime::{seeded_order,permutation,draw,round_ratio};\n")
         return root
 
     def _cache_path(self, target, cache_dir):
@@ -184,8 +222,9 @@ class _Project(RustCompiler):
 class SimulationCompiler:
     """A standalone native executable running an entire fixed design."""
 
-    def __init__(self, plan, *, target="rust"):
-        self._project = _Project(plan, target)
+    def __init__(self, plan, *, target="rust", optimize=False):
+        self._project = _Project(plan, target, optimize)
+        self.is_typed = self._project.is_typed
         self.names = self._project.names
         self.native_modules = self._project.native_modules
 

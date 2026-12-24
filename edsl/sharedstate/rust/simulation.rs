@@ -1,5 +1,11 @@
 // Standalone simulation executable. The compiler emits the schedule in plan.rs.
-#![allow(dead_code, unused_variables, unused_mut)]
+#![allow(
+    dead_code,
+    unused_variables,
+    unused_mut,
+    unused_parens,
+    unused_assignments
+)]
 use serde_json::{json, Value as V};
 use std::collections::HashMap;
 use std::io::{self, Write};
@@ -111,7 +117,9 @@ impl Trial<'_> {
         if value.is_null() {
             return Ok(V::Null);
         }
-        let j = value.as_str().and_then(|k| index.get(k))
+        let j = value
+            .as_str()
+            .and_then(|k| index.get(k))
             .ok_or("Lookup needs a matching text key")?;
         self.view(target, *j, key)
     }
@@ -168,9 +176,14 @@ impl Trial<'_> {
         writeln!(io::stdout(), "{request}").map_err(|e| e.to_string())?;
         io::stdout().flush().map_err(|e| e.to_string())?;
         let mut line = String::new();
-        io::stdin().read_line(&mut line).map_err(|e| e.to_string())?;
+        io::stdin()
+            .read_line(&mut line)
+            .map_err(|e| e.to_string())?;
         let mut reply: V = serde_json::from_str(&line).map_err(|e| e.to_string())?;
-        reply.get_mut("answer").map(V::take).ok_or("Missing EDSL answer".into())
+        reply
+            .get_mut("answer")
+            .map(V::take)
+            .ok_or("Missing EDSL answer".into())
     }
 
     fn execute(
@@ -214,7 +227,45 @@ impl Trial<'_> {
     }
 }
 
+fn trial_parameters(design: &V, id: usize) -> (V, V, String) {
+    let replicate = id % REPETITIONS;
+    let seed = SEED + replicate as u64;
+    let mut cell = id / REPETITIONS;
+    let mut params = design["parameters"].clone();
+    // Least significant axis varies fastest, like itertools.product.
+    for (key, axis) in design["axes"].as_object().unwrap().iter().rev() {
+        let n = axis.as_array().unwrap().len();
+        params[key] = axis[cell % n].clone();
+        cell /= n;
+    }
+    let mut meta = json!({"run_id":id,"replicate":replicate,"seed":seed});
+    for (key, value) in params.as_object().unwrap() {
+        meta[format!("param.{key}")] = value.clone();
+    }
+
+    (params, meta, seed.to_string())
+}
+
+fn save(runs: &mut Vec<V>, rounds: &mut Vec<V>, mut row: V, last: bool, done: bool) {
+    if last {
+        if HISTORY {
+            rounds.push(row.clone());
+        }
+        row["stop_reason"] = V::from(if done { "until" } else { "max_rounds" });
+        runs.push(row);
+    } else {
+        rounds.push(row);
+    }
+}
+
 fn simulate() -> R<Tables> {
+    if let Some(tables) = specialized() {
+        return Ok(tables);
+    }
+    if std::env::args().any(|s| s == "--require-typed") {
+        return Err("Plan requires the general scheduler".into());
+    }
+
     let design = design();
     let mut initial = HashMap::new();
     for (name, size) in design["sizes"].as_object().unwrap() {
@@ -223,23 +274,10 @@ fn simulate() -> R<Tables> {
     }
     let mut tables = Tables::default();
     for id in 0..RUNS {
-        let replicate = id % REPETITIONS;
-        let seed = SEED + replicate as u64;
-        let mut cell = id / REPETITIONS;
-        let mut params = design["parameters"].clone();
-        // Least significant axis varies fastest, like itertools.product.
-        for (key, axis) in design["axes"].as_object().unwrap().iter().rev() {
-            let n = axis.as_array().unwrap().len();
-            params[key] = axis[cell % n].clone();
-            cell /= n;
-        }
-        let mut meta = json!({"run_id":id,"replicate":replicate,"seed":seed});
-        for (key, value) in params.as_object().unwrap() {
-            meta[format!("param.{key}")] = value.clone();
-        }
+        let (params, meta, seed) = trial_parameters(&design, id);
         let mut s = Trial {
             params,
-            seed: seed.to_string(),
+            seed,
             id,
             round: 0,
             step: 0,
@@ -259,12 +297,8 @@ fn simulate() -> R<Tables> {
                 row["round"] = V::from(s.round);
                 row["rejections"] = V::from(s.rejections);
                 record(&mut s, &mut row)?;
-                if HISTORY {
-                    tables.rounds.push(row.clone());
-                }
+                save(&mut tables.runs, &mut tables.rounds, row, last, done);
                 if last {
-                    row["stop_reason"] = V::from(if done { "until" } else { "max_rounds" });
-                    tables.runs.push(row);
                     break;
                 }
             }
@@ -279,7 +313,11 @@ fn simulate() -> R<Tables> {
 }
 
 fn main() -> R<()> {
+    let start = std::time::Instant::now();
     let tables = simulate()?;
+    if std::env::args().any(|arg| arg == "--timing") {
+        eprintln!("{}", start.elapsed().as_secs_f64());
+    }
     let mut out = io::BufWriter::new(io::stdout().lock());
     let mut result = json!({});
     result["runs"] = V::Array(tables.runs);

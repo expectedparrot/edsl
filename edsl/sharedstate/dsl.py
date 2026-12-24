@@ -77,6 +77,10 @@ class Expr:
     def get(self, key: Any, default: Any = None) -> "Expr":
         return Expr("get", (self, key, default))
 
+    def indexed_get(self, key: Any, default: Any = None) -> "Expr":
+        """Read one entry of a named map without materializing the whole table."""
+        return expr("indexed_get", self, key, default)
+
     def at(self, index: Any) -> "Expr":
         return Expr("at", (self, index))
 
@@ -106,6 +110,10 @@ class Expr:
 
     def removed(self, item: Any) -> "Expr":
         return Expr("remove_value", (self, item))
+
+    def without_key(self, key: Any) -> "Expr":
+        """Return a map without the given key, preserving the other entries."""
+        return expr("without_key", self, key)
 
     def with_item(self, key: Any, item: Any) -> "Expr":
         return Expr("put_value", (self, key, item))
@@ -503,7 +511,9 @@ class Machine:
         Budget(ExecutionLimits()).tree(data, ast=True)
         if data.get("version", 1) != 1:
             raise ValueError("unsupported machine language version")
-        constants = decode(data["constants"])
+        # Constants are JSON data. Decoding them as expressions turns roster lists
+        # into tuples and can misinterpret records containing op, args and kwargs.
+        constants = deepcopy(data["constants"])
         state_fields = {
             name: StateField(decode(definition["type"]), decode(definition["initial"]))
             for name, definition in data["fields"].items()
@@ -674,6 +684,7 @@ class Machine:
             "not_equals",
             "or",
             "reduce",
+            "without_key",
             "remove_value",
             "subtract",
         }
@@ -737,7 +748,13 @@ class Machine:
                             else (
                                 3
                                 if item.op
-                                in {"get", "if", "put_value", "decode_matrix"}
+                                in {
+                                    "get",
+                                    "indexed_get",
+                                    "if",
+                                    "put_value",
+                                    "decode_matrix",
+                                }
                                 else 0 if item.op in {"ref", "record"} else None
                             )
                         )
@@ -747,6 +764,19 @@ class Machine:
                         validate_options(item.op, item.kwargs)
                     if arity is not None:
                         check_arity(item.op, item.args, arity, arity)
+                    if item.op == "indexed_get":
+                        table = item.args[0]
+                        if (
+                            item.kwargs
+                            or not isinstance(table, Expr)
+                            or table.op != "ref"
+                            or table.kwargs.get("namespace")
+                            not in ("state", "constant", "input", "local")
+                            or set(table.kwargs) != {"namespace", "name"}
+                        ):
+                            raise ValueError(
+                                "indexed_get requires a direct map reference"
+                            )
                     if item.op == "neural_network":
                         from .neural import validate_network
 
@@ -804,13 +834,21 @@ class Machine:
                             raise ValueError(
                                 f"{item.op} requires distinct binding names"
                             )
-                    if item.op in {"take", "exp", "logsumexp"} and item.kwargs:
+                    if (
+                        item.op in {"take", "exp", "logsumexp", "without_key"}
+                        and item.kwargs
+                    ):
                         raise ValueError(f"unknown {item.op} options")
                     if item.op == "sort_items":
                         if set(item.kwargs) - {"item", "key", "descending"}:
                             raise ValueError("unknown sort_items options")
-                        if not isinstance(item.kwargs["item"], str) or not item.kwargs["item"].isidentifier():
-                            raise ValueError("sort_items requires an identifier item name")
+                        if (
+                            not isinstance(item.kwargs["item"], str)
+                            or not item.kwargs["item"].isidentifier()
+                        ):
+                            raise ValueError(
+                                "sort_items requires an identifier item name"
+                            )
                         if not isinstance(item.kwargs.get("descending", False), bool):
                             raise ValueError("sort_items descending must be true or false")
                     if item.op == "type":

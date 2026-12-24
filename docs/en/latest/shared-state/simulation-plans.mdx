@@ -74,6 +74,7 @@ Use a list of steps or wrap the list in `Schedule`.
 | `Call(target, command, inputs)` | Invoke one singleton command. |
 | `Each(target, command, inputs, mode="simultaneous")` | All members read the same snapshot. Use `"sequential"` for immediate updates in member order or `"random"` for seeded sequential order. |
 | `Parallel([step1, step2])` | Stage calls on distinct targets against one snapshot. Accepts singleton calls and simultaneous population steps. This describes visibility, with no guarantee of concurrent CPU execution. |
+| `Sweep(target, command, items, item="id", inputs={})` | Snapshot a sequence once. Run one command or a list of commands on a singleton for each item in order. |
 | `Ask(question.by(model), scenario=..., then=...)` | Obtain a validated EDSL answer and pass it to a Call or Each. |
 | `Pair(target, command, left, right, inputs)` | Match two disjoint groups selected by Boolean views in seeded order without replacement. Each command input maps to a partner view name. Exchange both ways from the pre-step snapshot. An unmatched member stays put. A rejection aborts the trial. |
 | `When(condition, steps)` | Run the steps only if the condition is true. |
@@ -93,6 +94,36 @@ For example, `Lookup("sites", "neighbors", by="occupant", match="id")` gives
 each resident the neighbors at their current address. Both keys must be public
 views. The target's non-null keys must be unique strings. A null match returns
 null, and an unmatched non-null key fails the run.
+
+### Changing rosters
+
+Use `Sweep` when the participants in a pass depend on earlier state changes.
+A machine can expose its current IDs as a public view, optionally ordered
+with `seeded_order`. The following schedule comes from the wolf and sheep model.
+
+```python
+from edsl.sharedstate import Sweep, View
+
+turn = Sweep(
+    "world",
+    ["move_sheep", "settle_sheep"],
+    View("world", "sheep_order"),
+)
+```
+
+The scheduler reads the sequence once and binds each value to the command
+input named by `item`. Other inputs in `inputs` are read again for every
+command. Each command commits separately. The next command sees those changes.
+Births do not extend the pass. If an ID disappears before its turn, guard that
+action in the machine. An empty list produces no commands. Use a separate
+step for each pass, outside `Parallel`.
+
+A named map supports `field("animals").indexed_get(key, default)` to read one
+entry without materializing the table and `field("animals").without_key(key)`
+to return a copy minus one entry. The expressions `expr("sqrt", x)`,
+`expr("log", x)`, `expr("power", x, y)`, `expr("floor", x)`, `expr("sin", x)`,
+`expr("cos", x)` and `expr("atan2", y, x)` support real-valued models in both
+backends. Angles use radians. Invalid domains and non-finite results fail the run.
 
 ## Grids and analysis
 
@@ -271,7 +302,51 @@ binaries. Machine compiler capability and numeric limits still apply. Floating
 point reductions can vary between runtimes. Compare representative histories
 before relying on a stopping threshold.
 
+## Typed Rust for trusted plans
+
+For a repeated experiment you control, ask the compiler to specialize the whole
+schedule. The option affects execution only. The serialized plan stays the same.
+
+```python
+from edsl.examples.shared_state.simulation_plans import opinions
+
+plan = opinions().grid(weight=[0.0, 0.5, 1.0])
+compiled = plan.compile(optimize=True)
+print(compiled.is_typed)  # True when the compiler emitted a typed loop
+results = compiled.run()
+# One-call equivalent
+results = plan.run(backend="rust", optimize=True)
+```
+
+Each population becomes a vector of Rust structs. The compiler infers types
+from the initial data, member rows and assignments. It borrows shared inputs
+once per simultaneous phase. Each member computes its updates from the same
+snapshot. A sequential command computes all its effects before committing
+individual field or map changes. The next participant sees those changes.
+The compiled loop uses the same keyed draws and activation order as the general
+runner. Output tables still contain the requested history and final rows.
+
+Use this optimization only with trusted plans. It replaces the general
+interpreter's per-expression JSON traversal and work accounting with typed
+operations. Keep the default `optimize=False` when those limits matter.
+Mixed numeric expressions can store integer-valued quantities as floating
+point. Check representative results before running a large grid.
+
+The compiler retains the general scheduler for unsupported plans, including
+tracing, external decisions, explicit rejections, heterogeneous collections,
+`Pair`, and `Lookup`. If a runtime assumption fails, the executable discards
+the partial tables and restarts on the general path. Pass `--require-typed` to
+the built executable to make such a fallback fail instead. Pass `--timing` to
+write the simulation time in seconds to stderr. This interval includes
+initialization and recording and excludes process startup and JSON export.
+
 ## Examples
+
+From the checkout, `python -m examples.mesa_models all --source --out artifacts/mesa_models`
+builds the [eleven Mesa core examples](https://mesa.readthedocs.io/latest/examples.html)
+as standalone executables, runs them, and creates an offline gallery in the
+output directory. See `examples/mesa_models/README.md` for model details and
+instructions for comparing the ports with the pinned Mesa release.
 
 - `opinions` compares sequential and simultaneous updates toward a group mean.
 - `epidemic` is a twelve-node ring with synthetic probabilities and one round of

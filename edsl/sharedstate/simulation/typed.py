@@ -1,0 +1,874 @@
+"""Speculative whole-plan lowering for trusted, fixed-layout simulations.
+
+A layout is a primitive, a homogeneous collection, or a labelled tuple.
+A hole represents an initially empty collection. Its first write determines
+the element layout. Unsupported plans retain the general Rust scheduler.
+"""
+
+import json
+
+from ..dsl import Expr
+from ..rust_compiler import _quote
+from .plan import Call, Each, Sweep, _source, _steps
+from .typed_layout import (
+    BOOL,
+    FLOAT,
+    INT,
+    SCALARS,
+    TEXT,
+    Hole,
+    Unsupported,
+    Value,
+    check,
+    element,
+    literal,
+    need,
+    pack,
+    resolve,
+    rust,
+    shape,
+    unify,
+    wire,
+)
+
+
+class Lower:
+    """Generate one Rust struct per machine, with a vector for its population."""
+
+    def __init__(self, plan, *, widen=False):
+        self.widen = widen
+        self.plan = plan
+        self.serial = 0
+        self.tables = {}
+        self.fields = {}
+        self.slots = {}
+        self.decls = []
+        self.init = []
+        self.params = {}
+        self.projections = []
+
+    def fresh(self):
+        self.serial += 1
+        return f"v{self.serial}"
+
+    def data(self, x):
+        if type(x) in SCALARS:
+            return literal(x)
+        key = id(x)
+        if key not in self.tables:
+            t = shape(x, table=True)
+            payload = (
+                {k: pack(v) for k, v in x.items()} if isinstance(x, dict) else pack(x)
+            )
+            value = Value(t, self.fresh())
+            self.tables[key] = (
+                value,
+                json.dumps(payload, allow_nan=False, separators=(",", ":")),
+                x,
+            )
+        return self.tables[key][0]
+
+    def state(self, name, i):
+        fields = {}
+        for j, (k, ty) in enumerate(self.fields[name].items()):
+            code = f"{self.slots[name]}[{i}].f{j}"
+            if (name, k) in self.optional:
+                code = f"(*{code}.as_ref()?)"
+            fields[k] = Value(ty, code)
+        return fields
+
+    def expr(self, x, env):
+        if (
+            isinstance(x, Expr)
+            and x.op in ("let", "seeded_integer", "fold")
+            and "cache" in env
+        ):
+            entry = env["cache"].get(repr(x))
+            if entry is not None:
+                if not entry:
+                    v = self.lower(x, env)
+                    name = self.fresh()
+                    entry.append((name, v))
+                name, v = entry[0]
+                return Value(
+                    v.ty,
+                    f"{{if {name}.is_none() {{ {name}=Some({v.own()}); }} {name}.as_ref()?.clone() }}",
+                )
+        return self.lower(x, env)
+
+    def lower(self, x, env):
+        def emit(y):
+            return self.expr(y, env)
+
+        def nested(node, bindings):
+            return self.expr(
+                node, {**env, **{("local", k): v for k, v in bindings.items()}}
+            )
+
+        if isinstance(x, (list, tuple)):
+            items = list(map(emit, x))
+            t = Hole()
+            for v in items:
+                unify(t, v.ty)
+            return Value(("vec", t), "vec![" + ",".join(v.own() for v in items) + "]")
+        if isinstance(x, dict):
+            if not x:
+                return Value(("map", Hole()), "Dict::default()")
+            need(len(x) <= 12)
+            items = [(k, emit(y)) for k, y in sorted(x.items())]
+            return Value(
+                ("record", tuple((k, v.ty) for k, v in items)),
+                "(" + "".join(v.own() + "," for _, v in items) + ")",
+            )
+        if not isinstance(x, Expr):
+            return literal(x)
+        op, a, kw = x.op, x.args, x.kwargs
+        if op in (
+            "map_of",
+            "type",
+            "neural_network",
+            "map_items",
+            "decimal_units",
+            "first",
+            "take",
+            "drop_first",
+            "strip",
+            "casefold",
+            "logsumexp",
+        ):
+            raise Unsupported
+        if op == "record":
+            return emit(kw)
+        if op == "ref":
+            need(
+                "default" not in kw
+                or type(kw["default"]) in SCALARS
+                or kw["default"] is None
+            )
+            ns, key = kw["namespace"], kw["name"]
+            if ns == "constant":
+                data = self.plan.machine(env["name"]).constants
+                for part in key.split("."):
+                    need(isinstance(data, dict) and part in data)
+                    data = data[part]
+                return self.data(data)
+            if ns == "current":
+                need("index" in env)
+                need(key in ("seed", "round", "key", "index"))
+                if key == "seed":
+                    return Value(TEXT, "Text::from(seed.as_str())")
+                if key == "round":
+                    return Value(INT, "round")
+                i = env["index"]
+                if key == "index":
+                    return Value(INT, f"({i} as i64)")
+                return Value(
+                    TEXT,
+                    'join(format_args!("{}:{}:{}:{}",round,step,'
+                    + _quote(env["name"])
+                    + f",{i}))",
+                )
+            need((ns, key) in env)
+            return env[ns, key]
+        if op == "let":
+            v = emit(a[0])
+            name = self.fresh()
+            body = nested(kw["body"], {kw["name"]: Value(v.ty, f"(*{name})")})
+            return Value(body.ty, f"{{let {name}=&({v.code}); {body.own()} }}")
+        if op in ("get", "indexed_get"):
+            # Project a field through a map lookup with a partial default.
+            # The full row type may only be known after the first insertion.
+            source = a[0]
+            if (
+                isinstance(source, Expr)
+                and source.op in ("get", "indexed_get")
+                and isinstance(source.args[2], dict)
+                and isinstance(a[1], str)
+                and a[1] in source.args[2]
+                and a[2] is None
+            ):
+                m, key = map(emit, source.args[:2])
+                need(resolve(key.ty) == TEXT)
+                need(all(type(v) in SCALARS for v in source.args[2].values()))
+                default = emit(source.args[2][a[1]])
+                field = self.fresh()
+                ty = FLOAT if default.ty == INT else default.ty
+                self.projections.append((element(m.ty, "map"), a[1], field, ty))
+                return Value(
+                    ty,
+                    f"match ({m.code}).get(&({key.code})) {{Some(row)=>{field}(row),None=>{default.exact_number() if ty==FLOAT else default.own()} }}",
+                )
+            obj = emit(a[0])
+            if isinstance(resolve(obj.ty), tuple) and resolve(obj.ty)[0] == "record":
+                need(a[2] is None)
+                return obj.field(a[1])
+            key = emit(a[1])
+            need(resolve(key.ty) == TEXT)
+            ty = element(obj.ty, "map")
+            get = f"({obj.code}).get(&({key.code}))"
+            # Ordered column reads often follow the same IDs as a table.
+            # Use the ordinal only when its key matches, including after deletions.
+            if (
+                key.code in env.get("ordinals", {})
+                and isinstance(a[0], Expr)
+                and a[0].op == "ref"
+            ):
+                pos = env["ordinals"][key.code]
+                get = f"at_key(&({obj.code}), {pos}, &({key.code}))"
+            if a[2] is None:
+                return Value(ty, f"(*{get}?)")
+            default = emit(a[2])
+            unify(ty, default.ty)
+            return Value(ty, f"{get}.cloned().unwrap_or({default.own()})")
+        if (
+            op in ("equals", "not_equals")
+            and isinstance(a[0], Expr)
+            and a[0].op in ("get", "indexed_get")
+            and a[0].args[2] is None
+            and isinstance(a[1], str)
+        ):
+            source = emit(a[0].args[0])
+            ty = resolve(source.ty)
+            if isinstance(ty, tuple) and ty[0] == "map" and element(ty, "map") == TEXT:
+                key = emit(a[0].args[1])
+                need(resolve(key.ty) == TEXT)
+                test = "==" if op == "equals" else "!="
+                return Value(
+                    BOOL,
+                    f"(({source.code}).get(&({key.code})).map(|x| x.as_str()) {test} Some({_quote(a[1])}))",
+                )
+        if op == "equals" and a[1] is None and "nullable" in env:
+            key, acc, _ = env["nullable"]
+            need(
+                isinstance(a[0], Expr)
+                and a[0].op == "ref"
+                and a[0].kwargs == dict(namespace="local", name=key)
+            )
+            return Value(BOOL, f"{acc}.is_none()")
+        if op == "if":
+            left = emit(a[1])
+            if "nullable" in env and isinstance(resolve(env["nullable"][2]), Hole):
+                unify(env["nullable"][2], left.ty)
+            cond, right = emit(a[0]), emit(a[2])
+            need(resolve(cond.ty) == BOOL)
+            if {resolve(left.ty), resolve(right.ty)} == {INT, FLOAT}:
+                return Value(
+                    FLOAT,
+                    f"if {cond.code} {{ {left.exact_number()} }} else {{ {right.exact_number()} }}",
+                )
+            ty = unify(left.ty, right.ty)
+            return Value(
+                ty, f"if {cond.code} {{ {left.own()} }} else {{ {right.own()} }}"
+            )
+        if op in ("filter_items", "map_sequence"):
+            col = emit(a[0])
+            var = self.fresh()
+            item = Value(element(col.ty), f"(*{var})")
+            select = op == "filter_items"
+            idx = self.fresh()
+            body = self.expr(
+                kw["predicate" if select else "value_expr"],
+                {
+                    **env,
+                    ("local", kw["item"]): item,
+                    "ordinals": {**env.get("ordinals", {}), item.code: idx},
+                },
+            )
+            if select:
+                need(resolve(body.ty) == BOOL)
+                action = f"if {body.code} {{ out.push({item.own()}); }}"
+            else:
+                action = f"out.push({body.own()});"
+            return Value(
+                ("vec", item.ty if select else body.ty),
+                f"{{ let mut out=Vec::new(); for ({idx},{var}) in ({col.code}).iter().enumerate() {{ {action} }} out }}",
+            )
+        if op == "reduce":
+            col = emit(a[1])
+            t = element(col.ty)
+            if a[0] == "sort_records":
+                need(
+                    isinstance(kw.get("fields"), (list, tuple))
+                    and len(kw["fields"]) == 1
+                    and kw.get("descending") is None
+                )
+                key = Value(t, "row").field(kw["fields"][0])
+                need(resolve(key.ty) == INT)
+                return Value(
+                    col.ty,
+                    f"{{let mut rows={col.own()}; rows.sort_by_key(|row| {key.code}); rows}}",
+                )
+            need(t in (INT, FLOAT) and not kw)
+            if a[0] == "sum":
+                acc = "acc.checked_add(*val)" if t == INT else "finite(acc+*val)"
+                return Value(t, f"({col.code}).iter().try_fold(0{t}, |acc,val| {acc})?")
+            need(a[0] == "max")
+            return Value(t, f"({col.code}).iter().copied().reduce({t}::max)?")
+        if op == "fold":
+            seq = emit(a[0])
+            acc, var = self.fresh(), self.fresh()
+            item = Value(element(seq.ty), f"(*{var})")
+            if a[1] is None:
+                need(kw.get("accumulator_type") is None)
+                # A null-initialized fold can select the first maximal item.
+                return self.best(kw, seq, item, var, env)
+            init = emit(a[1])
+            if kw.get("accumulator_type") is not None:
+                need(not check(kw["accumulator_type"], init))
+            body = nested(
+                kw["body"], {kw["item"]: item, kw["accumulator"]: Value(init.ty, acc)}
+            )
+            unify(init.ty, body.ty)
+            return Value(
+                init.ty,
+                f"{{let mut {acc}={init.own()}; for {var} in ({seq.code}).iter() {{ {acc}={body.own()}; }} {acc} }}",
+            )
+        if op == "iterate":
+            need(
+                kw.get("state_type") is None
+                and type(kw["max_steps"]) is int
+                and 0 <= kw["max_steps"] <= 100000
+            )
+            init = emit(a[0])
+            var = self.fresh()
+            bindings = {kw["state"]: Value(init.ty, var)}
+            until = nested(kw["until"], bindings)
+            body = nested(kw["step"], bindings)
+            need(resolve(until.ty) == BOOL)
+            unify(init.ty, body.ty)
+            limit = kw["max_steps"]
+            return Value(
+                init.ty,
+                f"{{let mut {var}={init.own()}; for k in 0..={limit} {{ if {until.code} {{break;}} if k=={limit} {{return None;}} {var}={body.own()}; }} {var} }}",
+            )
+        need(len(a) > 0)
+        args = list(map(emit, a))
+        v = args[0]
+        t = resolve(v.ty)
+        left = f"({v.code})"
+        if op == "length":
+            need(isinstance(t, tuple) and t[0] in ("vec", "map"))
+            return Value(INT, f"({left}.len() as i64)")
+        if op == "values":
+            return Value(
+                ("vec", element(t, "map")),
+                f"{left}.values().cloned().collect::<Vec<_>>()",
+            )
+        if op == "not":
+            need(t == BOOL)
+            return Value(BOOL, f"!{left}")
+        if op in ("sqrt", "sin", "cos", "exp", "log", "absolute", "floor"):
+            if op == "floor":
+                return Value(INT, f"floor({v.number()})?")
+            if op == "absolute" and t == INT:
+                return Value(INT, f"{left}.checked_abs()?")
+            fn = {"absolute": "abs", "log": "ln"}.get(op, op)
+            return Value(FLOAT, f"finite({v.number()}.{fn}())?")
+        if op == "concat":
+            if len(a) == 3 and t == INT and isinstance(a[1], str) and args[2].ty == INT:
+                return Value(TEXT, f"pair_key({v.code},{_quote(a[1])},{args[2].code})")
+            need(all(resolve(y.ty) in (TEXT, INT) for y in args))
+            return Value(
+                TEXT,
+                'join(format_args!("'
+                + "{}" * len(args)
+                + '",'
+                + ",".join(y.code for y in args)
+                + "))",
+            )
+        if op in ("seeded_order", "seeded_integer"):
+            scope, key = emit(kw["scope"]), emit(kw["key"])
+            need(scope.ty == key.ty == TEXT)
+            if op == "seeded_order":
+                seed = emit(kw["seed"])
+                need(element(t) == seed.ty == TEXT)
+                return Value(
+                    t, f"shuffle(&{left}, &{seed.code}, &{scope.code}, &{key.code})?"
+                )
+            need(t == TEXT and args[1].ty == args[2].ty == INT)
+            return Value(
+                INT,
+                f"draw(&{left},{args[1].code},{args[2].code},&{scope.code},&{key.code})?",
+            )
+        need(len(args) >= 2)
+        w = args[1]
+        u = resolve(w.ty)
+        right = f"({w.code})"
+        if op == "at":
+            need(u == INT)
+            return Value(element(t), f"(*{left}.get({right} as usize)?)")
+        if op in ("and", "or"):
+            need(t == u == BOOL)
+            return Value(BOOL, f"({left} {'&&' if op=='and' else '||'} {right})")
+        compare = {
+            "equals": "==",
+            "not_equals": "!=",
+            "less_than": "<",
+            "at_most": "<=",
+            "greater_than": ">",
+            "at_least": ">=",
+        }
+        if op in compare:
+            if t != u:
+                # Avoid lossy comparisons between large integer keys and floats.
+                left, right = f"({v.exact_number()})", f"({w.exact_number()})"
+            elif t == TEXT and op not in ("equals", "not_equals"):
+                left += ".as_str()"
+                right += ".as_str()"
+            else:
+                need(t in (INT, FLOAT, TEXT, BOOL))
+            return Value(BOOL, f"({left} {compare[op]} {right})")
+        if op == "round_ratio":
+            need(
+                t == u == INT
+                and isinstance(kw.get("rounding"), str)
+                and kw["rounding"] == "half_even"
+            )
+            return Value(INT, f"half_even({left},{right})?")
+        if op in ("put_value", "without_key", "contains"):
+            need(u == TEXT)
+            if op == "put_value" and isinstance(t, tuple) and t[0] == "record":
+                field = v.field(a[1])
+                unify(field.ty, args[2].ty)
+                index = list(dict(t[1])).index(a[1])
+                return Value(
+                    t, f"{{let mut obj={v.own()}; obj.{index}={args[2].own()}; obj}}"
+                )
+            item = element(t, "map")
+            if op == "contains":
+                return Value(BOOL, f"{left}.contains_key(&{right})")
+            if op == "put_value":
+                unify(item, args[2].ty)
+                action = f"obj.insert({w.own()},{args[2].own()});"
+            else:
+                action = f"obj.shift_remove(&{right});"
+            return Value(t, f"{{let mut obj={v.own()}; {action} obj}}")
+        if op in ("remove_value", "append_value") or (
+            op == "add" and isinstance(t, tuple)
+        ):
+            ty = element(t)
+            if op == "add":
+                unify(t, u)
+                action = f"xs.extend({w.own()});"
+            else:
+                unify(ty, u)
+                action = (
+                    f"xs.push({w.own()});"
+                    if op == "append_value"
+                    else f"let val={w.own()}; xs.retain(|x| x!=&val);"
+                )
+            return Value(t, f"{{let mut xs={v.own()}; {action} xs}}")
+        if op in ("power", "atan2"):
+            fn = "powf" if op == "power" else "atan2"
+            return Value(FLOAT, f"finite({v.number()}.{fn}({w.number()}))?")
+        if op == "minimum":
+            need(t == u and t in (INT, FLOAT) and len(args) == 2)
+            return Value(t, f"{left}.min({right})")
+        need(op in ("add", "subtract", "multiply", "divide"))
+        if t == u == INT and op != "divide":
+            fn = {"add": "add", "subtract": "sub", "multiply": "mul"}[op]
+            return Value(INT, f"{left}.checked_{fn}({right})?")
+        sign = {"add": "+", "subtract": "-", "multiply": "*", "divide": "/"}[op]
+        return Value(FLOAT, f"finite({v.number()} {sign} {w.number()})?")
+
+    def best(self, kw, seq, item, var, env):
+        # A fold from null: the first iteration must produce a record.
+        # Short-circuiting the null check permits projections in later steps.
+        acc = self.fresh()
+        ty = Hole()
+        bindings = {
+            ("local", kw["item"]): item,
+            ("local", kw["accumulator"]): Value(ty, f"(*{acc}.as_ref()?)"),
+        }
+        body = self.expr(
+            kw["body"], {**env, **bindings, "nullable": (kw["accumulator"], acc, ty)}
+        )
+        unify(ty, body.ty)
+        return Value(
+            ty,
+            f"{{let mut {acc}:Option<{rust(ty)}>=None; for {var} in ({seq.code}).iter() {{ {acc}=Some({body.own()}); }} {acc}? }}",
+        )
+
+    def context(self, name, i):
+        return {
+            "name": name,
+            "index": i,
+            **{("state", k): v for k, v in self.state(name, i).items()},
+        }
+
+    def read(self, source, name=None):
+        op, a = source.op, source.args
+        if op == "literal":
+            return self.data(a[0])
+        target = a[0]
+        if op == "param":
+            return self.params[target]
+        if op == "complete":
+            predicate = self.plan.machine(target).complete_when
+            need(predicate is not None)
+            ctx = self.context(target, "j")
+            ctx.pop("index")
+            value = self.expr(predicate, ctx)
+            need(value.ty == BOOL)
+            return Value(
+                BOOL,
+                f"{{let mut done=true; for j in 0..{self.plan.size(target)}usize {{ if !({value.code}) {{done=false;break;}} }} done}}",
+            )
+        if op in ("any", "all"):
+            operands = [self.read(v) for v in a]
+            need(operands and all(v.ty == BOOL for v in operands))
+            join = " || " if op == "any" else " && "
+            return Value(BOOL, "(" + join.join(f"({v.code})" for v in operands) + ")")
+        if op == "member":
+            rows = self.plan.machines[name].members
+            need(rows is not None)
+            records = self.data(rows)
+            return Value(element(records.ty), f"{records.code}[i]").field(target)
+
+        def view(i):
+            return self.expr(
+                self.plan.machine(target).view[a[1]], self.context(target, i)
+            )
+
+        if op == "view":
+            return view(a[2] or 0)
+        if op in ("views", "gather"):
+            if op == "gather":
+                records = self.data(self.plan.machines[name].members)
+                indices = Value(element(records.ty), f"{records.code}[i]").field(a[2])
+                need(element(indices.ty) == INT)
+                order = f"({indices.code}).iter().map(|&j| j as usize)"
+            else:
+                order = f"0..{self.plan.size(target)}usize"
+            item = view("j")
+            return Value(
+                ("vec", item.ty),
+                f"{{let mut vs=Vec::new(); for j in {order} {{ if j>={self.plan.size(target)} {{return None;}} vs.push({item.own()}); }} vs}}",
+            )
+        raise Unsupported
+
+    def removals(self, x, target, env):
+        """Return a list of deletions if an expression only removes map keys."""
+        if not isinstance(x, Expr):
+            return None
+        if x.op == "ref" and x.kwargs == {"namespace": "state", "name": target}:
+            return "Vec::<Text>::new()"
+        if x.op == "without_key":
+            base = self.removals(x.args[0], target, env)
+            if base is not None:
+                key = self.expr(x.args[1], env)
+                return f"{{let mut keys={base}; keys.push({key.own()}); keys}}"
+        if x.op == "if":
+            left, right = [self.removals(y, target, env) for y in x.args[1:]]
+            if left is not None and right is not None:
+                cond = self.expr(x.args[0], env)
+                return f"if {cond.code} {{ {left} }} else {{ {right} }}"
+        return None
+
+    def command(self, name, key, inputs, *, staged=False):
+        """Evaluate every effect against the same snapshot before committing.
+
+        Only closed lexical expressions may be shared across effects. Their
+        cached values live for one invocation and preserve lazy conditionals.
+        """
+        cmd = self.plan.machine(name).commands[key]
+        need(cmd.require is None and inputs.keys() == cmd.inputs.keys())
+        env = self.context(name, "i")
+        counts = {}
+
+        def visit(x):
+            if isinstance(x, dict):
+                return set().union(*(visit(v) for v in x.values()))
+            if isinstance(x, (list, tuple)):
+                return set().union(*(visit(v) for v in x))
+            if not isinstance(x, Expr):
+                return set()
+            if x.op == "ref" and x.kwargs["namespace"] == "local":
+                return {x.kwargs["name"]}
+            free = visit(x.args)
+            kw = x.kwargs
+            names = {
+                "let": ["name"],
+                "fold": ["item", "accumulator"],
+                "iterate": ["state"],
+                "filter_items": ["item"],
+                "map_sequence": ["item"],
+            }.get(x.op, [])
+            bound = {kw[k] for k in names}
+            free.update(visit(kw) - bound)
+            if not free and x.op in ("let", "seeded_integer", "fold"):
+                key = repr(x)
+                counts[key] = counts.get(key, 0) + 1
+            return free
+
+        for e in cmd.effects:
+            visit([e.args, e.options])
+        env["cache"] = {k: [] for k, n in counts.items() if n > 1}
+        pre, post = [], []
+        for k, v in inputs.items():
+            pre.append(check(cmd.inputs[k], v))
+            env["input", k] = v
+        slot = self.slots[name]
+        if staged:
+            post.append(f"let mut next={slot}[i].clone();")
+        for ei, effect in enumerate(cmd.effects):
+            k = effect.target
+            op = effect.op
+            need(op in ("put", "set", "append") and not effect.options.get("once"))
+            args = [self.expr(x, env) for x in effect.args]
+            ty = self.fields[name][k]
+            pos = list(self.fields[name]).index(k)
+            dest = ("next" if staged else f"{slot}[i]") + f".f{pos}"
+            b = self.fresh()
+            if (
+                op == "set"
+                and isinstance(resolve(ty), tuple)
+                and resolve(ty)[0] == "map"
+                and effect.options.get("when") is None
+            ):
+                deletes = self.removals(effect.args[0], k, env)
+                if deletes is not None and not any(
+                    e.target == k for e in cmd.effects[:ei]
+                ):
+                    pre.append(f"let {b}={deletes};")
+                    post.append(f"for key in {b} {{ {dest}.shift_remove(&key); }}")
+                    continue
+            if op == "put":
+                need(resolve(args[0].ty) == TEXT)
+                unify(element(ty, "map"), args[1].ty)
+                write = f"{dest}.insert({b}.0,{b}.1);"
+            elif op == "append":
+                unify(element(ty), args[0].ty)
+                write = f"{dest}.push({b}.0);"
+            else:
+                if (
+                    (name, k) in self.blank
+                    and isinstance(resolve(args[0].ty), tuple)
+                    and resolve(args[0].ty)[0] == "record"
+                ):
+                    self.optional.add((name, k))
+                unify(ty, args[0].ty)
+                write = (
+                    f"{dest}=Some({b}.0);"
+                    if (name, k) in self.optional
+                    else f"{dest}={b}.0;"
+                )
+            val = "(" + "".join(v.own() + "," for v in args) + ")"
+            condition = effect.options.get("when")
+            if condition is None:
+                pre.append(f"let {b}={val};")
+                post.append(write)
+            else:
+                pred = self.expr(condition, env)
+                need(resolve(pred.ty) == BOOL)
+                pre.append(f"let {b}=if {pred.code} {{Some({val})}} else {{None}};")
+                post.append(f"if let Some({b})={b} {{ {write} }}")
+        for k, f in self.plan.machine(name).fields.items():
+            if isinstance(resolve(self.fields[name][k]), Hole):
+                continue
+            dest = (
+                "next" if staged else f"{slot}[i]"
+            ) + f".f{list(self.fields[name]).index(k)}"
+            post.append(check(f.type, Value(self.fields[name][k], dest)))
+        if staged:
+            post.append("pending.push(next);")
+        cached = [
+            f"let mut {n}=None;"
+            for entries in env["cache"].values()
+            for n, v in entries
+        ]
+        return "\n".join(cached + pre + post)
+
+    def schedule(self, steps):
+        code = []
+        for call in _steps(steps):
+            need(isinstance(call, (Call, Sweep)))
+            name = call.target
+            slot = self.slots[name]
+            if isinstance(call, Sweep):
+                seq = self.read(call.items)
+                cmds = []
+                for key in call.commands():
+                    inputs = {k: self.read(v) for k, v in call.inputs.items()}
+                    inputs[call.item] = Value(element(seq.ty), "item")
+                    body = self.command(name, key, inputs)
+                    cmds.append(f"{{step+=1; {body} }}")
+                code.append(
+                    f"{{let i=0usize; for item in {seq.own()} {{ {' '.join(cmds)} }} }}"
+                )
+                continue
+            mode = call.mode if isinstance(call, Each) else "sequential"
+            staged = mode == "simultaneous"
+            pre = ["step+=1;"]
+            local = []
+            inputs = {}
+            for k, src in call.inputs.items():
+                src = _source(src)
+                v = self.read(src, name)
+                var = self.fresh()
+                if src.op in ("member", "gather") or not staged:
+                    local.append(f"let {var}=&({v.code});")
+                else:
+                    # One immutable binding, borrowed by every member.
+                    pre.append(f"let {var}=&({v.code});")
+                inputs[k] = Value(v.ty, f"(*{var})")
+            action = self.command(name, call.command, inputs, staged=staged)
+            order = f"0..{self.plan.size(name)}usize"
+            if mode == "random":
+                order = (
+                    f"order({self.plan.size(name)},&seed,{_quote(name)},round,step)?"
+                )
+            if staged:
+                pre.append(
+                    f"let mut pending=Vec::with_capacity({self.plan.size(name)});"
+                )
+            code.append(
+                f"""{{ {' '.join(pre)}
+                for i in {order} {{ {' '.join(local)} {action} }}
+                {slot+'=pending;' if staged else ''}
+            }}"""
+            )
+        return "\n".join(code)
+
+    def generate(self):
+        plan = self.plan
+        need(not plan.trace and plan.max_rounds < 2**63)
+        self.blank = set()
+        self.optional = set()
+        for k, x in plan.parameters.items():
+            t = shape(x)
+            need(t in (FLOAT, INT, TEXT, BOOL))
+            if t == FLOAT:
+                need(
+                    all(
+                        type(y) is not int or abs(y) <= 2**53
+                        for y in plan.axes.get(k, ())
+                    )
+                )
+            var = self.fresh()
+            self.params[k] = Value(t, var)
+            self.init.append(
+                f"let {var}:{t}=serde_json::from_value(params[{_quote(k)}].clone()).ok()?;"
+            )
+        initial = {}
+        for n, name in enumerate(plan.machines):
+            machine = plan.machine(name)
+            self.slots[name] = f"p{n}"
+            fields = self.fields[name] = {}
+            for k, f in machine.fields.items():
+                x = f.initial
+                if isinstance(x, Expr):
+                    need(x.op == "ref" and x.kwargs["namespace"] == "constant")
+                    data = machine.constants
+                    for part in x.kwargs["name"].split("."):
+                        need(isinstance(data, dict) and part in data)
+                        data = data[part]
+                    x = data
+                if isinstance(x, dict) and not x:
+                    self.blank.add((name, k))
+                    v = Value(Hole(), "Dict::default()")
+                else:
+                    v = self.data(x)
+                if (
+                    self.widen
+                    and f.type.args[0] == "number"
+                    and v.ty == INT
+                    and abs(x) <= 2**53
+                ):
+                    v = literal(float(x))
+                fields[k] = v.ty
+                initial[name, k] = v
+        setup = self.schedule(plan.setup)
+        advance = self.schedule(plan.schedule)
+        done = "false"
+        if plan.until is not None:
+            v = self.read(plan.until)
+            need(resolve(v.ty) == BOOL)
+            done = v.code
+        record = "".join(
+            f"row[{_quote(k)}]={wire(self.read(src))};\n"
+            for k, src in plan.outputs().items()
+        )
+        for n, name in enumerate(plan.machines):
+            fields, values = [], []
+            for j, (k, t) in enumerate(self.fields[name].items()):
+                v = initial[name, k]
+                ty = rust(t)
+                value = v.own()
+                if (name, k) in self.optional:
+                    ty = f"Option<{ty}>"
+                    value = "None"
+                fields.append(f"f{j}:{ty}")
+                values.append(f"f{j}:{value}")
+                self.init.append(check(plan.machine(name).fields[k].type, v))
+            self.decls.append(
+                f"#[derive(Clone)] struct State{n} {{ {','.join(fields)} }}"
+            )
+            self.init.append(
+                f"let mut p{n}=vec![State{n}{{ {','.join(values)} }};{plan.size(name)}];"
+            )
+        tables = "\n".join(
+            f"let {v.code}:{rust(v.ty)}=serde_json::from_str({_quote(data)}).ok()?;"
+            for v, data, _ in self.tables.values()
+        )
+        params = _quote(
+            json.dumps(
+                dict(parameters=plan.parameters, axes=dict(sorted(plan.axes.items()))),
+                allow_nan=False,
+            )
+        )
+        code = f"""
+        {' '.join(self.decls)}
+        fn specialized()->Option<Tables> {{
+            let design:V=serde_json::from_str({params}).ok()?;
+            {tables}
+            let mut tables=Tables::default();
+            for id in 0..RUNS {{
+                let (params,meta,seed)=trial_parameters(&design,id);
+                let mut round=0i64;
+                let mut step=0u64;
+                {' '.join(self.init)}
+                {setup}
+                loop {{
+                    let done={done};
+                    let last=done || round as u64==MAX_ROUNDS;
+                    if HISTORY || last {{
+                        let mut row=meta.clone();
+                        row["round"]=V::from(round);
+                        row["rejections"]=V::from(0);
+                        {record}
+                        save(&mut tables.runs,&mut tables.rounds,row,last,done);
+                    }}
+                    if last {{break;}}
+                    round=round.checked_add(1)?;
+                    step=0;
+                    {advance}
+                }}
+            }}
+            Some(tables)
+        }}
+        """
+
+        for t, k, var, ty in self.projections:
+            part = Value(t, "row").field(k)
+            unify(part.ty, ty)
+            code += f"fn {var}(row:&{rust(t)})->{rust(ty)} {{ {part.own()} }}\n"
+        return code
+
+
+def specialize(plan):
+    try:
+        return Lower(plan).generate()
+    except Unsupported:
+        # A number field may start with an integer but receive real-valued
+        # updates. First try preserving integer arithmetic throughout.
+        if any(
+            f.type.args[0] == "number" and type(f.initial) is int
+            for name in plan.machines
+            for f in plan.machine(name).fields.values()
+        ):
+            try:
+                return Lower(plan, widen=True).generate()
+            except Unsupported:
+                pass
+        return None

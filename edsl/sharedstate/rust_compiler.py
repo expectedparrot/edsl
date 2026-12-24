@@ -27,6 +27,7 @@ _WASM = "wasm32-unknown-unknown"
 _SIMPLE = set(
     """
     absolute add append_value at casefold contains divide drop_first exp first get
+    sqrt sin cos floor log atan2 power without_key
     length logsumexp multiply put_value remove_value strip subtract take values
 """.split()
 )
@@ -50,7 +51,7 @@ _EXPRESSIONS = (
     | _COMPARE.keys()
     | set(
         """
-    ref record type reduce equals not_equals and or if not let fold iterate map_items
+    indexed_get ref record type reduce equals not_equals and or if not let fold iterate map_items
     filter_items map_sequence concat minimum seeded_integer seeded_order decimal_units
     round_ratio map_of neural_network
 """.split()
@@ -164,6 +165,11 @@ class _Emitter:
         op, args, kw = node.op, node.args, node.kwargs
         if op == "ref":
             return f'c.lookup({_quote(kw["namespace"])}, {_quote(kw["name"])}, &{emit(kw.get("default"))})?.clone()'
+        if op == "indexed_get":
+            source, key, default = args
+            ns = source.kwargs["namespace"]
+            name = source.kwargs["name"]
+            return f"get(c.lookup({_quote(ns)}, {_quote(name)}, &V::Null)?, V::from(text(&{emit(key)})?), {emit(default)})?"
         if op == "get":
             source, key, default = args
             if (

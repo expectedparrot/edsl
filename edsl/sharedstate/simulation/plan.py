@@ -130,6 +130,24 @@ class Each(Call):
 
 
 @dataclass(frozen=True)
+class Sweep:
+    """Snapshot a sequence and run the command or command list for each item.
+
+    Bind each value to the named input. Other inputs read the latest views.
+    An empty sequence performs no commands.
+    """
+
+    target: str
+    command: str | list[str]
+    items: _Source
+    item: str = "id"
+    inputs: dict = field(default_factory=dict)
+
+    def commands(self):
+        return self.command if isinstance(self.command, list) else [self.command]
+
+
+@dataclass(frozen=True)
 class Ask:
     """Ask a single question.by(model) and bind its answer to a Call or Each."""
 
@@ -210,6 +228,15 @@ def _encode_steps(steps):
                 "scenario": {k: _source(v).wire() for k, v in step.scenario.items()},
                 "then": _encode_steps([step.then])[0],
             }
+        elif isinstance(step, Sweep):
+            item = dict(
+                op="sweep",
+                target=step.target,
+                command=step.command,
+                items=step.items.wire(),
+                item=step.item,
+                inputs={k: _source(v).wire() for k, v in step.inputs.items()},
+            )
         elif isinstance(step, Pair):
             item = {"op": "pair", **vars(step)}
         elif isinstance(step, Call):
@@ -242,6 +269,10 @@ def _decode_steps(steps):
             args["scenario"] = {k: _decode(v) for k, v in args["scenario"].items()}
             args["then"] = _decode_steps([args["then"]])[0]
             result.append(Ask(**args))
+        elif op == "sweep":
+            args["items"] = _decode(args["items"])
+            args["inputs"] = {k: _decode(v) for k, v in args["inputs"].items()}
+            result.append(Sweep(**args))
         elif op == "pair":
             result.append(Pair(**args))
         elif op in ("call", "each"):
@@ -428,6 +459,27 @@ class Simulation:
                 if ask is not None:
                     ask.validate()
                     step = ask.then
+                if isinstance(step, Sweep):
+                    if (
+                        parallel
+                        or not isinstance(step.item, str)
+                        or not isinstance(step.inputs, dict)
+                        or step.item in step.inputs
+                    ):
+                        raise ValueError(
+                            "Sweep requires its own step and a distinct item input"
+                        )
+                    check(step.items)
+                    commands = step.commands()
+                    if not commands or not all(isinstance(c, str) for c in commands):
+                        raise ValueError("Sweep requires at least one command name")
+                    walk(
+                        [
+                            Call(step.target, c, {**step.inputs, step.item: None})
+                            for c in commands
+                        ]
+                    )
+                    continue
                 if isinstance(step, Pair):
                     if parallel or not isinstance(
                         self.machines.get(step.target), Population
@@ -585,15 +637,26 @@ class Simulation:
     def from_json(cls, text):
         return cls.from_dict(json.loads(text))
 
-    def run(self, *, backend="python", grid=None, replay=None, cache=False, **settings):
+    def run(
+        self,
+        *,
+        backend="python",
+        grid=None,
+        replay=None,
+        cache=False,
+        optimize=False,
+        **settings,
+    ):
         """Run fresh trials. Overrides such as seed, history and trace are local to this call."""
         if grid is not None or settings:
             plan = self.grid(**grid) if grid is not None else self
             return replace(plan, **settings).run(
-                backend=backend, replay=replay, cache=cache
+                backend=backend, replay=replay, cache=cache, optimize=optimize
             )
         if backend == "rust":
-            return self.compile().run(replay=replay, cache=cache)
+            return self.compile(optimize=optimize).run(replay=replay, cache=cache)
+        if optimize:
+            raise ValueError("optimize requires backend='rust'")
         if backend != "python":
             raise ValueError("Expected python or rust backend")
         from .runner import run
@@ -601,8 +664,9 @@ class Simulation:
         self.validate()
         return run(self, replay=replay, cache=cache)
 
-    def compile(self, target="rust"):
+    def compile(self, target="rust", *, optimize=False):
+        """Use optimize=True for trusted plans to specialize the full trial loop."""
         from .compiler import SimulationCompiler
 
         self.validate()
-        return SimulationCompiler(self, target=target)
+        return SimulationCompiler(self, target=target, optimize=optimize)
