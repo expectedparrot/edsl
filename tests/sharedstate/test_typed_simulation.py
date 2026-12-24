@@ -356,3 +356,49 @@ def test_dense_integer_projection_preserves_identity_defaults_and_updates():
     assert expected["runs"][0]["m.scores"] == [1, 4, -5, -3, 3]
     binary = plan.compile(optimize=True).build()
     assert json.loads(subprocess.check_output([binary, "--require-typed"])) == expected
+
+
+@rust
+def test_list_updates_share_snapshot_even_on_key_collision():
+    from edsl.sharedstate import choose, put, when
+
+    def values(key):
+        return field("groups").indexed_get(key, [])
+
+    initial = {"a": ["x", "x", "y"], "b": ["z"]}
+    key = arg("key")
+    m = Machine(
+        "Groups",
+        {"initial": initial},
+        {"groups": state_field(T.map(), constant("initial"))},
+        {
+            "move": Command(
+                {"key": T.text()},
+                (
+                    put("groups", "a", values("a").removed("x")),
+                    when(
+                        key != "skip",
+                        put(
+                            "groups",
+                            key,
+                            choose(
+                                key == "a",
+                                values(key).appended("r").appended("s"),
+                                values(key).appended("t"),
+                            ),
+                        ),
+                    ),
+                ),
+            )
+        },
+        {"groups": field("groups")},
+    )
+    for keys in [("a",), ("b", "c", "skip")]:
+        plan = Simulation({"m": m}, [Call("m", "move", {"key": k}) for k in keys], 1)
+        expected = plan.run().rows
+        if keys == ("a",):
+            assert expected["runs"][0]["m.groups"]["a"] == ["x", "x", "y", "r", "s"]
+        binary = plan.compile(optimize=True).build()
+        assert (
+            json.loads(subprocess.check_output([binary, "--require-typed"])) == expected
+        )

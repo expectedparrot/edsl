@@ -489,3 +489,31 @@ impl DenseIntegers {
         map.get_integer(i).copied().unwrap_or(self.default)
     }
 }
+
+// Capture arguments against the command snapshot, then reuse the buffer
+// in the commit phase. The source collection is never exposed by reference.
+enum ListEdit<T> {
+    Append(T),
+    AppendTwo(T, T),
+    Remove(T),
+}
+impl<T: PartialEq> Dict<Vec<T>> {
+    fn edit(&mut self, key: Text, op: ListEdit<T>, original: Option<Vec<T>>) {
+        let pos = match self.position(&key) {
+            Some(pos) => pos,
+            None => self.insert(key, Vec::new()),
+        };
+        let values = &mut self.entries[pos].as_mut().unwrap().1;
+        if let Some(snapshot) = original {
+            *values = snapshot;
+        }
+        match op {
+            ListEdit::Append(x) => values.push(x),
+            ListEdit::AppendTwo(x, y) => {
+                values.push(x);
+                values.push(y);
+            }
+            ListEdit::Remove(x) => values.retain(|v| v != &x),
+        }
+    }
+}

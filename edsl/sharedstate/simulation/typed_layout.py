@@ -101,11 +101,25 @@ def pack(x):
 class Value:
     ty: object
     code: str
+    owned: bool = False
 
     def own(self):
         # A temporary is already owned. Only clone a projection or a binding.
-        if resolve(self.ty) in (INT, FLOAT, BOOL) or self.code.startswith(
-            ("{", "if ", "vec!", "format!", "shuffle(")
+        if (
+            self.owned
+            or resolve(self.ty) in (INT, FLOAT, BOOL)
+            or self.code.startswith(
+                (
+                    "{",
+                    "if ",
+                    "vec!",
+                    "format!",
+                    "shuffle(",
+                    "Text::",
+                    "pair_key(",
+                    "join(",
+                )
+            )
         ):
             return self.code
         return f"({self.code}).clone()"

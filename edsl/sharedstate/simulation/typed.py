@@ -94,6 +94,7 @@ class Lower:
         self.params = {}
         self.projections = []
         self.streams = {}
+        self.empty_vectors = []
         self.dense = {}
         self.columns = {}
 
@@ -169,6 +170,7 @@ class Lower:
             return Value(
                 ("record", tuple((k, v.ty) for k, v in items)),
                 "(" + "".join(v.own() + "," for _, v in items) + ")",
+                owned=True,
             )
         if not isinstance(x, Expr):
             return literal(x)
@@ -307,7 +309,7 @@ class Lower:
             # ownership (e.g. appending) then clone exactly once.
             if isinstance(a[2], (list, tuple)) and not a[2]:
                 empty = self.fresh()
-                self.init.append(f"let {empty}=Vec::new();")
+                self.empty_vectors.append((empty, ty))
                 return Value(ty, f"(*{get}.unwrap_or(&{empty}))")
             return Value(ty, f"{get}.cloned().unwrap_or({default.own()})")
         if (
@@ -885,6 +887,38 @@ class Lower:
                 return f"if {cond.code} {{ {left} }} else {{ {right} }}"
         return None
 
+    def list_edit(self, x, target, key, env):
+        """Recognize a read/modify/write of the same map entry."""
+        if not isinstance(x, Expr):
+            return None
+        if x.op == "if":
+            left, right = [self.list_edit(a, target, key, env) for a in x.args[1:]]
+            if left and right:
+                pred = self.expr(x.args[0], env)
+                need(resolve(pred.ty) == BOOL)
+                return f"if {pred.code} {{ {left} }} else {{ {right} }}"
+            return None
+        if x.op not in ("append_value", "remove_value"):
+            return None
+        base, value = x.args
+        action = "Append" if x.op == "append_value" else "Remove"
+        items = [value]
+        if action == "Append" and isinstance(base, Expr) and base.op == "append_value":
+            base, first = base.args
+            items.insert(0, first)
+            action = "AppendTwo"
+        if (
+            isinstance(base, Expr)
+            and base.op in ("get", "indexed_get")
+            and _reference(base.args[0], "state") == target
+            and repr(base.args[1]) == repr(key)
+            and isinstance(base.args[2], (list, tuple))
+            and not base.args[2]
+        ):
+            args = ",".join(self.expr(a, env).own() for a in items)
+            return f"ListEdit::{action}({args})"
+        return None
+
     def command(self, name, key, inputs, *, staged=False):
         """Evaluate every effect against the same snapshot before committing.
 
@@ -937,6 +971,7 @@ class Lower:
         slot = self.slots[name]
         if staged:
             post.append(f"let mut next={slot}[i].clone();")
+        previous = {}
         for ei, effect in enumerate(cmd.effects):
             k = effect.target
             op = effect.op
@@ -956,9 +991,11 @@ class Lower:
                 if deletes is not None and not any(
                     e.target == k for e in cmd.effects[:ei]
                 ):
+                    previous[k] = None
                     pre.append(f"let {b}={deletes};")
                     post.append(f"for key in {b} {{ {dest}.shift_remove(&key); }}")
                     continue
+            maintain = ""
             if op == "put":
                 need(resolve(args[0].ty) == TEXT)
                 unify(element(ty, "map"), args[1].ty)
@@ -992,6 +1029,37 @@ class Lower:
                 )
             val = "(" + "".join(v.own() + "," for v in args) + ")"
             condition = effect.options.get("when")
+            # Only primitive element types have the scalar equality
+            # semantics required by ListEdit::Remove.
+            value_ty = resolve(args[1].ty) if op == "put" else None
+            if (
+                isinstance(value_ty, tuple)
+                and value_ty[0] == "vec"
+                and resolve(value_ty[1]) in (INT, FLOAT, BOOL, TEXT)
+                and not maintain
+                and (name, k) not in self.spatial
+            ):
+                prior = previous.get(k, [])
+                edit = (
+                    self.list_edit(effect.args[1], k, effect.args[0], env)
+                    if prior is not None
+                    else None
+                )
+                if edit:
+                    # Copy only on a key collision. Both puts read the same
+                    # pre-command list, even if the first put changed it.
+                    original = "None"
+                    if prior:
+                        test = " || ".join(f"key=={var}.0" for var in prior)
+                        src = self.state(name, "i")[k].code
+                        original = f"if {test} {{Some({src}.get(&key).cloned().unwrap_or_default())}} else {{None}}"
+                    val = f"{{let key={args[0].own()}; let old={original}; (key,{edit},old)}}"
+                    write = f"{dest}.edit({b}.0,{b}.1,{b}.2);"
+                previous[k] = (
+                    prior + [b] if prior is not None and condition is None else None
+                )
+            else:
+                previous[k] = None
             if condition is None:
                 pre.append(f"let {b}={val};")
                 post.append(write)
@@ -1131,6 +1199,8 @@ class Lower:
             {k: self.read(src) for k, src in plan.outputs().items()}
         )
         self.decls.append(output_code)
+        for var, ty in self.empty_vectors:
+            self.init.append(f"let {var}:{rust(ty)}=Vec::new();")
         for n, name in enumerate(plan.machines):
             fields, values = [], []
             for j, (k, t) in enumerate(self.fields[name].items()):
