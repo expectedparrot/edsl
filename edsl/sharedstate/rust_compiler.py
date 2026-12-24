@@ -629,11 +629,28 @@ fn run_one(request: &V) -> R<V> {{
                 args += ["--lib", "--target", _WASM]
                 artifact = root / "target" / _WASM / "release" / "edsl_machine.wasm"
             else:
-                args += ["--bin", "edsl-machine"]
-                artifact = root / "target" / "release" / ("edsl-machine" + _EXE)
+                args += [
+                    "--bin",
+                    "edsl-machine",
+                    "--message-format=json-render-diagnostics",
+                ]
             result = subprocess.run(args, cwd=root, capture_output=True, text=True)
             if result.returncode:
                 raise RuntimeError(f"Cargo build failed: {result.stderr.strip()}")
+            if target in ("native", "server"):
+                # Cargo's configured build target can add a target-specific directory.
+                executables = [
+                    msg["executable"]
+                    for msg in map(json.loads, result.stdout.splitlines())
+                    if msg["reason"] == "compiler-artifact"
+                    and msg["target"]["name"] == "edsl-machine"
+                    and msg.get("executable")
+                ]
+                if len(executables) != 1:
+                    raise RuntimeError(
+                        "Expected one edsl-machine executable from Cargo"
+                    )
+                artifact = Path(executables[0])
             self._copy_artifact(artifact, path, target)
 
     @staticmethod

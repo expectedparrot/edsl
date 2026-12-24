@@ -232,6 +232,7 @@ class _References:
             "map_sequence",
             "map_items",
             "filter_items",
+            "sort_items",
         }:
             if op == "let":
                 (name,) = self.bind(value, ("name",), path)
@@ -321,6 +322,16 @@ class _References:
             self.expect(args[0], {"sequence", "rank"}, path, op)
             (item,) = self.bind(value, ("item",), path)
             shape = args[0].kwargs["item"] if _kind(args[0]) == "sequence" else StateType.any()
+            if op == "sort_items":
+                key = self.expression(
+                    value.kwargs["key"], f"{path}.kwargs['key']", locals_ | {item: shape}, inputs
+                )
+                self.expect(key, {"integer", "number", "text", "sequence"}, path, "sort_items key")
+                if _kind(key) == "sequence":
+                    self.expect(
+                        key.kwargs["item"], {"integer", "number", "text"}, path, "sort_items key item"
+                    )
+                return args[0]
             body_key = "predicate" if op == "filter_items" else "value_expr"
             body = self.expression(
                 value.kwargs[body_key],

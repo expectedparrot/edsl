@@ -29,6 +29,7 @@ from edsl.sharedstate import (
     choose,
     constant,
     current_value,
+    expr,
     field,
     filter_items,
     fold,
@@ -267,8 +268,40 @@ build_test = pytest.mark.skipif(
 )
 
 
+def list_ordering():
+    rows = [
+        {"key": [1, 2]},
+        {"key": []},
+        {"key": [1], "id": "first"},
+        {"key": [1, 0]},
+        {"key": [1], "id": "second"},
+    ]
+    return replace(
+        atomic(),
+        view={
+            "less": expr("less_than", [1], [2]),
+            "prefix": expr("greater_than", [1, 0], [1]),
+            "equal": expr("at_most", [None, {"x": True}], [None, {"x": 1}]),
+            "nested": expr("at_least", [[1, "b"]], [[1.0, "a"], 2]),
+            "minimum": expr("minimum", [1, 2], [1], [2]),
+            "maximum": reduce("max", [[], [1, 2], [1, 3]]),
+            "sorted": reduce(
+                "sort_records", current_value("rows", rows), fields=["key"]
+            ),
+            "descending": reduce(
+                "sort_records", rows, fields=["key"], descending=[True]
+            ),
+        },
+    )
+
+
 def comparison_cases():
     runtime = Runtime()
+    ordering = list_ordering()
+    state = runtime.initial_state(ordering)
+    yield dict(op="render_view", machine="ordering", state=state), runtime.render_view(
+        ordering, state
+    )
     for name, machine, demo in corpus():
         state = runtime.initial_state(machine)
         yield dict(op="initial_state", machine=name), state
@@ -327,6 +360,7 @@ def compiled():
     }
     bundle = SharedState(
         atomic=atomic(),
+        ordering=list_ordering(),
         counter=counter(),
         lookup=lookup_table(),
         inventory=inventory(),
@@ -399,9 +433,15 @@ def test_compiled_session_restarts_and_layout_fallback(compiled):
 
 
 @build_test
-def test_cache_reuse_and_invalidation(tmp_path, monkeypatch):
+def test_cache_reuse_and_invalidation_with_configured_target(tmp_path, monkeypatch):
     root = tmp_path / "builds"
     monkeypatch.setenv("EDSL_RUST_CACHE_DIR", str(root))
+    rustc = os.environ.get("RUSTC", "rustc")
+    version = subprocess.check_output([rustc, "-vV"], text=True)
+    host = next(
+        line.split()[1] for line in version.splitlines() if line.startswith("host:")
+    )
+    monkeypatch.setenv("CARGO_BUILD_TARGET", host)
     first = counter().compile()
     binary = first.build()
     assert binary.parent == root
@@ -420,6 +460,18 @@ def test_cache_reuse_and_invalidation(tmp_path, monkeypatch):
         assert session.snapshot() == {"n": 1}
     monkeypatch.setenv("RUSTFLAGS", "-C opt-level=2")
     assert second._cache_path("native", root) != binary
+
+
+@build_test
+def test_sort_rejects_incomparable_list_elements(compiled):
+    # Both nonempty keys compare successfully with the empty first key.
+    state = compiled.initial_state(machine="ordering")
+    for keys in ([[], [1], ["a"]], [[0], ["a"], [2], [1]] * 10):
+        with pytest.raises(DSLValidationError):
+            compiled.render_view(
+                state, machine="ordering", current={"rows": [{"key": k} for k in keys]}
+            )
+    assert compiled.initial_state(machine="ordering") == state
 
 
 @build_test

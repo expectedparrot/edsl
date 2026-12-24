@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field as dc_field, fields
 import json
 from typing import Any
@@ -94,6 +95,12 @@ class Expr:
     def drop_first(self) -> "Expr":
         return Expr("drop_first", (self,))
 
+    def sorted_by(self, *, item: str, key: Any, descending: bool = False) -> "Expr":
+        return sort_items(self, item=item, key=key, descending=descending)
+
+    def taken(self, count: Any) -> "Expr":
+        return take(self, count)
+
     def appended(self, item: Any) -> "Expr":
         return Expr("append_value", (self, item))
 
@@ -169,6 +176,17 @@ def map_items(
 
 def filter_items(collection: Any, *, item: str, predicate: Any) -> Expr:
     return expr("filter_items", collection, item=item, predicate=predicate)
+
+
+def sort_items(collection: Any, *, item: str, key: Any, descending: bool = False) -> Expr:
+    """Stable sort of a sequence by a key computed from each item.
+
+    ``key`` sees the item as ``local(item)`` and must give a number, text, or a
+    list of numbers and text compared position by position. Every item's key
+    must have the same shape. Items with equal keys keep their input order,
+    in both directions.
+    """
+    return expr("sort_items", collection, item=item, key=key, descending=descending)
 
 
 def map_sequence(collection: Any, *, item: str, value_expr: Any) -> Expr:
@@ -407,6 +425,7 @@ class Machine:
     complete_when: Expr | None = None
     close_effects: tuple[Effect, ...] = ()
     algorithms: tuple[str, ...] = ()
+    checks: list[dict[str, Any]] | tuple[dict[str, Any], ...] = ()
 
     def compile(self, target="rust"):
         """Generate Rust source. Call build() to produce a native or Wasm binary."""
@@ -469,7 +488,10 @@ class Machine:
         check_capabilities(self, manifest)
 
     def to_dict(self) -> dict[str, Any]:
-        return {"version": 1, **encode(asdict(self))}
+        data = encode(asdict(self))
+        if isinstance(self.checks, (tuple, list)) and not self.checks:
+            del data["checks"]  # Preserve the fingerprints of existing machines.
+        return {"version": 1, **data}
 
     def to_json(self) -> str:
         return json.dumps(self.to_dict(), sort_keys=True)
@@ -521,6 +543,7 @@ class Machine:
                 for item in data.get("close_effects", [])
             ),
             algorithms=tuple(data["algorithms"]),
+            checks=deepcopy(data.get("checks", ())),
         )
 
     @classmethod
@@ -557,6 +580,50 @@ class Machine:
         from .dsl_runtime import DSLValidationError, Runtime
 
         validate_data(self.to_dict(), path=self.name)
+        if not isinstance(self.checks, (list, tuple)):
+            raise MachineValidationError(
+                self.name, "$.checks", "expected a list of checks"
+            )
+        for index, check in enumerate(self.checks):
+            allowed = {
+                "cases",
+                "invariant",
+                "check_completion",
+                "max_depth",
+                "max_states",
+                "max_transitions",
+            }
+            if (
+                not isinstance(check, dict)
+                or set(check) - allowed
+                or not isinstance(check.get("cases"), list)
+            ):
+                raise MachineValidationError(
+                    self.name,
+                    f"$.checks[{index}]",
+                    "expected cases and supported exploration options",
+                )
+            if (
+                "check_completion" in check
+                and type(check["check_completion"]) is not bool
+            ):
+                raise MachineValidationError(
+                    self.name,
+                    f"$.checks[{index}].check_completion",
+                    "expected a Boolean",
+                )
+            if "invariant" in check and (
+                not isinstance(check["invariant"], str)
+                or check["invariant"] not in self.view
+            ):
+                raise MachineValidationError(
+                    self.name,
+                    f"$.checks[{index}].invariant",
+                    "expected a named machine view",
+                )
+            for key, lower in (("max_depth", 0), ("max_states", 1), ("max_transitions", 1)):
+                if key in check and (type(check[key]) is not int or check[key] < lower):
+                    raise MachineValidationError(self.name, f"$.checks[{index}].{key}", f"expected an integer >= {lower}")
 
         from .capabilities import EXPRESSION_OPERATORS, REDUCERS
         from .portable import ARITIES, validate_options
@@ -583,6 +650,7 @@ class Machine:
             "strip",
             "values",
             "filter_items",
+            "sort_items",
             "map_items",
             "map_sequence",
             "type",
@@ -699,6 +767,7 @@ class Machine:
                         "ref": {"namespace", "name"},
                         "map_items": {"key", "value", "key_expr", "value_expr"},
                         "filter_items": {"item", "predicate"},
+                        "sort_items": {"item", "key"},
                         "map_sequence": {"item", "value_expr"},
                     }.get(item.op, set())
                     if not required <= item.kwargs.keys():
@@ -737,6 +806,13 @@ class Machine:
                             )
                     if item.op in {"take", "exp", "logsumexp"} and item.kwargs:
                         raise ValueError(f"unknown {item.op} options")
+                    if item.op == "sort_items":
+                        if set(item.kwargs) - {"item", "key", "descending"}:
+                            raise ValueError("unknown sort_items options")
+                        if not isinstance(item.kwargs["item"], str) or not item.kwargs["item"].isidentifier():
+                            raise ValueError("sort_items requires an identifier item name")
+                        if not isinstance(item.kwargs.get("descending", False), bool):
+                            raise ValueError("sort_items descending must be true or false")
                     if item.op == "type":
                         _validate_type_expression(item)
                 if isinstance(item, Expr) and item.op == "algorithm_view":

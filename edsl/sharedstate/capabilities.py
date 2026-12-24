@@ -34,6 +34,7 @@ EXPRESSION_OPERATORS = {
     "drop_first",
     "equals",
     "filter_items",
+    "sort_items",
     "first",
     "get",
     "greater_than",

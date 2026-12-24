@@ -52,6 +52,9 @@ probable_junk/
 *.ep/
 *.zip
 # exceptions
+!edsl/sharedstate/playground.html
+!artifacts/shared-state-uml-gallery.html
+!artifacts/survey-state-applications.html
 !edsl/surveys/offline/app.html
 !edsl/sharedstate/rust/docs.html
 !edsl/surveys/offline/app.respond.*.gz

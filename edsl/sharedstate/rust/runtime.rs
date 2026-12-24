@@ -374,6 +374,15 @@ pub fn equal(a: &V, b: &V) -> bool {
     }
 }
 pub fn compare(a: &V, b: &V) -> R<Ordering> {
+    if let (V::Array(x), V::Array(y)) = (a, b) {
+        // Python skips equal items even when they have no ordering (e.g. maps).
+        for (left, right) in x.iter().zip(y) {
+            if !equal(left, right) {
+                return compare(left, right);
+            }
+        }
+        return Ok(x.len().cmp(&y.len()));
+    }
     if let (Some(x), Some(y)) = (a.as_str(), b.as_str()) {
         return Ok(x.cmp(y));
     }
@@ -709,10 +718,47 @@ pub fn latest_by(v: V, opts: V) -> R<V> {
     }
     Ok(V::Object(out))
 }
+// A list key can compare with the first row but fail against a later one.
+// Use a stable merge sort so we can propagate that error immediately. Returning
+// Equal on error in slice::sort_by can violate its total-order contract and panic.
+fn sort_field(rows: &mut [V], scratch: &mut [V], field: &str, reverse: bool) -> R<()> {
+    let n = rows.len();
+    if n < 2 {
+        return Ok(());
+    }
+    let (left, right) = rows.split_at_mut(n / 2);
+    sort_field(left, scratch, field, reverse)?;
+    sort_field(right, scratch, field, reverse)?;
+    let (mut i, mut j) = (0, 0);
+    for slot in &mut scratch[..n] {
+        let take_left = match (left.get(i), right.get(j)) {
+            (Some(a), Some(b)) => {
+                let order = compare(&a[field], &b[field])?;
+                if reverse {
+                    order.is_ge()
+                } else {
+                    order.is_le()
+                }
+            }
+            (None, _) => false,
+            (_, None) => true,
+        };
+        if take_left {
+            *slot = left[i].take();
+            i += 1;
+        } else {
+            *slot = right[j].take();
+            j += 1;
+        }
+    }
+    rows.swap_with_slice(&mut scratch[..n]);
+    Ok(())
+}
 pub fn sort_records(mut v: V, opts: V) -> R<V> {
     let rows = v.as_array_mut().ok_or("expected sequence")?;
     let keys = array(&opts["fields"])?;
     let descending = opts.get("descending").map(array).transpose()?;
+    let mut scratch = vec![V::Null; rows.len()];
     for (i, k) in keys.iter().enumerate().rev() {
         let field = text(k)?;
         let reverse = if let Some(d) = descending {
@@ -723,19 +769,11 @@ pub fn sort_records(mut v: V, opts: V) -> R<V> {
         } else {
             false
         };
-        if let Some(first) = rows.first() {
-            for row in rows.iter() {
-                compare(&first[field], &row[field])?;
-            }
-        }
-        rows.sort_by(|a, b| {
-            let order = compare(&a[field], &b[field]).unwrap_or(Ordering::Equal);
-            if reverse {
-                order.reverse()
-            } else {
-                order
-            }
-        });
+        ensure(
+            rows.iter().all(|row| row.get(field).is_some()),
+            "missing sort field",
+        )?;
+        sort_field(rows, &mut scratch, field, reverse)?;
     }
     Ok(v)
 }
