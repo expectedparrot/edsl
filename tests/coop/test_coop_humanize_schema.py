@@ -1899,3 +1899,31 @@ def test_request_response_is_on_every_type_with_optional():
     with_optional = {m for m in models if "optional" in m.model_fields}
     assert with_optional
     assert with_optional == {m for m in models if "request_response" in m.model_fields}
+
+
+def test_cli_required_removes_request_response(tmp_path):
+    import json
+
+    from click.testing import CliRunner
+
+    from edsl.__main__ import app
+
+    survey = Survey(
+        [QuestionNumerical(question_name="amount", question_text="How much?")]
+    )
+    survey_path, base, out = (
+        tmp_path / name for name in ("survey.json", "base.json", "out.json")
+    )
+    survey_path.write_text(json.dumps(survey.to_dict()))
+    base.write_text(
+        json.dumps(
+            {"questions": {"amount": {"optional": True, "request_response": True}}}
+        )
+    )
+    result = CliRunner().invoke(
+        app,
+        ["humanize", "schema", "create", "--survey", str(survey_path)]
+        + ["--base-schema", str(base), "--required", "amount", "--output", str(out)],
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(out.read_text())["questions"]["amount"] == {"optional": False}

@@ -3794,7 +3794,10 @@ def register(humanize: click.Group) -> None:
         for question_name in _expand_question_names(optional_questions, survey):
             _question_entry(questions, question_name)["optional"] = True
         for question_name in _expand_question_names(required_questions, survey):
-            _question_entry(questions, question_name)["optional"] = False
+            entry = _question_entry(questions, question_name)
+            entry["optional"] = False
+            # Only valid on an optional question
+            entry.pop("request_response", None)
 
         for question_name, format_type in _parse_key_value_specs(format_specs, "--format"):
             if format_type not in {"radio", "dropdown", "input"}:
