@@ -93,3 +93,32 @@ def test_grass_countdown_without_animals():
     grass = [r["grass"] for r in rows]
     assert grass == sorted(grass)
     assert grass[0] < grass[-1] == 16
+
+
+def test_benchmark_reference_checks_seed_set_and_result_bytes(tmp_path, monkeypatch):
+    from examples.abm_comparison import __main__ as runner
+
+    plan = schelling(settings=(4, 10, 1, 3))
+    monkeypatch.setitem(runner.MODELS, "Schelling", lambda *a, **kw: plan)
+    monkeypatch.setattr(runner, "validate", lambda *args: None)
+    monkeypatch.setattr(type(plan.compile()), "build", lambda self: "test-runner")
+
+    def trial(args, **kwargs):
+        seed = int(args[-1])
+        row = dict(seed=seed, round=plan.max_rounds, rejections=0, score=seed * 2)
+        result = json.dumps(dict(runs=[row], rounds=[], events=[])).encode()
+        return subprocess.CompletedProcess(args, 0, stdout=result, stderr=b"0.012")
+
+    monkeypatch.setattr(subprocess, "run", trial)
+    ref = tmp_path / "ref"
+    out = tmp_path / "out"
+    runner.measure("Schelling", False, [3, 7], ref, "sha256")
+    assert runner.measure("Schelling", False, [7, 3], out, "sha256", ref)["ms"] == 12
+    with pytest.raises(ValueError, match="seed set"):
+        runner.measure("Schelling", False, [3], out, "sha256", ref)
+    path = ref / "Schelling-small" / "samples.json"
+    samples = json.loads(path.read_text())
+    samples[0]["result_sha256"] = "0" * 64
+    path.write_text(json.dumps(samples))
+    with pytest.raises(ValueError, match="mismatch for Schelling-small, seed 3"):
+        runner.measure("Schelling", False, [3, 7], out, "sha256", ref)

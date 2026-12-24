@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import hashlib
 import json
 import math
 import random
@@ -64,8 +65,21 @@ def validate(name, large, row):
                     raise ValueError("Invalid animal identity, position or energy")
 
 
-def measure(name, large, seeds, out, protocol):
+def reference_hashes(folder, seeds):
+    samples = json.loads((folder / "samples.json").read_text())
+    expected = {s["seed"]: s.get("result_sha256") for s in samples}
+    if len(expected) != len(samples) or set(seeds) != expected.keys():
+        raise ValueError(f"Reference seed set differs for {folder.name}")
+    if not all(expected.values()):
+        raise ValueError(
+            f"Missing result hashes for {folder.name}. Rerun the reference benchmark."
+        )
+    return expected
+
+
+def measure(name, large, seeds, out, protocol, reference=None):
     case = name + ("-large" if large else "-small")
+    expected = reference_hashes(reference / case, seeds) if reference else None
     folder = out / case
     folder.mkdir(exist_ok=True, parents=True)
     plan = MODELS[name](large, protocol=protocol)
@@ -104,11 +118,16 @@ def measure(name, large, seeds, out, protocol):
         if i == 0:
             warmup = p.stdout
             continue
+        digest = hashlib.sha256(p.stdout).hexdigest()
+        if expected is not None and expected[seed] != digest:
+            raise ValueError(
+                f"Result mismatch for {case}, seed {seed}. Check the random protocol and plan."
+            )
         if i == 1:
             if warmup != p.stdout:
                 raise ValueError("Same seed did not reproduce the warmup")
             (folder / "result.json").write_bytes(p.stdout)
-        samples.append(dict(seed=seed, ms=float(p.stderr) * 1000))
+        samples.append(dict(seed=seed, ms=float(p.stderr) * 1000, result_sha256=digest))
     (folder / "samples.json").write_text(json.dumps(samples, indent=2) + "\n")
     return dict(
         case=case,
@@ -125,14 +144,24 @@ def main():
     parser.add_argument(
         "--protocol", choices=["sha256", "splitmix64"], default="sha256"
     )
+    parser.add_argument(
+        "--verify-against",
+        type=Path,
+        metavar="DIR",
+        help="Require the same seeds and byte-identical final results as a saved run.",
+    )
     args = parser.parse_args()
+    if args.verify_against and args.out.resolve() == args.verify_against.resolve():
+        parser.error("Choose a separate output directory to preserve the reference run")
     if not 1 <= args.runs <= 10000:
         parser.error("Choose 1 to 10000 trials")
     seeds = random.Random(42).sample(range(1, 10001), args.runs)
     rows = []
     for name in MODELS:
         for large in (False, True):
-            row = measure(name, large, seeds, args.out, args.protocol)
+            row = measure(
+                name, large, seeds, args.out, args.protocol, args.verify_against
+            )
             rows.append(row)
             print(json.dumps(row), flush=True)
     with (args.out / "medians.csv").open("w", newline="") as f:
