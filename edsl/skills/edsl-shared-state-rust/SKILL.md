@@ -15,7 +15,7 @@ Start with one serialized machine and a short trace of real commands. For author
 
 ## Compile a whole simulation plan
 
-Use `ep state plan plan.json` for a saved Simulation. `ep state run-plan plan.json --backend rust -o tables.json` runs the complete schedule and parameter grid. Compare against `--backend python`. Plans with `Ask` require the Python EDSL host. Use `ep state run-plan` or `plan.run(backend="rust")` for live decisions and `--replay tables.json` for offline playback. For plans without `Ask`, use `ep state compile plan.json --target native -o experiment` for a standalone executable that writes the result tables to stdout once. Check the exit code. Plans support native and rust source targets. The JSON Lines worker and Wasm targets below apply to individual machines or bundles.
+Use `ep state plan plan.json` for a saved Simulation. `ep state run-plan plan.json --backend rust -o tables.json` runs the complete schedule and parameter grid. Compare against `--backend python`. Plans with `Ask` require the Python EDSL host. Use `ep state run-plan` or `plan.run(backend="rust")` for live decisions and `--replay tables.json` for offline playback. For plans without `Ask`, use `ep state compile plan.json --target native -o experiment` for a standalone executable that writes the result tables to stdout once. Check the exit code. Plans support native and rust source targets. The JSON Lines worker, server and Wasm targets below apply to individual machines or bundles.
 
 ## Compile and inspect
 
@@ -24,10 +24,15 @@ Try one target in a fresh location. Replace `--example survey_quota` with a loca
 ```sh
 ep state compile --example survey_quota --target rust -o quota-src
 ep state compile --example survey_quota --target native -o quota
+ep state compile --example survey_quota --target server -o quota-server
 ep state compile --example survey_quota --target wasm -o quota.wasm
 ```
 
 Check the CLI exit code, JSON `status` and `warnings`. Use `data.machines` for the machine keys. An empty `data.native_modules` means the general Rust implementation is available without typed state accessors. Source generation needs only EDSL. Binary builds need stable Rust and Cargo, which may fetch locked dependencies. Wasm needs the `wasm32-unknown-unknown` target. Machine constants are embedded in the artifacts. Keep sensitive builds and the cache private.
+
+## Serve a compiled machine
+
+Use the server target for a standalone loopback HTTP API. Set a private random `EDSL_SERVER_TOKEN` (at least 16 visible ASCII characters) and run `./quota-server --port 0`. Read the JSON startup line for `url`, `docs` and `storage`. Send a bearer token for `/openapi.json` and all session requests. Use `POST /sessions` for a new ID. Discover command paths and input objects from the contract. Inspect `status` even on HTTP 200. The trusted host supplies `X-EDSL-Current` as a JSON object. Keep the token away from participants. Memory sessions end on shutdown. Set `EDSL_SERVER_DATABASE_URL` to a local PostgreSQL database for durable sessions and event logs.
 
 ## Check behavior before timing
 

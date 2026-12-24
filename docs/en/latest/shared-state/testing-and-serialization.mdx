@@ -197,6 +197,78 @@ The host chooses the scope, persists the resulting state, coordinates concurrent
 writers, and runs the survey. The compiled artifact includes constants and
 internal logic. Only distribute it to people who can see that information.
 
+### Standalone HTTP server
+
+Compile a machine into one executable with an embedded OpenAPI 3.1 contract and
+interactive documentation. The executable runs the generated Rust library in
+process and needs neither Python nor Cargo at runtime.
+
+```bash
+ep state compile --example second_price_auction --target server -o auction-server
+export EDSL_SERVER_TOKEN="$(openssl rand -hex 32)"
+./auction-server --port 8080
+```
+
+The server listens on IPv4 loopback. It prints one JSON line with the URL,
+documentation URL and storage mode. Use `--port 0` for a free port. Open
+[the documentation](http://127.0.0.1:8080/docs) and enter the token to explore
+the API. The page runs locally and sends **real requests**. It can download
+the contract from `GET /openapi.json`. The page itself is public on loopback.
+The contract and session routes require `Authorization: Bearer <token>`.
+
+Try a second-price auction in the documentation.
+
+1. Click **Create session**. The page fills in the session ID.
+2. Open `POST /sessions/{id}/commands/submit`. Send
+   `{"bidder_id":"A","bids":[90]}`, then `{"bidder_id":"B","bids":[70]}`
+   and `{"bidder_id":"C","bids":[50]}` as separate requests.
+3. Send `{}` to `POST /sessions/{id}/commands/settle_if_ready`.
+4. Set **Current context** to `{"bidder_id":"A"}` and run
+   `GET /sessions/{id}/view`. A wins and pays 70. Change the context to B
+   to see what B observes.
+
+Each session starts with fresh state for every machine in the binary.
+For multiple machines, insert `/machines/{name}` after `/sessions/{id}`.
+The generated server runs the machines independently of any survey flow or
+scope selection. The calling application maps each group to a session ID.
+
+| Method and path | Result |
+| --- | --- |
+| `POST /sessions` | HTTP 201 with a new `id` |
+| `POST /sessions/{id}/commands/{name}` | Send the command inputs directly as an `application/json` object. Read `status`, `changed` and `reason_code`. |
+| `GET /sessions/{id}/view` | The machine's declared view for the supplied context |
+| `GET /sessions/{id}/complete` | The completion predicate and the separate `closed` flag |
+| `POST /sessions/{id}/finish` | Requires completion. Runs close effects and closes the machine to writes unless the machine rejects the operation. |
+
+HTTP 200 includes `applied`, `noop` and `rejected` outcomes. Rejection preserves
+state. Invalid inputs return 422. A premature finish or a write to a closed
+machine returns 409. Commands have a 1 MiB request body limit. Only retry
+commands whose effects are safe to repeat. Dynamic constraints run against
+the current state. Route names support ASCII letters, digits, underscores,
+hyphens and periods, except for an initial period.
+
+**Access and storage.** Use a random token of at least 16 visible ASCII
+characters. It grants access to every session and command. Keep it with the
+trusted host, which authenticates participants, restricts their actions and
+supplies identity fields and the optional `X-EDSL-Current` JSON object header.
+Never give the token to participants. The HTTP listener and database connector
+use local, unencrypted connections.
+
+Sessions live in memory until the process exits by default. To persist sessions,
+set `EDSL_SERVER_DATABASE_URL` before starting the binary, for example
+`postgresql://localhost/study`. Use a local PostgreSQL database where the
+server can create tables and indexes. It locks the session row and commits the
+snapshot and event together. The `edsl_server_sessions` table stores the
+definition fingerprint and JSON document. Only the same definition can resume
+those sessions. The `edsl_server_events` table records reads and command
+outcomes including rejections, with inputs, context and results. These can
+contain private data. Restrict database access and plan for log retention.
+An unavailable configured database fails startup.
+
+In Python, call `machine.compile().build("auction-server", target="server")`
+to build the binary or `machine.compile().write("auction-src", server=True)`
+to export the Cargo project and `src/openapi.json` without compiling it.
+
 ### Python
 
 ```python

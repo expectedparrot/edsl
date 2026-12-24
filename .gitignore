@@ -53,6 +53,7 @@ probable_junk/
 *.zip
 # exceptions
 !edsl/surveys/offline/app.html
+!edsl/sharedstate/rust/docs.html
 !edsl/surveys/offline/app.respond.*.gz
 !edsl/utilities/data/*.json
 !edsl/skills/packages.json

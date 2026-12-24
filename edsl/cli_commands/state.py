@@ -96,14 +96,14 @@ def register(app: click.Group, results: click.Group) -> None:
     )
     @click.option(
         "--target",
-        type=click.Choice(["rust", "native", "wasm"]),
+        type=click.Choice(["rust", "native", "wasm", "server"]),
         default="rust",
         show_default=True,
     )
     @click.option(
         "--no-cache",
         is_flag=True,
-        help="Build without storing or using a cached native or Wasm binary.",
+        help="Build without storing or using a cached binary.",
     )
     @click.option(
         "-o",
@@ -111,14 +111,15 @@ def register(app: click.Group, results: click.Group) -> None:
         "destination",
         required=True,
         type=click.Path(),
-        help="New Cargo directory (rust) or binary file (native, wasm).",
+        help="New Cargo directory (rust) or binary file (native, wasm, server).",
     )
     def state_compile(path, file_path, example, target, no_cache, destination):
         """Compile Machine, SharedState or Simulation JSON, or a local Survey/Jobs .ep.
 
         Simulation plans support rust source and native executable targets.
 
-        Only the machine logic is compiled. The host manages scope and storage.
+        The server target embeds an HTTP API with /docs and /openapi.json.
+        Run it with EDSL_SERVER_TOKEN set. Other targets need a host for storage.
         Binary builds require Cargo and may fetch locked dependencies.
         """
         from edsl.sharedstate.exceptions import SharedStateError
