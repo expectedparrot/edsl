@@ -1,8 +1,10 @@
 """Row, column and cell labels on matrix and checkbox matrix questions."""
 
+import json
+
 import pytest
 
-from edsl import Agent, Model, QuestionCheckBox, Scenario, ScenarioList, Survey
+from edsl import Agent, Model, QuestionCheckBox, QuestionFreeText, Scenario, ScenarioList, Survey
 from edsl.questions import QuestionBase, QuestionCheckboxMatrix, QuestionMatrix
 from edsl.questions.exceptions import QuestionCreationValidationError
 from edsl.runner.question_resolution import resolve_question_data
@@ -388,3 +390,66 @@ def test_direct_answers_see_piped_labels_filled_in():
     assert shown.cell_labels["speed"] == {"1": "Joe's was slow", "2": ""}
     assert result.answer["service"] == {"speed": "1", "care": "2"}
     assert q.item_labels["speed"] == "{{ scenario.shop }} speed"
+
+
+@pytest.mark.parametrize(
+    "labels",
+    [
+        {"item_labels": {"speed": "Speed at {{ q0.answer }}", "care": "Care"}},
+        {"column_labels": {"1": "Poor for {{ q0.answer }}", "2": "Good"}},
+        {
+            "cell_labels": {
+                "speed": {"1": "Slow for {{ q0.answer }}", "2": "Fast"},
+                "care": {"1": "", "2": ""},
+            }
+        },
+    ],
+    ids=lambda labels: next(iter(labels)),
+)
+def test_a_label_can_be_the_only_use_of_an_earlier_answer(labels):
+    first = QuestionFreeText(question_name="q0", question_text="Which shop?")
+    survey = Survey([first, make(**labels)])
+    assert survey.dag() == {1: {0}}
+    with pytest.raises(Exception, match="internal dependencies"):
+        survey.add_question_group("q0", "service", "page")
+
+    result = run(survey, {"q0": "Joe's", "service": '{"0": 0, "1": 1}'})
+    assert "for Joe's" in result["prompt"]["service_user_prompt"].text or (
+        "Speed at Joe's" in result["prompt"]["service_user_prompt"].text
+    )
+
+
+@pytest.mark.parametrize("shuffled", [False, True])
+@pytest.mark.parametrize(
+    "columns, shown",
+    [
+        ("{{ q0.answer }}", {"a": "Apples"}),
+        ({"from": "{{ q0.answer }}", "add": ["c"]}, {"a": "Apples", "c": "Cheese"}),
+    ],
+)
+@BOTH
+def test_columns_resolved_late_keep_only_their_own_labels(cls, columns, shown, shuffled):
+    if cls is QuestionMatrix and len(shown) == 1:
+        pytest.skip("a matrix needs two columns")
+    first = QuestionCheckBox(
+        question_name="q0", question_text="Which?", question_options=["a", "b"]
+    )
+    grid = make(
+        cls,
+        question_options=columns,
+        column_labels={"a": "Apples", "b": "Bread", "c": "Cheese"},
+    )
+    survey = Survey([first, grid], questions_to_randomize=["service"] if shuffled else [])
+    checkbox = cls is QuestionCheckboxMatrix
+    answer = {"speed": ["a"], "care": []} if checkbox else {"0": 0, "1": 1}
+    result = run(survey, {"q0": '["a"]', "service": json.dumps(answer)})
+
+    prompt = result["prompt"]["service_user_prompt"].text
+    assert all(label in prompt for label in shown.values())
+    assert "Bread" not in prompt
+    if checkbox:
+        assert result.answer["service"] == answer
+        assert f"between 0 and {len(shown)} selections" in prompt
+    else:
+        assert set(result.answer["service"].values()) == set(shown)
+    assert set(grid.column_labels) == {"a", "b", "c"}
