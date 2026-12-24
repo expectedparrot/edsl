@@ -1,0 +1,295 @@
+---
+title: "Simulation plans"
+description: "Connect machines, run parameter grids and analyze repeatable simulations in Python or Rust."
+---
+
+A `Simulation` connects ordinary EDSL `Machine` instances through their declared
+views and commands. A `Population` gives each member independent state. The plan
+contains the machine definitions, inputs, schedule, stopping condition, parameter
+grid and output selection. No model calls or survey interviews are required.
+
+## Build a small plan
+
+Here two counters run the same command with different starting increments. A
+third machine sees their public totals and decides when to stop.
+
+```python
+from edsl.sharedstate import (
+    Call, Command, Complete, Each, Machine, Member, Param, Population,
+    Simulation, StateType, View, Views, arg, assign, field, reduce, state_field,
+)
+
+integer = StateType.integer()
+counter = Machine(
+    name="Counter", constants={},
+    fields={"value": state_field(integer, 0)},
+    commands={"step": Command(
+        {"amount": integer, "scale": integer},
+        (assign("value", field("value") + arg("amount") * arg("scale")),),
+    )},
+    view={"value": field("value")},
+)
+observer = Machine(
+    name="Observer", constants={},
+    fields={"total": state_field(integer, 0)},
+    commands={"measure": Command(
+        {"values": StateType.sequence(integer)},
+        (assign("total", reduce("sum", arg("values"))),),
+    )},
+    view={"total": field("total")},
+    complete_when=field("total") >= 12,
+)
+plan = Simulation(
+    machines={
+        "counters": Population(counter, members=[{"rate": 1}, {"rate": 2}]),
+        "observer": observer,
+    },
+    schedule=[
+        Each("counters", "step", {"amount": Member("rate"), "scale": Param("scale")}),
+        Call("observer", "measure", {"values": Views("counters", "value")}),
+    ],
+    parameters={"scale": 1},
+    until=Complete("observer"),
+    max_rounds=10,
+    record={"total": View("observer", "total"), "counts": Views("counters", "value")},
+)
+results = plan.grid(scale=[1, 2, 4]).run()
+assert results.runs.select("round").to_list() == [4, 2, 1]
+```
+
+## What happens in a round
+
+Each trial starts from fresh machine state. Optional `setup` steps run once,
+then round zero is measured. The executor checks `until` at round zero and after
+each full pass through the schedule. `Complete("name")` uses the machine's
+`complete_when` predicate and requires every member for a population.
+`AnyOf(...)`, `AllOf(...)` and Boolean `View` bindings can combine conditions.
+Stopping does not invoke close effects. Schedule an explicit settlement command
+when the model requires one. The required `max_rounds` bounds every trial.
+
+Use a list of steps or wrap the list in `Schedule`.
+
+| Step | Semantics |
+| --- | --- |
+| `Call(target, command, inputs)` | Invoke one singleton command. |
+| `Each(target, command, inputs, mode="simultaneous")` | All members read the same snapshot. Use `"sequential"` for immediate updates in member order or `"random"` for seeded sequential order. |
+| `Parallel([step1, step2])` | Stage calls on distinct targets against one snapshot. Accepts singleton calls and simultaneous population steps. This describes visibility, with no guarantee of concurrent CPU execution. |
+| `Ask(question.by(model), scenario=..., then=...)` | Obtain a validated EDSL answer and pass it to a Call or Each. |
+| `Pair(target, command, left, right, inputs)` | Match two disjoint groups selected by Boolean views in seeded order without replacement. Each command input maps to a partner view name. Exchange both ways from the pre-step snapshot. An unmatched member stays put. A rejection aborts the trial. |
+| `When(condition, steps)` | Run the steps only if the condition is true. |
+| `Repeat(times, steps)` | Execute a fixed number of times within the round. |
+
+Each input accepts a JSON literal or one binding. Use `Param("name")` for a
+plan parameter and `Member("attribute")` for a member record in an `Each`.
+Use `Population(machine, n=100)` for identical initial instances.
+`View("group", "value", index=2)` reads one population member.
+`Views("group", "value")` reads all members in index order.
+`Gather("group", "value", "neighbors")` reads the indices in the current
+member's `neighbors` list. It lets sparse networks avoid broadcasting a whole
+population to every instance.
+
+In a simultaneous `Each`, use `Lookup` when the relationship changes over time.
+For example, `Lookup("sites", "neighbors", by="occupant", match="id")` gives
+each resident the neighbors at their current address. Both keys must be public
+views. The target's non-null keys must be unique strings. A null match returns
+null, and an unmatched non-null key fails the run.
+
+## Grids and analysis
+
+```python
+from pathlib import Path
+from edsl.examples.shared_state.simulation_plans import market
+
+design = market().grid(productivity=[0.5, 1, 2], endowment=[1, 2, 3])
+Path("design.json").write_text(design.to_json())
+results = Simulation.from_json(design.to_json()).run(backend="rust")
+summary = results.runs.to_pandas()
+print(summary[["param.productivity", "param.endowment", "wage", "stop_reason"]])
+```
+
+A grid crosses all axes in sorted name order. Each axis overrides the matching
+parameter default. Use `repetitions` and `seed` on a plan or a single run.
+Replicate zero uses the base seed, replicate one uses base plus one, and so on.
+Each grid cell uses the same replicate seeds. The schedule exposes
+`current_value("index")` and `current_value("round")` as integers and
+`current_value("seed")` and `current_value("key")` as text for seeded draws.
+The key includes round, schedule step, machine and member index.
+A saved roster remains fixed across replicates.
+
+- `results.runs` has one final row per trial. `stop_reason` is `until` or
+  `max_rounds`. Check it before claiming convergence.
+- `results.rounds` includes round zero. Set `history=False` for final rows only.
+- `results.events` requires `trace=True`. Inspect command inputs, order,
+  decisions and rejection codes. Ordinary rejections preserve that member's
+  state and increment the cumulative rejection count.
+- `results.members("counts")` expands an array column into one row per member
+  per round. Pass aligned arrays together or select `table="runs"`.
+- All four return EDSL Datasets. In `to_dicts(remove_prefix=False)` retain
+  prefixes to distinguish columns such as `a.value` and `b.value`.
+  `SimulationResults.from_json(results.to_json())` reloads all tables.
+
+The executor holds requested rows in memory. For large grids select just the
+metrics you need with `record`, disable history and leave tracing off. By default
+all public views appear in the results. Avoid recording sensitive inputs.
+
+## Ask an EDSL model during a simulation
+
+Use `Ask` when a decision depends on information available only during a run.
+The simulation controls the schedule. EDSL's local runner renders the question,
+calls its model and validates the answer. The machine still controls which
+commands it accepts and how its state changes.
+
+This example pairs a model with Tit for Tat. Both players choose from the same
+snapshot. The scripted test model always defects, so Tit for Tat opens with C,
+then copies D on the next turn.
+
+```python
+from edsl import Model, QuestionMultipleChoice
+from edsl.examples.shared_state.axelrod_ask import player
+from edsl.sharedstate import Ask, Call, Parallel, Simulation, View
+
+move = QuestionMultipleChoice(
+    question_name="move",
+    question_text="You last played {{ own }}. They played {{ other }}. Next move?",
+    question_options=["C", "D"],
+    include_comment=False,
+)
+model = Model("test", canned_response="D")
+plan = Simulation(
+    machines={"llm": player(), "tft": player()},
+    schedule=[Parallel([
+        Ask(
+            move.by(model),
+            scenario={"own": View("llm", "move"), "other": View("tft", "move")},
+            then=Call("llm", "play", {"action": move.answer}),
+        ),
+        Call("tft", "play", {"action": View("llm", "move")}),
+    ])],
+    max_rounds=2,
+)
+result = plan.run(backend="rust")
+assert result.rows["rounds"][1]["tft.move"] == "C"
+assert result.rows["rounds"][2]["tft.move"] == "D"
+assert plan.run(replay=result).rows == result.rows
+```
+
+Pass one serializable `question.by(model)` and bind the question's own
+`.answer` to a command input. Put observations in `scenario`. These accept the
+same bindings as command inputs. Use `then=Each(...)` for one question per
+population member and `Member(...)` to supply per-member attributes.
+`Parallel` preserves snapshot visibility while the host services decisions
+one at a time. A failed interview stops the run.
+
+The full example keeps histories and scores. For local Ollama, use
+`Model("qwen3.5:9b-mlx", service_name="ollama", reasoning_effort="none", temperature=0)`
+or run the example directly with an installed model tag.
+
+```bash
+python -m edsl.examples.shared_state.axelrod_ask --backend rust --ollama qwen3.5:9b-mlx
+```
+
+A plan stores the question and model configuration. On Rust runs the native
+process pauses for a reply from the EDSL Python host at each `Ask`. Start these
+plans through `plan.run(backend="rust")` or `ep state run-plan`. Plans without
+model decisions can still run as standalone binaries.
+
+Inspect model settings before running a saved plan. A hosted model can send
+observations to its provider and incur charges. Caching defaults to off.
+Pass an EDSL `Cache` to `plan.run(cache=...)` to reuse matching responses.
+
+Every executed `Ask` records the scenario, question name, model, service,
+specification hash, decision position and answer in `result.decisions` even
+when tracing is off. Treat this table as potentially sensitive. For exact
+playback use `plan.run(replay=result)` or pass a saved results file to the CLI.
+Playback stops on missing, extra or mismatched decision requests and never
+falls back to a live call.
+
+```bash
+ep state run-plan match.json --backend rust -o played.json
+ep state run-plan match.json --backend python --replay played.json -o replayed.json
+```
+
+## Neural decision rules
+
+A resident can use a frozen feedforward network inside its decision command.
+The site reports the neighborhood and the lottery still allocates vacancies.
+Here a hand-set logit of `2 × occupied − 5 × same` reproduces the 40% rule
+at a strict score cutoff of 0.5.
+
+```python
+from edsl.sharedstate import Dense, NeuralNetwork, Simulation
+from edsl.examples.shared_state.schelling import schelling
+
+policy = NeuralNetwork(
+    inputs=["same", "occupied"],
+    layers=[Dense(1, "sigmoid")],
+    weights=[{"weights": [[-5, 2]], "bias": [0]}],
+)
+assert policy.forward(same=2, occupied=5) == 0.5
+plan = schelling(side=8, vacancies=6, policy=policy).grid(cutoff=[0.25, 0.5])
+results = Simulation.from_json(plan.to_json()).run(backend="rust")
+```
+
+In any machine, use `policy.predict(...)` on expressions such as `field("stock")`
+or `arg("price")`. One output gives a number. A wider output gives a sequence
+you can index with `.at(i)`. Supported activations are `linear` (default),
+`relu`, `sigmoid`, `tanh` and `softmax`. Each layer has one row of weights
+and one bias per output. Pass a JSON file path in `weights` to read the same
+list of records once at construction. Use `NeuralNetwork.from_json` to restore
+a full `policy.to_json()` export.
+
+Use `NeuralNetwork.from_sklearn(model, inputs=names)` for a fitted MLP or
+`NeuralNetwork.from_torch(model, inputs=names)` for a PyTorch Sequential of
+linear layers with supported activations. Export preprocessing separately.
+Check scores on held-out cases against the original fitted model. The saved
+machine includes the coefficients and runs without either training package.
+
+The Schelling example accepts any subset of `same`, `occupied`, `same_share`
+(zero if isolated), `threshold` and `previous_moves` (actual relocations).
+It compares the scalar `score` to `cutoff` inside the resident. Vary `threshold`
+only if your policy reads it. A score alone does not draw a random action.
+
+## Command line and Rust
+
+```bash
+ep state plan --example opinions --grid '{"weight":[0,0.5,1]}' -o opinions.json
+ep state plan opinions.json
+ep state run-plan opinions.json --backend python -o reference.json
+ep state run-plan opinions.json --backend rust -o compiled.json
+ep state compile opinions.json --target rust -o opinions-src
+ep state compile opinions.json --target native -o opinions-run
+./opinions-run > tables.json
+```
+
+The CLI reports counts and paths in its JSON envelope. For plans without `Ask`, the native executable
+runs the full embedded design and writes raw JSON tables to stdout. Check its
+exit code before reading those tables. Changing a compiled design requires a
+rebuild. The generated Cargo project includes `src/plan.rs` for the schedule and
+`src/machines.rs` for the commands. Use `plan.compile().write("project")` or
+`plan.compile().build("my-run")` from Python. Plans support Rust source and native
+binaries. Machine compiler capability and numeric limits still apply. Floating
+point reductions can vary between runtimes. Compare representative histories
+before relying on a stopping threshold.
+
+## Examples
+
+- `opinions` compares sequential and simultaneous updates toward a group mean.
+- `epidemic` is a twelve-node ring with synthetic probabilities and one round of
+  activity per node. It illustrates a stochastic process with absorbing states.
+- `market` uses a firm, a household and an auctioneer. The good has unit price.
+  The firm produces `A * sqrt(L)` and returns profits to the household, which
+  maximizes consumption times leisure. Each round tests a new wage in
+  `[0.1, 8]`. Both goods and labor residuals must fall below `1e-7`.
+- `schelling` places two equal groups on a bounded 50 × 50 grid. Each resident
+  has a persistent machine that decides whether to request a move. Sites
+  report local observations and relay the requests. Each resident needs at
+  least 40% of occupied neighbors to belong to their group. Isolated
+  residents stay. Each round matches dissatisfied residents to randomly
+  selected vacancies. If there are more movers than vacancies, a random
+  subset moves. Similarity measures the same-group share of occupied neighbor
+  pairs. The starting roster uses seed 42 and is stored in the plan.
+
+From the checkout, run `python -m scripts.schelling_demo my-run` to save the
+persona package, plan, results, round CSV and verified MP4 in a new directory.
+Rendering uses Pillow and FFmpeg with libx264. Change the threshold with
+`--threshold 0.33` or the initial placement and move order with `--seed 7`.

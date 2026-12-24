@@ -13,6 +13,10 @@ Start with one serialized machine and a short trace of real commands. For author
 - For a standalone process, generate a native JSON Lines executable. For many candidate moves per decision, generate a Rust project and keep states in memory. For a browser host, choose WebAssembly.
 - For RL, start with the [self-play example](scripts/self_play.py) and [training and evaluation guide](references/self-play.md). The guide also covers adapting the Gruntz trainer to another game.
 
+## Compile a whole simulation plan
+
+Use `ep state plan plan.json` for a saved Simulation. `ep state run-plan plan.json --backend rust -o tables.json` runs the complete schedule and parameter grid. Compare against `--backend python`. Plans with `Ask` require the Python EDSL host. Use `ep state run-plan` or `plan.run(backend="rust")` for live decisions and `--replay tables.json` for offline playback. For plans without `Ask`, use `ep state compile plan.json --target native -o experiment` for a standalone executable that writes the result tables to stdout once. Check the exit code. Plans support native and rust source targets. The JSON Lines worker and Wasm targets below apply to individual machines or bundles.
+
 ## Compile and inspect
 
 Try one target in a fresh location. Replace `--example survey_quota` with a local Machine, SharedState or SharedStateMap JSON file, or a Survey or Jobs package with machine bindings.

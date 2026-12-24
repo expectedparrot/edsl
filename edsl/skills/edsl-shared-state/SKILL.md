@@ -10,7 +10,11 @@ tags: [edsl, shared-state, state-machine]
 
 Attach state reads, questions and writes in execution order. Pass a typed answer reference such as `question.answer`. Reuse the scope key and serialized state map on resume. `ep state simulate` dry-runs transitions locally. Use `ep state explore survey.ep` for a local browser walkthrough or `ep state explore results.ep` for read-only replay. Add `--output replay.html` for offline sharing. Use `ep state stress-test` to check randomized interview schedules locally (see `references/cli.md`).
 
+For interactions among machines without a survey, use `Simulation`, `Population` and a schedule of `Each` and `Call` steps. Use `ep state plan --example opinions --grid '{"weight":[0,0.5,1]}' -o plan.json` to build a design, `ep state plan plan.json` to check it, and `ep state run-plan plan.json --backend python -o tables.json` to save runs, rounds and optional events. Other examples include `market`, `epidemic` and `schelling`. Inspect stop reasons and rejections before interpreting results.
+
 For compilation, simulation benchmarks or game self-play, see `edsl:edsl-shared-state-rust`.
+
+For a frozen decision rule, import `Dense` and `NeuralNetwork` from `edsl.sharedstate`. Use `policy.forward(...)` for a numeric check and `policy.predict(...)` to build the machine expression. Import fitted dense models with `NeuralNetwork.from_sklearn(model, inputs=[...])` or `from_torch`. Check feature order, preprocessing, output labels and score agreement before deploying. All coefficients travel with the machine. See the neural policy example in the simulation plans guide.
 
 For human respondents, publish the survey with `ep humanize create` and read its state with `ep humanize state current UUID` or `ep humanize state events UUID`. Some question types and settings can't be combined with shared state. See [human surveys](references/human-surveys.md) first.
 

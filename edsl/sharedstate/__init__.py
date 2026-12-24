@@ -91,9 +91,33 @@ from .dsl import (
     when,
 )
 
+from .neural import Dense, NeuralNetwork
 from .dsl_runtime import Runtime
 from .session import BatchResult
 from .rust_compiler import RustCompiler
+
+from .simulation import (
+    AllOf,
+    AnyOf,
+    Ask,
+    Call,
+    Complete,
+    Each,
+    Gather,
+    Lookup,
+    Member,
+    Pair,
+    Parallel,
+    Param,
+    Population,
+    Repeat,
+    Schedule,
+    Simulation,
+    SimulationResults,
+    View,
+    Views,
+    When,
+)
 
 __all__ = [
     "balanced_allocator",
@@ -143,6 +167,8 @@ __all__ = [
     "AdvisoryWriteOutcome",
     "ObservedState",
     "Machine",
+    "Dense",
+    "NeuralNetwork",
     "Runtime",
     "BatchResult",
     "RustCompiler",
@@ -178,4 +204,24 @@ __all__ = [
     "set_once",
     "state_field",
     "when",
+    "AllOf",
+    "AnyOf",
+    "Ask",
+    "Call",
+    "Complete",
+    "Each",
+    "Gather",
+    "Lookup",
+    "Member",
+    "Pair",
+    "Parallel",
+    "Param",
+    "Population",
+    "Repeat",
+    "Schedule",
+    "Simulation",
+    "SimulationResults",
+    "View",
+    "Views",
+    "When",
 ]

@@ -50,7 +50,7 @@ _EXPRESSIONS = (
         """
     ref record type reduce equals not_equals and or if not let fold iterate map_items
     filter_items map_sequence concat minimum seeded_integer seeded_order decimal_units
-    round_ratio map_of
+    round_ratio map_of neural_network
 """.split()
     )
 )
@@ -182,6 +182,21 @@ class _Emitter:
             return emit(kw)
         if op == "reduce":
             return f"{args[0]}({emit(args[1])}, {emit(kw)})?"
+        if op == "neural_network":
+            # The validated coefficients are static f64 slices. Only the feature
+            # expressions cross the JSON value boundary on each prediction.
+            layers = []
+            for layer in kw["layers"]:
+                weights = ",".join(
+                    repr(float(w)) for row in layer["weights"] for w in row
+                )
+                bias = ",".join(repr(float(b)) for b in layer["bias"])
+                activation = _quote(layer["activation"])
+                layers.append(
+                    f"DenseLayer {{ weights: &[{weights}], bias: &[{bias}], activation: {activation} }}"
+                )
+            features = ", ".join(map(emit, args))
+            return f"neural_network(c, &[{features}], &[{', '.join(layers)}])?"
         if op == "let":
             return f"""{{
                 let bound = {emit(args[0])};

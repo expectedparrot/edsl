@@ -354,6 +354,18 @@ class Runtime:
             except ValueError as exc:
                 raise DSLValidationError(str(exc)) from exc
 
+        if value.op == "neural_network":
+            from .neural import forward
+            from .resources import ResourceLimitError
+
+            features = [self.evaluate(item, context) for item in value.args]
+            try:
+                return forward(value.kwargs, features, _active_budget.get())
+            except ResourceLimitError:
+                raise
+            except ValueError as exc:
+                raise DSLValidationError(str(exc)) from exc
+
         if value.op == "let":
             bound = self.evaluate(value.args[0], context)
             nested = context | {

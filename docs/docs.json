@@ -116,6 +116,7 @@
               "en/latest/shared-state/second-price-auction",
               "en/latest/shared-state/uniform-price-auction",
               "en/latest/shared-state/posted-price-market",
+              "en/latest/shared-state/simulation-plans",
               "en/latest/shared-state/testing-and-serialization",
               "en/latest/shared-state/scopes-and-surveys",
               "en/latest/shared-state/collections-and-lifecycle",

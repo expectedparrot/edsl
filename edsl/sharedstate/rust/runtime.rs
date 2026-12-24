@@ -432,6 +432,60 @@ pub fn absolute(a: V) -> R<V> {
         finite(number(&a)?.abs())
     }
 }
+pub struct DenseLayer {
+    pub weights: &'static [f64],
+    pub bias: &'static [f64],
+    pub activation: &'static str,
+}
+
+pub fn neural_network(c: &Context, features: &[V], layers: &[DenseLayer]) -> R<V> {
+    let mut values = features.iter().map(number).collect::<R<Vec<_>>>()?;
+    let mut outputs = Vec::new();
+    for layer in layers {
+        c.budget.charge_by(layer.weights.len() + layer.bias.len())?;
+        // The compiler checks the dimensions before generating these slices.
+        outputs.clear();
+        for (row, bias) in layer.weights.chunks_exact(values.len()).zip(layer.bias) {
+            let mut z = *bias;
+            for (x, w) in values.iter().zip(row) {
+                z += x * w;
+            }
+            ensure(z.is_finite(), "non-finite neural network result")?;
+            outputs.push(match layer.activation {
+                "relu" => z.max(0.0),
+                "sigmoid" => {
+                    let e = (-z.abs()).exp();
+                    (if z >= 0.0 { 1.0 } else { e }) / (1.0 + e)
+                }
+                "tanh" => z.tanh(),
+                "softmax" | "linear" => z,
+                _ => return Err("unknown neural network activation".into()),
+            });
+        }
+        if layer.activation == "softmax" {
+            let high = outputs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let mut total = 0.0;
+            for x in &mut outputs {
+                *x = (*x - high).exp();
+                total += *x;
+            }
+            for x in &mut outputs {
+                *x /= total;
+            }
+        }
+        std::mem::swap(&mut values, &mut outputs);
+    }
+    if values.len() == 1 {
+        finite(values[0])
+    } else {
+        values
+            .into_iter()
+            .map(finite)
+            .collect::<R<Vec<_>>>()
+            .map(V::Array)
+    }
+}
+
 pub fn exp(a: V) -> R<V> {
     finite(number(&a)?.exp())
 }

@@ -217,6 +217,14 @@ class _References:
             self.expression(arg, f"{path}.args[{i}]", locals_, inputs)
             for i, arg in enumerate(value.args)
         ]
+        if op == "neural_network":
+            for i, shape in enumerate(args):
+                self.expect(shape, {"integer", "number"}, f"{path}.args[{i}]", op)
+            width = len(value.kwargs["layers"][-1]["bias"])
+            if width == 1:
+                return StateType.number()
+            return StateType.sequence(StateType.number())
+
         if op in {
             "let",
             "fold",

@@ -45,6 +45,7 @@ EXPRESSION_OPERATORS = {
     "map_sequence",
     "minimum",
     "multiply",
+    "neural_network",
     "not",
     "not_equals",
     "or",

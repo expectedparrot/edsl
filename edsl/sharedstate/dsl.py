@@ -679,6 +679,10 @@ class Machine:
                         validate_options(item.op, item.kwargs)
                     if arity is not None:
                         check_arity(item.op, item.args, arity, arity)
+                    if item.op == "neural_network":
+                        from .neural import validate_network
+
+                        validate_network(item.kwargs, len(item.args))
                     if item.op == "minimum":
                         check_arity(item.op, item.args, 1)
                     if item.op == "map_of" and any(

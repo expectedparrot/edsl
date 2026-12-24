@@ -1,0 +1,239 @@
+"""Emit actual Rust schedule loops around the existing machine dispatcher."""
+
+import hashlib
+import json
+import subprocess
+import tempfile
+
+from ..model import SharedState
+from ..rust_compiler import RustCompiler, _ASSETS, _constants, _quote
+from .decisions import Decisions
+from .plan import Ask, Each, Pair, Parallel, Population, Repeat, When, _source, _steps
+from .runner import SimulationResults
+
+
+def _condition(binding):
+    op, args = binding.op, binding.args
+    if op == "complete":
+        return f"s.complete({_quote(args[0])})?"
+    if op in ("any", "all"):
+        join = " || " if op == "any" else " && "
+        return "(" + join.join(map(_condition, args)) + ")"
+    return f"boolean({_read(binding)})?"
+
+
+def _read(binding):
+    op, args = binding.op, binding.args
+    if op == "literal":
+        # The existing emitter's object helper is private to the library.
+        _constants(args[0])
+        return f"serde_json::from_str::<V>({_quote(json.dumps(args[0],allow_nan=False))}).unwrap()"
+    name = _quote(args[0]) if isinstance(args[0], str) else None
+    if op == "param":
+        return f"s.params[{name}].clone()"
+    if op == "view":
+        return f"s.view({name},{args[2] or 0},{_quote(args[1])})?"
+    if op == "views":
+        return f"s.views({name},{_quote(args[1])})?"
+    return f"V::Bool({_condition(binding)})"
+
+
+def _call(call):
+    ask = call if isinstance(call, Ask) else None
+    if ask is not None:
+        call = ask.then
+    name = _quote(call.target)
+    if isinstance(call, Pair):
+        bindings = "\n".join(
+            f"inputs[{_quote(k)}]=s.view({name},j,{_quote(v)})?;"
+            for k, v in call.inputs.items()
+        )
+        return f"""
+        for (a,b) in s.pairs({name},{_quote(call.left)},{_quote(call.right)})? {{
+            for (i,j) in [(a,b),(b,a)] {{
+                let mut inputs=json!({{}});
+                {bindings}
+                let before=s.rejections;
+                s.execute({name},i,{_quote(call.command)},inputs,true)?;
+                if s.rejections!=before {{ return Err(format!("Pair rejected at member {{i}}")); }}
+            }}
+        }}"""
+    mode = call.mode if isinstance(call, Each) else "simultaneous"
+    staged = mode == "simultaneous"
+    order = f"s.order({name})?" if mode == "random" else f"0..s.states[{name}].len()"
+    shared = ["let mut inputs=json!({});"]
+    members = []
+    indices_by_key = {}
+    answers = []
+    bindings = [("inputs", key, value) for key, value in call.inputs.items()]
+    if ask is not None:
+        shared.append("let mut scenario=json!({});")
+        bindings.extend(("scenario", key, value) for key, value in ask.scenario.items())
+    for dest, key, value in bindings:
+        v = _source(value)
+        if v.op == "answer":
+            answers.append(f"inputs[{_quote(key)}]=answer.clone();")
+        elif v.op == "gather":
+            target, field, indices = map(_quote, v.args)
+            members.append(
+                f"{dest}[{_quote(key)}]=s.gather({name},i,{indices},{target},{field})?;"
+            )
+        elif v.op == "lookup":
+            target, field, by, match = map(_quote, v.args)
+            if (target, by) not in indices_by_key:
+                index = f"lookup_{len(indices_by_key)}"
+                shared.append(f"let {index}=s.lookup_index({target},{by})?;")
+                indices_by_key[target, by] = index
+            index = indices_by_key[target, by]
+            members.append(
+                f"{dest}[{_quote(key)}]=s.lookup({name},i,{match},{target},{field},&{index})?;"
+            )
+        elif v.op == "member":
+            members.append(
+                f"{dest}[{_quote(key)}]=s.members[{name}][i][{_quote(v.args[0])}].clone();"
+            )
+        else:
+            shared.append(f"{dest}[{_quote(key)}]={_read(v)};")
+    if ask is not None:
+        spec = _quote(json.dumps(ask.job, allow_nan=False))
+        members.append(f"let answer=s.ask({name},i,{spec},scenario)?;")
+        members.extend(answers)
+    init = "\n".join(shared)
+    return f"""{{
+        {init if staged else ''}
+        for i in {order} {{
+            {'let mut inputs=inputs.clone();' if staged else init}
+            {'let mut scenario=scenario.clone();' if staged and ask is not None else ''}
+            {' '.join(members)}
+            s.execute({name},i,{_quote(call.command)},inputs,{str(staged).lower()})?;
+        }}
+    }}"""
+
+
+def _schedule(steps):
+    code = []
+    for step in _steps(steps):
+        if isinstance(step, Repeat):
+            code.append(f"for _ in 0..{step.times}u64 {{ {_schedule(step.steps)} }}")
+        elif isinstance(step, When):
+            code.append(
+                f"if {_condition(step.condition)} {{ {_schedule(step.steps)} }}"
+            )
+        else:
+            group = _steps(step.steps) if isinstance(step, Parallel) else [step]
+            code.extend(["s.begin();", *map(_call, group), "s.commit();"])
+    return "\n".join(code)
+
+
+def _generate(plan):
+    design = {
+        "parameters": plan.parameters,
+        "axes": dict(sorted(plan.axes.items())),
+        "members": {
+            k: m.members for k, m in plan.machines.items() if isinstance(m, Population)
+        },
+        "sizes": {k: plan.size(k) for k in plan.machines},
+    }
+    _constants(design)
+    record = "\n".join(
+        f"row[{_quote(k)}]={_read(v)};" for k, v in plan.outputs().items()
+    )
+    return f"""
+const TRACE: bool = {str(plan.trace).lower()};
+const HISTORY: bool = {str(plan.history).lower()};
+const RUNS: usize = {plan.run_count};
+const REPETITIONS: usize = {plan.repetitions};
+const SEED: u64 = {plan.seed};
+const MAX_ROUNDS: u64 = {plan.max_rounds};
+fn design() -> V {{
+    serde_json::from_str({_quote(json.dumps(design,allow_nan=False))}).unwrap()
+}}
+fn setup(s:&mut Trial) -> R<()> {{ {_schedule(plan.setup)} Ok(()) }}
+fn advance(s:&mut Trial) -> R<()> {{ {_schedule(plan.schedule)} Ok(()) }}
+fn finished(s:&mut Trial) -> R<bool> {{
+    Ok({_condition(plan.until) if plan.until is not None else 'false'})
+}}
+fn record(s:&mut Trial,row:&mut V) -> R<()> {{ {record} Ok(()) }}
+"""
+
+
+class _Project(RustCompiler):
+    def __init__(self, plan, target):
+        super().__init__(
+            SharedState(**{k: plan.machine(k) for k in plan.machines}), target=target
+        )
+        self.plan_code = _generate(plan)
+
+    def write(self, directory, *, server=False):
+        root = super().write(directory)
+        src = root / "src"
+        (src / "plan.rs").write_text(self.plan_code, encoding="utf-8")
+        (src / "main.rs").write_bytes((_ASSETS / "simulation.rs").read_bytes())
+        with (src / "lib.rs").open("a") as f:
+            f.write("\npub use runtime::seeded_order;\n")
+        return root
+
+    def _cache_path(self, target, cache_dir):
+        path = super()._cache_path(target, cache_dir)
+        key = hashlib.sha256(self.plan_code.encode())
+        key.update((_ASSETS / "simulation.rs").read_bytes())
+        key.update(path.name.encode())
+        return path.with_name(key.hexdigest() + path.suffix)
+
+
+class SimulationCompiler:
+    """A standalone native executable running an entire fixed design."""
+
+    def __init__(self, plan, *, target="rust"):
+        self._project = _Project(plan, target)
+        self.names = self._project.names
+        self.native_modules = self._project.native_modules
+
+    def write(self, directory):
+        return self._project.write(directory)
+
+    def build(self, output=None, *, target="native", cache=True, cache_dir=None):
+        if target != "native":
+            raise ValueError("Simulation plans support rust source and native binaries")
+        return self._project.build(output, cache=cache, cache_dir=cache_dir)
+
+    def run(self, *, replay=None, cache=False):
+        binary = self._project.binary or self.build()
+        with Decisions(replay, cache) as decisions:
+            rows = _execute(binary, decisions)
+            return SimulationResults(decisions.finish(rows))
+
+
+def _execute(binary, decisions):
+    """Serve newline-delimited Ask requests until Rust emits the final tables."""
+    with tempfile.TemporaryFile(
+        mode="w+", encoding="utf-8"
+    ) as errors, subprocess.Popen(
+        [binary, "--edsl-host"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=errors,
+        text=True,
+        encoding="utf-8",
+    ) as child:
+        try:
+            for line in child.stdout:
+                message = json.loads(line)
+                if "ask" not in message:
+                    break
+                answer = decisions.ask(**message["ask"])
+                child.stdin.write(
+                    json.dumps({"answer": answer}, allow_nan=False) + "\n"
+                )
+                child.stdin.flush()
+            else:
+                message = None
+            if child.wait() or message is None:
+                errors.seek(0)
+                raise RuntimeError(
+                    f"Compiled simulation failed: {errors.read().strip()}"
+                )
+            return message
+        finally:
+            if child.poll() is None:
+                child.kill()

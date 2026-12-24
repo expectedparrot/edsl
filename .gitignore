@@ -90,3 +90,9 @@ artifacts/workflow_human_runs/
 !docs/assets/randomization/*.png
 !docs/assets/randomization/gallery.html
 !docs/examples/randomization_gallery/template.html
+
+# The simulation guide embeds the replay and links to these Markdown figures.
+!docs/ep_simulation.html
+!docs/assets/simulation/*.svg
+!examples/neural_policies/*.policy.json
+!examples/neural_policies/report.html
