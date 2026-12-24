@@ -776,6 +776,8 @@ class DrawingHumanizeSchema(QuestionHumanizeSchemaBase):
     finish it after time is up.
     """
 
+    drawing_size: Literal["small", "medium", "large"] = "large"
+    show_background_text: bool = Field(default=False, strict=True)
     optional: bool = False
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None

@@ -351,7 +351,7 @@ See the support matrix below for exceptions.
 
 `time_limit` is accepted by every type in the table except `interview`, `distribution` and `drawing`.
 
-`drawing` shows the plot with its axes, labels and any locked reference lines. Respondents drag to sketch or tap to add connected points, and can type a point's coordinates. With named lines, a button for each line chooses which one to draw and shows whether it's done, required or optional. **Undo**, **Redo** and clear buttons sit below the plot. An optional drawing can be left empty, which leaves the question unanswered.
+`drawing` shows the plot with its axes, labels and any locked reference lines. Respondents drag to sketch or tap to add connected points, and can type a point's coordinates. With named lines, a button for each line chooses which one to draw and shows whether it's done, required or optional. **Undo**, **Redo** and clear buttons sit below the plot. An optional drawing can be left empty, which leaves the question unanswered. `drawing` also supports `drawing_size` (`"small"`, `"medium"` or `"large"`, the default), which caps the plot's width, and `show_background_text` (default `false`), which shows "Draw here" on an empty plot that has no `initial_lines`.
 
 `file_upload` also supports `max_files` (1–10, default 10), `max_file_size_bytes` (up to 1 GB, the default) and `blocked_extensions` (lowercase, without the dot, e.g. `["exe", "zip"]`). Only the filename is checked against `blocked_extensions`, not the file's contents.
 
