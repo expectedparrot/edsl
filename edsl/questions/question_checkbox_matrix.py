@@ -17,6 +17,7 @@ from .descriptors import (
 )
 from .exceptions import QuestionCreationValidationError
 from . import markdown_layout as md
+from .matrix_labels import MatrixLabelsMixin
 from .question_base import QuestionBase
 from .response_validator_abc import ResponseValidatorABC
 
@@ -113,11 +114,13 @@ def create_checkbox_matrix_response(
     return CheckboxMatrixResponse
 
 
-class QuestionCheckboxMatrix(QuestionBase):
-    """A checkbox grid with fixed row labels and multiple selections per row.
+class QuestionCheckboxMatrix(MatrixLabelsMixin, QuestionBase):
+    """A checkbox grid with fixed rows and multiple selections per row.
 
-    Answers are dictionaries mapping each row label to a list of selected option
-    values, for example ``{"Monday": ["Exercise", "Cooking"]}``.
+    Answers are dictionaries mapping each row to a list of selected option values,
+    for example ``{"Monday": ["Exercise", "Cooking"]}``. ``item_labels`` and
+    ``column_labels`` show other text for those rows and options. Columns with
+    labels can be piped: label every key that could be shown.
     """
 
     question_type = "checkbox_matrix"
@@ -157,7 +160,7 @@ class QuestionCheckboxMatrix(QuestionBase):
         question_name: str,
         question_text: str,
         question_items: List[str],
-        question_options: List[Union[int, str, float]],
+        question_options: Union[List[Union[int, str, float]], str, dict],
         option_labels: Optional[Dict[Union[int, str, float], str]] = None,
         min_selections: Optional[int] = None,
         max_selections: Optional[int] = None,
@@ -165,29 +168,55 @@ class QuestionCheckboxMatrix(QuestionBase):
         answering_instructions: Optional[str] = None,
         question_presentation: Optional[str] = None,
         permissive: bool = False,
+        randomize_items: bool = False,
+        items_to_pin: Optional[List[str]] = None,
+        item_labels: Optional[Dict[str, str]] = None,
+        column_labels: Optional[Dict[str, str]] = None,
     ):
         self.question_name = question_name
         self.question_text = question_text
+        self.question_items = question_items
+        self.question_options = question_options
+        self.option_labels = option_labels or {}
+        self._set_axis_labels(item_labels, column_labels, option_labels)
+        # Piped columns are limited by the labeled keys until they are resolved.
+        columns = self.column_labels or question_options
         self.min_selections = 0 if min_selections is None else min_selections
         self.max_selections = (
-            len(question_options) if max_selections is None else max_selections
+            len(columns) if max_selections is None else max_selections
         )
         if self.min_selections < 0 or self.max_selections < self.min_selections:
             raise QuestionCreationValidationError(
                 "Selection bounds must be non-negative and max_selections must be "
                 "at least min_selections."
             )
-        if self.max_selections > len(question_options):
+        if self.max_selections > len(columns):
             raise QuestionCreationValidationError(
                 "max_selections cannot exceed the number of question_options."
             )
-        self.question_items = question_items
-        self.question_options = question_options
-        self.option_labels = option_labels or {}
         self.include_comment = include_comment
         self.answering_instructions = answering_instructions
         self.question_presentation = question_presentation
         self.permissive = permissive
+        if randomize_items:
+            self._randomize_items = True
+        if items_to_pin:
+            unknown = [item for item in items_to_pin if item not in question_items]
+            if unknown:
+                raise QuestionCreationValidationError(
+                    f"items_to_pin must contain only values in question_items (got {unknown})."
+                )
+            self._items_to_pin = list(items_to_pin)
+
+    @property
+    def randomize_items(self) -> bool:
+        """Whether rows are shuffled for each interview. Answers keep the row keys."""
+        return getattr(self, "_randomize_items", False)
+
+    @property
+    def items_to_pin(self) -> List[str]:
+        """Rows that keep their declared positions when the others are shuffled."""
+        return getattr(self, "_items_to_pin", [])
 
     def create_response_model(self) -> Type[BaseModel]:
         return create_checkbox_matrix_response(
@@ -227,7 +256,7 @@ class QuestionCheckboxMatrix(QuestionBase):
               </tr></thead>
               <tbody>
                 {% for item in question_items %}
-                <tr><th>{{ item }}</th>
+                <tr><th>{{ item_labels.get(item, item) }}</th>
                   {% for option in question_options %}
                   <td><input type="checkbox" name="{{ question_name }}_{{ item }}"
                              value="{{ option }}"></td>
@@ -241,9 +270,18 @@ class QuestionCheckboxMatrix(QuestionBase):
             question_name=escape(self.question_name, quote=True),
             question_items=[escape(item, quote=True) for item in self.question_items],
             question_options=[escape(str(option), quote=True) for option in self.question_options],
+            # The rows and options above are escaped, so escape their keys here too.
+            item_labels={
+                escape(key, quote=True): escape(label, quote=True)
+                for key, label in (self.item_labels or {}).items()
+            },
             option_labels={
                 key: escape(str(label), quote=True)
                 for key, label in self.option_labels.items()
+            }
+            | {
+                escape(key, quote=True): escape(label, quote=True)
+                for key, label in (self.column_labels or {}).items()
             },
         )
 

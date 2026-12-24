@@ -2,12 +2,12 @@
 
 Rows:
     {% for item in question_items %}
-{{ loop.index0 }}: {{item}}
+{{ loop.index0 }}: {% if item_labels is defined and item_labels %}{{ item_labels.get(item, item) }}{% else %}{{item}}{% endif %}{% if cell_labels is defined and cell_labels %}{% for option in question_options %}{% if cell_labels[item][option] %}{{ "\n" }}    Column {{ loop.index0 }}: {{ cell_labels[item][option] }}{% endif %}{% endfor %}{% endif %}
     {% endfor %}
 
 Columns:
     {% for option in question_options %}
-{{ loop.index0 }}: {{option}}
+{{ loop.index0 }}: {% if column_labels is defined and column_labels %}{{ column_labels.get(option, option) }}{% else %}{{option}}{% endif %}
         {%- if option in option_labels %}
  ({{option_labels[option]}})
         {%- endif %}
