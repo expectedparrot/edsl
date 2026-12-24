@@ -1,0 +1,16 @@
+{
+  "model": "qwen3.5:9b-mlx",
+  "mode": "direct",
+  "experiments": {
+    "repair": {
+      "runs": 10,
+      "decisions": 20,
+      "cache_entries": 10
+    },
+    "inventory": {
+      "runs": 18,
+      "decisions": 72,
+      "cache_entries": 57
+    }
+  }
+}
