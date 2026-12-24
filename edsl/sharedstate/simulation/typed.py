@@ -94,6 +94,8 @@ class Lower:
         self.params = {}
         self.projections = []
         self.streams = {}
+        self.dense = {}
+        self.columns = {}
 
     def fresh(self):
         self.serial += 1
@@ -244,6 +246,20 @@ class Lower:
                     ty,
                     f"match ({m.code}).get(&({key.code})) {{Some(row)=>{field}(row),None=>{default.exact_number() if ty==FLOAT else default.own()} }}",
                 )
+            constant = _reference(a[0], "constant")
+            if constant is not None and a[2] is None:
+                column = self.constant_column(env["name"], constant)
+                if column is not None:
+                    key = emit(a[1])
+                    need(resolve(key.ty) == TEXT)
+                    size, data = column
+                    ordinal = f"({key.code}).ordinal()?"
+                    if data is None:
+                        return Value(
+                            INT,
+                            f"{{let n={ordinal}; if n>={size} {{return None;}} n as i64}}",
+                        )
+                    return Value(element(data.ty), f"(*{data.code}.get({ordinal})?)")
             obj = emit(a[0])
             if isinstance(resolve(obj.ty), tuple) and resolve(obj.ty)[0] == "record":
                 need(a[2] is None)
@@ -256,6 +272,14 @@ class Lower:
                 number = emit(a[1].args[0])
                 if resolve(number.ty) == INT:
                     get = f"({obj.code}).get_integer({number.code})"
+                    ref = (env["name"], _reference(a[0], "state"))
+                    if ref in self.dense and type(a[2]) is int:
+                        index, fallback = self.dense[ref]
+                        if a[2] == fallback:
+                            unify(ty, INT)
+                            return Value(
+                                INT, f"{index}.read({number.code}, &{obj.code})"
+                            )
             # Ordered column reads often follow the same IDs as a table.
             # Use the ordinal only when its key matches, including after deletions.
             if (
@@ -279,6 +303,12 @@ class Lower:
                 return Value(ty, f"(*{get}?)")
             default = emit(a[2])
             unify(ty, default.ty)
+            # Borrow a shared empty vector on a miss. Consumers that require
+            # ownership (e.g. appending) then clone exactly once.
+            if isinstance(a[2], (list, tuple)) and not a[2]:
+                empty = self.fresh()
+                self.init.append(f"let {empty}=Vec::new();")
+                return Value(ty, f"(*{get}.unwrap_or(&{empty}))")
             return Value(ty, f"{get}.cloned().unwrap_or({default.own()})")
         if (
             op in ("equals", "not_equals")
@@ -562,6 +592,29 @@ class Lower:
         sign = {"add": "+", "subtract": "-", "multiply": "*", "divide": "/"}[op]
         return Value(FLOAT, f"finite({v.number()} {sign} {w.number()})?")
 
+    def constant_column(self, name, path):
+        """Read a complete decimal key range as an array, preserving misses.
+
+        Other references to the same constant, such as values(), continue
+        to use its original insertion order.
+        """
+        if (name, path) not in self.columns:
+            data = self.plan.machine(name).constants
+            for part in path.split("."):
+                need(isinstance(data, dict) and part in data)
+                data = data[part]
+            column = None
+            if isinstance(data, dict) and 0 < len(data) <= 10000:
+                keys = range(len(data))
+                if all(str(i) in data for i in keys):
+                    items = [data[str(i)] for i in keys]
+                    identity = all(
+                        type(x) is int and x == i for i, x in enumerate(items)
+                    )
+                    column = len(items), None if identity else self.data(items)
+            self.columns[name, path] = column
+        return self.columns[name, path]
+
     @staticmethod
     def domain(node):
         kw = node.kwargs
@@ -602,6 +655,20 @@ class Lower:
         ]
         replaced = {effect.target for effect in effects if effect.op != "put"}
         for node in walk([effects, machine.view]):
+            if isinstance(node, Expr) and node.op in ("get", "indexed_get"):
+                source, key, default = node.args
+                field = _reference(source, "state")
+                if (
+                    field in initial
+                    and field not in replaced
+                    and isinstance(key, Expr)
+                    and key.op == "concat"
+                    and len(key.args) == 1
+                    and type(default) is int
+                    and -(1 << 63) <= default < 1 << 63
+                ):
+                    self.dense.setdefault((name, field), (self.fresh(), default))
+                continue
             if isinstance(node, Expr) and node.op == "within_radius":
                 field = _reference(node.args[0], "state")
                 if field in initial and field not in replaced:
@@ -899,6 +966,9 @@ class Lower:
                     f"{index}.update(&{dest},&{b}.0,&{b}.1);"
                     for index in self.indexes.get((name, k), {}).values()
                 )
+                if (name, k) in self.dense:
+                    index, _ = self.dense[name, k]
+                    maintain += f"{index}.put(&{b}.0,{b}.1);"
                 insert = f"{dest}.insert({b}.0,{b}.1);"
                 if (name, k) in self.spatial:
                     updates = self.spatial_updates(name, k, "pos")
@@ -1078,6 +1148,12 @@ class Lower:
             )
             self.init.append(
                 f"let mut p{n}=vec![State{n}{{ {','.join(values)} }};{plan.size(name)}];"
+            )
+        for (name, field), (index, default) in self.dense.items():
+            state = self.state(name, "0")[field]
+            need(element(state.ty, "map") == INT)
+            self.init.append(
+                f"let mut {index}=DenseIntegers::new(&{state.code},{default}i64);"
             )
         for (name, field), domains in self.spatial.items():
             state = self.state(name, "0")[field]

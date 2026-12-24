@@ -321,3 +321,38 @@ def test_sparse_numeric_keys_survive_compaction_and_reinsertion():
     assert actual == expected
     for a, b in zip(actual["rounds"], expected["rounds"]):
         assert list(a["store.stock"]) == list(b["store.stock"])
+
+
+@rust
+def test_dense_integer_projection_preserves_identity_defaults_and_updates():
+    from edsl.sharedstate import expr, put
+
+    def key(n):
+        return expr("concat", n)
+
+    values = field("weights")
+    m = Machine(
+        "Weights",
+        {"initial": {"02": 91, "0": 2, "-1": 1, "1048576": 3}},
+        {"weights": state_field(T.map(), constant("initial"))},
+        {
+            "step": Command(
+                {},
+                (
+                    put("weights", "2", values.indexed_get(key(2), -5) + 1),
+                    put("weights", "0", 99),
+                    put("weights", "0", values.indexed_get(key(0), -5) + 1),
+                ),
+            )
+        },
+        {
+            "all": values,
+            "scores": [values.indexed_get(key(n), -5) for n in (-1, 0, 1, 2, 1048576)],
+            "different": values.indexed_get(key(1), 7),
+        },
+    )
+    plan = Simulation({"m": m}, [Call("m", "step")], 2, history=True)
+    expected = plan.run().rows
+    assert expected["runs"][0]["m.scores"] == [1, 4, -5, -3, 3]
+    binary = plan.compile(optimize=True).build()
+    assert json.loads(subprocess.check_output([binary, "--require-typed"])) == expected

@@ -47,7 +47,20 @@ impl Text {
         i
     }
     fn integer(n: i64) -> Self {
-        Self::from(itoa::Buffer::new().format(n))
+        let mut buffer = itoa::Buffer::new();
+        let s = buffer.format(n);
+        if s.len() > 15 {
+            return Self::Long(s.into());
+        }
+        let mut bytes = [0; 15];
+        bytes[..s.len()].copy_from_slice(s.as_bytes());
+        // Identical representation to parse_ordinal, without reparsing.
+        let ordinal = if (0..10_000_000).contains(&n) {
+            n as u32
+        } else {
+            u32::MAX
+        };
+        Self::Short(bytes, s.len() as u8, ordinal)
     }
 }
 impl<T> Dict<T> {
@@ -435,5 +448,44 @@ impl SpatialIndex {
                     edsl_machine::in_radius(dx, dy, r)
                 }),
         )
+    }
+}
+
+// A compact projection for integer-valued maps often read by decimal
+// index with one literal default. The ordered map still owns the keys.
+// Noncanonical and out-of-range keys continue to use ordinary lookups.
+struct DenseIntegers {
+    data: Vec<i64>,
+    default: i64,
+}
+impl DenseIntegers {
+    fn new(map: &Dict<i64>, default: i64) -> Self {
+        let mut index = Self {
+            data: vec![],
+            default,
+        };
+        for (key, n) in map.iter() {
+            index.put(key, *n);
+        }
+        index
+    }
+    fn put(&mut self, key: &Text, n: i64) {
+        if let Some(i) = key.ordinal() {
+            if i >= self.data.len() {
+                self.data.resize(i + 1, self.default);
+            }
+            self.data[i] = n;
+        }
+    }
+    #[inline]
+    fn read(&self, i: i64, map: &Dict<i64>) -> i64 {
+        let pos = i as usize;
+        if let Some(&n) = self.data.get(pos) {
+            return n;
+        }
+        if pos < INDEX_LIMIT {
+            return self.default;
+        }
+        map.get_integer(i).copied().unwrap_or(self.default)
     }
 }
