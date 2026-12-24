@@ -373,7 +373,8 @@ The typed loop stores recorded values in native vectors. Both schedulers can
 export column-oriented JSON with `columns=True`. The returned
 `SimulationColumns` exposes `.runs`, `.rounds` and `.events` as EDSL datasets.
 Use `.columns` for the underlying arrays and `.to_results()` for the usual rows.
-The standalone flags are `--workers N` and `--columns`. Plans with `Ask` use
+The standalone flags are `--workers N` and `--columns`. Use `--seed N` to
+override the base seed for one invocation. Plans with `Ask` use
 the Python host and serial row output via `compiled.run()`.
 
 ### How the compiler selects an index

@@ -1,0 +1,83 @@
+# Running the JuliaDynamics comparison with EDSL
+
+These [three model definitions](./__init__.py) implement the small and large
+cases in [ABMFrameworksComparison at 5ef9bf4](https://github.com/JuliaDynamics/ABMFrameworksComparison/tree/5ef9bf4fe05945688a10f7818d7e089fb88e34c3).
+Each is a serializable EDSL simulation plan. All six use the general typed Rust
+compiler. The only new executable option is `--seed N`, which lets a caller
+vary the trial seed without recompiling.
+
+## Reproduce the EDSL column
+
+Run from the EDSL checkout with the development environment and Cargo available.
+
+```sh
+python -m examples.abm_comparison --runs 100 --out artifacts/abm_comparison
+EDSL_TEST_RUST=1 python -m pytest --confcutdir=tests/sharedstate -q tests/sharedstate/test_abm_comparison.py
+```
+
+The [runner](./__main__.py) saves each plan, the first trial's final state,
+per-seed timings and a summary CSV. Each executable runs a single trial at a
+time with `--workers 1 --require-typed --timing`. It runs one warmup and
+checks that repeating the seed gives byte-identical output. A fixed generator
+samples 100 distinct seeds without replacement from 1 through 10,000. The
+timer includes reading embedded constants, randomized placement, stepping
+and recording final state. Python plan construction, compilation, executable
+startup, JSON export and validation are outside the timer.
+
+## Local comparison
+
+Median milliseconds per simulation over 100 runs on the same Apple Silicon
+host. Lower is faster. These are local measurements. Some benchmark processes
+and builds overlapped, so small differences should be treated cautiously.
+
+| Workload | EDSL Rust | Agents.jl | Ark.jl | MASON | NetLogo | Mesa |
+|---|---:|---:|---:|---:|---:|---:|
+| Schelling small | 15.56 | 0.87 | 0.72 | 1.66 | 13.18 | 24.32 |
+| Schelling large | 210.88 | 15.85 | 13.25 | 36.25 | 309.70 | 431.46 |
+| Flocking small | 24.54 | 4.92 | 2.88 | 7.20 | 54.46 | 417.16 |
+| Flocking large | 85.33 | 26.07 | 11.38 | 20.13 | 492.31 | 1297.64 |
+| WolfSheep small | 12.40 | 1.20 | 0.49 | 6.63 | 13.02 | 8.54 |
+| WolfSheep large | 718.08 | 57.80 | 15.83 | 834.05 | 355.96 | 161.87 |
+
+### Why the WolfSheep comparison changes
+
+The [Mesa benchmark](https://github.com/JuliaDynamics/ABMFrameworksComparison/blob/5ef9bf4fe05945688a10f7818d7e089fb88e34c3/WolfSheep/Mesa/benchmark_wolfsheep.py)
+calls `model.step()` 100 times. Its [grass patches](https://github.com/JuliaDynamics/ABMFrameworksComparison/blob/5ef9bf4fe05945688a10f7818d7e089fb88e34c3/WolfSheep/Mesa/agents.py)
+schedule regrowth on a separate event clock. In a paired check on the 100 EDSL
+seed values, direct stepping left that clock at zero and both species extinct
+in all 200 runs. Running the same model through `model.simulator.run_until(100)`
+advanced both clocks to 100. No trial ended with both species extinct.
+
+| Paired check, median ms | Mesa direct steps | Mesa with events | EDSL with regrowth |
+|---|---:|---:|---:|
+| Small | 7.97 | 25.99 | 12.40 |
+| Large | 169.43 | 1229.22 | 718.08 |
+
+The paired check alternated which Mesa method ran first. It used varying seeds.
+The upstream Mesa timing setup reseeds its generator each time, so its original
+numbers appear separately above. Even with events, Mesa uses four neighboring
+cells and EDSL uses the declared eight. The clock check isolates a difference
+in the amount of work done. It does not establish identical dynamics.
+
+## What is represented
+
+- [Schelling](https://github.com/JuliaDynamics/ABMFrameworksComparison/blob/5ef9bf4fe05945688a10f7818d7e089fb88e34c3/Schelling/DECLARATION.md) runs 20 rounds with exactly 1,000 or 8,000 residents divided evenly between groups. A resident compares its live same-group count to the threshold. If it moves, its old site immediately becomes a vacancy. The bounded grid uses shared offset lists for cells with equivalent boundary conditions. Mesa samples occupancy and group membership.
+- [Flocking](https://github.com/JuliaDynamics/ABMFrameworksComparison/blob/5ef9bf4fe05945688a10f7818d7e089fb88e34c3/Flocking/DECLARATION.md) runs 100 rounds with 200 or 400 birds. Each turn scans the current flock and uses the shortest periodic displacement for distance and steering, as in the Agents.jl implementation. Initial velocities are unit vectors. NetLogo uses a different steering rule and moves in a separate phase.
+- [WolfSheep](https://github.com/JuliaDynamics/ABMFrameworksComparison/blob/5ef9bf4fe05945688a10f7818d7e089fb88e34c3/WolfSheep/DECLARATION.md) runs 100 rounds with separate sheep and wolf maps. Each phase snapshots its own activation list so newborns wait for their next turn. Position lists track prey. A per-cell deadline represents grass availability. EDSL follows the declaration's initial energy bounds and separate death thresholds for sheep and wolves.
+
+Each run checks the seed, round count, absence of rejections and model-specific
+invariants. The tests compare full histories of smaller plans against Python.
+Different frameworks use different random streams, initialization rules and
+timing boundaries. These times compare implementations of related workloads.
+
+## Reference environment
+
+The [upstream runner](https://github.com/JuliaDynamics/ABMFrameworksComparison/blob/5ef9bf4fe05945688a10f7818d7e089fb88e34c3/runall.sh)
+lists the commands for each framework. The local run used Julia 1.11.5 with
+Agents.jl 6.2.10, Ark.jl 0.5.1 and Distributions 0.25.118 for compatibility,
+Python 3.12.7 with Mesa 3.2.0, MASON 22, NetLogo 6.4.0, OpenJDK 25 and
+Rust 1.100.1. The Julia and Mesa columns use their scripts' reported middle
+order statistics. For MASON and NetLogo a local wrapper took numeric medians
+of the 100 underlying times, avoiding Linux-specific shell utilities. MASON
+started with seed 42 and used its repeat option. NetLogo used the suite's
+Julia seed sequence and one headless thread.

@@ -552,7 +552,17 @@ fn main() -> R<()> {
                 .ok_or("Expected worker count")
         })
         .transpose()?;
-    let opts = options(SEED, workers, flag("--columns"))?;
+    let seed = args
+        .iter()
+        .position(|x| x == "--seed")
+        .map(|i| {
+            args.get(i + 1)
+                .and_then(|s| s.parse::<u64>().ok())
+                .ok_or("Expected a nonnegative seed")
+        })
+        .transpose()?
+        .unwrap_or(SEED);
+    let opts = options(seed, workers, flag("--columns"))?;
     let start = std::time::Instant::now();
     let tables = simulate(opts)?;
     if flag("--timing") {

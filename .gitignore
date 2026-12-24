@@ -104,3 +104,4 @@ artifacts/workflow_human_runs/
 # The Mesa Sugarscape example uses a fixed resource landscape.
 !examples/mesa_models/sugar-map.txt
 artifacts/mesa_models/
+artifacts/abm_comparison/

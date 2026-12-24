@@ -293,3 +293,40 @@ def test_shape_changing_accumulators_are_not_assumed_to_have_seed_type():
     assert Runtime().render_view(machine, Runtime().initial_state(machine))[
         "answer"
     ] == {"a": 2}
+
+
+def test_map_writes_after_assignment_preserve_command_snapshot():
+    from edsl.sharedstate import put, set_once
+
+    mapping = StateType.map()
+    machine = Machine(
+        "Dispatch",
+        {},
+        {
+            "roster": state_field(mapping, {"a": "east"}),
+            "before": state_field(mapping, {}),
+            "extra": state_field(StateType.optional(mapping), None),
+        },
+        {
+            "move": Command(
+                {"source": mapping},
+                (
+                    assign("roster", field("roster")),
+                    put("roster", "a", "west"),
+                    assign("before", field("roster")),
+                    set_once("extra", arg("source")),
+                    put("extra", "b", "east"),
+                ),
+            ),
+        },
+        {"before": field("before")},
+    )
+    machine.validate()
+    runtime = Runtime()
+    inputs = {"source": {}}
+    state = runtime.initial_state(machine)
+    result = runtime.execute(machine, state, "move", inputs).state
+    assert result["before"] == state["roster"] == {"a": "east"}
+    assert result["roster"] == {"a": "west"}
+    assert result["extra"] == {"b": "east"}
+    assert inputs == {"source": {}}

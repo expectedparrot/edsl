@@ -928,8 +928,10 @@ class Runtime:
             }
 
         evaluated = self.evaluate(effect.args, context)
+        # An expression can return a collection borrowed from the snapshot,
+        # inputs or constants. Later writes must only mutate the working copy.
         if effect.op == "set":
-            working[effect.target] = evaluated[0]
+            working[effect.target] = deepcopy(evaluated[0])
             return {"effect": "set", "target": effect.target, "status": "applied"}
         if effect.op == "set_once":
             if working[effect.target] is not None:
@@ -938,7 +940,7 @@ class Runtime:
                     "target": effect.target,
                     "status": "unchanged",
                 }
-            working[effect.target] = evaluated[0]
+            working[effect.target] = deepcopy(evaluated[0])
             return {"effect": "set_once", "target": effect.target, "status": "applied"}
         if effect.op == "put":
             key, item = evaluated
