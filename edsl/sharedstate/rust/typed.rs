@@ -1,6 +1,149 @@
 // Helpers for generated trusted simulations. None requests a clean restart
 // in the general engine. No external decisions can occur on this path.
-type Dict<T> = indexmap::IndexMap<Text, T, foldhash::fast::RandomState>;
+// Store values once in insertion order. A removal leaves a hole until
+// compaction, so erasing many keys doesn't repeatedly move the entire tail.
+// Canonical decimal keys use lazily allocated pages. Arbitrary names, large
+// integers and strings with leading zeros retain exact text identity.
+type Named<T> = indexmap::IndexMap<Text, T, foldhash::fast::RandomState>;
+const PAGE: usize = 256;
+const INDEX_LIMIT: usize = 1 << 20;
+#[derive(Clone)]
+struct Dict<T> {
+    entries: Vec<Option<(Text, T)>>,
+    pages: Vec<Option<Box<[usize; PAGE]>>>,
+    named: Named<usize>,
+    removed: usize,
+}
+impl<T> Default for Dict<T> {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            pages: Vec::new(),
+            named: Named::default(),
+            removed: 0,
+        }
+    }
+}
+impl Text {
+    #[inline]
+    fn ordinal(&self) -> Option<usize> {
+        let Self::Short(b, n @ 1..=7) = self else {
+            return None;
+        };
+        if *n > 1 && b[0] == b'0' {
+            return None;
+        }
+        let mut i = 0;
+        for &c in &b[..*n as usize] {
+            let d = c.wrapping_sub(b'0');
+            if d > 9 {
+                return None;
+            }
+            i = i * 10 + d as usize;
+        }
+        (i < INDEX_LIMIT).then_some(i)
+    }
+
+    fn integer(n: i64) -> Self {
+        Self::from(itoa::Buffer::new().format(n))
+    }
+}
+impl<T> Dict<T> {
+    fn len(&self) -> usize {
+        self.entries.len() - self.removed
+    }
+
+    #[inline]
+    fn numeric_pos(&self, i: usize) -> Option<usize> {
+        let page = self.pages.get(i / PAGE)?.as_ref()?;
+        page[i % PAGE].checked_sub(1)
+    }
+
+    #[inline]
+    fn position(&self, key: &Text) -> Option<usize> {
+        match key.ordinal() {
+            Some(i) => self.numeric_pos(i),
+            None => self.named.get(key).copied(),
+        }
+    }
+    #[inline]
+    fn get_integer(&self, n: i64) -> Option<&T> {
+        if !(0..INDEX_LIMIT as i64).contains(&n) {
+            return self.get(&Text::integer(n));
+        }
+        Some(&self.entries[self.numeric_pos(n as usize)?].as_ref()?.1)
+    }
+    #[inline]
+    fn get(&self, key: &Text) -> Option<&T> {
+        Some(&self.entries[self.position(key)?].as_ref()?.1)
+    }
+    fn contains_key(&self, key: &Text) -> bool {
+        self.position(key).is_some()
+    }
+
+    fn insert(&mut self, key: Text, value: T) {
+        if let Some(pos) = self.position(&key) {
+            self.entries[pos] = Some((key, value));
+            return;
+        }
+        let pos = self.entries.len();
+        if let Some(i) = key.ordinal() {
+            if i / PAGE >= self.pages.len() {
+                self.pages.resize_with(i / PAGE + 1, || None);
+            }
+            let page = self.pages[i / PAGE].get_or_insert_with(|| Box::new([0; PAGE]));
+            page[i % PAGE] = pos + 1;
+        } else {
+            self.named.insert(key.clone(), pos);
+        }
+        self.entries.push(Some((key, value)));
+    }
+    fn shift_remove(&mut self, key: &Text) {
+        let Some(pos) = self.position(key) else {
+            return;
+        };
+        self.entries[pos] = None;
+        if let Some(i) = key.ordinal() {
+            self.pages[i / PAGE].as_mut().unwrap()[i % PAGE] = 0;
+        } else {
+            self.named.swap_remove(key);
+        }
+        self.removed += 1;
+        if self.removed > 32 && self.removed > self.len() / 2 {
+            self.entries.retain(Option::is_some);
+            for (j, (name, _)) in self.entries.iter().flatten().enumerate() {
+                if let Some(i) = name.ordinal() {
+                    self.pages[i / PAGE].as_mut().unwrap()[i % PAGE] = j + 1;
+                } else {
+                    *self.named.get_mut(name).unwrap() = j;
+                }
+            }
+            self.removed = 0;
+        }
+    }
+    fn iter(&self) -> impl Iterator<Item = (&Text, &T)> {
+        self.entries.iter().flatten().map(|(k, v)| (k, v))
+    }
+    fn values(&self) -> impl Iterator<Item = &T> {
+        self.entries.iter().flatten().map(|(_, v)| v)
+    }
+}
+impl<'de, T: serde::Deserialize<'de>> serde::Deserialize<'de> for Dict<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let map = Named::<T>::deserialize(d)?;
+        let mut out = Self::default();
+        out.entries.reserve(map.len());
+        for (k, v) in map {
+            out.insert(k, v);
+        }
+        Ok(out)
+    }
+}
+impl<T: serde::Serialize> serde::Serialize for Dict<T> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_map(self.iter())
+    }
+}
 
 fn finite(x: f64) -> Option<f64> {
     x.is_finite().then_some(x)
@@ -102,7 +245,7 @@ fn pair_key(a: i64, separator: &str, b: i64) -> Text {
 }
 
 fn at_key<'a, T>(map: &'a Dict<T>, index: usize, key: &Text) -> Option<&'a T> {
-    match map.get_index(index) {
+    match map.entries.get(index).and_then(Option::as_ref) {
         Some((k, v)) if k == key => Some(v),
         _ => map.get(key),
     }
@@ -133,14 +276,14 @@ fn context_key(round: i64, step: u64, machine: &str, index: usize) -> Text {
 // Reverse a text-valued map over a fixed roster. Each bucket retains the
 // source order even after moves, so seeded selections see the same sequence.
 struct GroupIndex {
-    rank: Dict<usize>,
-    groups: Dict<Vec<Text>>,
+    rank: Named<usize>,
+    groups: Named<Vec<Text>>,
 }
 impl GroupIndex {
     fn new(roster: &[Text], assignments: &Dict<Text>) -> Option<Self> {
         let mut result = Self {
-            rank: Dict::default(),
-            groups: Dict::default(),
+            rank: Named::default(),
+            groups: Named::default(),
         };
         for (i, id) in roster.iter().enumerate() {
             result.rank.insert(id.clone(), i);
@@ -159,7 +302,7 @@ impl GroupIndex {
         let Some(&pos) = self.rank.get(id) else {
             return;
         };
-        let old = &assignments[id];
+        let old = assignments.get(id).unwrap();
         if old == new {
             return;
         }

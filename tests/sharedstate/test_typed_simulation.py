@@ -263,3 +263,61 @@ def test_worker_options():
         compiled.run(columns=1)
     with pytest.raises(ValueError, match="rust"):
         transfer().run(workers=2)
+
+
+@rust
+def test_sparse_numeric_keys_survive_compaction_and_reinsertion():
+    from edsl.sharedstate import Sweep, expr, fold, local, put
+
+    keys = ["-1", "01", "0", "1", "1048575", "1048576", "east", "Σ"] + [
+        str(i) for i in range(2, 90)
+    ]
+    table = field("inventory")
+    inputs = {"id": T.text()}
+    # Delete enough keys to compact, then reinsert a subset in reverse order.
+    removed = keys[10:80] + ["1", "east"]
+    restored = removed[::-3]
+    machine = Machine(
+        "Inventory",
+        {
+            "stock": dict(zip(keys, range(len(keys)))),
+            "retired": removed,
+            "incoming": restored,
+        },
+        {"inventory": state_field(T.map(), constant("stock"))},
+        {
+            "retire": Command(
+                inputs, (assign("inventory", table.without_key(arg("id"))),)
+            ),
+            "add": Command(inputs, (put("inventory", arg("id"), 7),)),
+        },
+        {
+            "retired": constant("retired"),
+            "incoming": constant("incoming"),
+            "values": table.values(),
+            "stock": table,
+            "one": table.indexed_get(expr("concat", 1), -1),
+            "negative": table.indexed_get(expr("concat", -1)),
+            "total": fold(
+                table.values(),
+                0,
+                item="v",
+                accumulator="s",
+                body=local("s") + local("v"),
+            ),
+        },
+    )
+    plan = Simulation(
+        {"store": machine},
+        [
+            Sweep("store", "retire", View("store", "retired")),
+            Sweep("store", "add", View("store", "incoming")),
+        ],
+        2,
+    )
+    expected = plan.run().rows
+    binary = plan.compile(optimize=True).build()
+    actual = json.loads(subprocess.check_output([binary, "--require-typed"]))
+    assert actual == expected
+    for a, b in zip(actual["rounds"], expected["rounds"]):
+        assert list(a["store.stock"]) == list(b["store.stock"])

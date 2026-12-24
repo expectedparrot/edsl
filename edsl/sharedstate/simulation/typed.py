@@ -251,6 +251,10 @@ class Lower:
             need(resolve(key.ty) == TEXT)
             ty = element(obj.ty, "map")
             get = f"({obj.code}).get(&({key.code}))"
+            if isinstance(a[1], Expr) and a[1].op == "concat" and len(a[1].args) == 1:
+                number = emit(a[1].args[0])
+                if resolve(number.ty) == INT:
+                    get = f"({obj.code}).get_integer({number.code})"
             # Ordered column reads often follow the same IDs as a table.
             # Use the ordinal only when its key matches, including after deletions.
             if (
@@ -331,7 +335,14 @@ class Lower:
             need(a[0] == "max")
             return Value(t, f"({col.code}).iter().copied().reduce({t}::max)?")
         if op == "fold":
-            seq = emit(a[0])
+            # Fold a map's live values by reference in stable insertion order.
+            if isinstance(a[0], Expr) and a[0].op == "values" and a[1] is not None:
+                table = emit(a[0].args[0])
+                seq = Value(("vec", element(table.ty, "map")), table.code)
+                iterator = f"({table.code}).values()"
+            else:
+                seq = emit(a[0])
+                iterator = f"({seq.code}).iter()"
             acc, var = self.fresh(), self.fresh()
             item = Value(element(seq.ty), f"(*{var})")
             if a[1] is None:
@@ -349,7 +360,7 @@ class Lower:
             unify(init.ty, body.ty)
             return Value(
                 init.ty,
-                f"{{let mut {acc}={init.own()}; for {var} in ({seq.code}).iter() {{ {acc}={body.code}; }} {acc} }}",
+                f"{{let mut {acc}={init.own()}; for {var} in {iterator} {{ {acc}={body.code}; }} {acc} }}",
             )
         if op == "iterate":
             need(
@@ -393,6 +404,8 @@ class Lower:
             fn = {"absolute": "abs", "log": "ln"}.get(op, op)
             return Value(FLOAT, f"finite({v.number()}.{fn}())?")
         if op == "concat":
+            if len(a) == 1 and t == INT:
+                return Value(TEXT, f"Text::integer({v.code})")
             if len(a) == 3 and t == INT and isinstance(a[1], str) and args[2].ty == INT:
                 return Value(TEXT, f"pair_key({v.code},{_quote(a[1])},{args[2].code})")
             need(all(resolve(y.ty) in (TEXT, INT) for y in args))
@@ -583,7 +596,7 @@ class Lower:
         out = (
             "0i64"
             if count
-            else ("Vec::new()" if select else "Vec::with_capacity(iter.len())")
+            else ("Vec::new()" if select else "Vec::with_capacity(source.len())")
         )
         action = "out+=1;" if count else f"out.push({result.own()});"
         if select:
