@@ -7,6 +7,57 @@ compiler. The executable accepts `--seed N` to vary the trial seed without
 recompiling. The compiler selects optimizations from expression types,
 access patterns and mutation rules. It never dispatches by benchmark name.
 
+## Optimized comparison
+
+With the opt-in SplitMix64 protocol, EDSL took **1.03× the time of
+Agents.jl** and **1.87× the time of Ark.jl**. These are geometric means
+of six workload ratios with equal weight per case. EDSL was faster than
+Agents.jl on both Flocking sizes and large WolfSheep. Ark.jl was faster on
+all six cases. Small Schelling had the largest gap to Agents.jl at 1.73×.
+
+Median milliseconds per simulation, 100 trials per case. The last two
+columns divide optimized SplitMix64 time by Julia time. Below 1× means
+EDSL ran faster.
+
+| Workload | Original SHA | Optimized SHA | Earlier SplitMix64 | Optimized SplitMix64 | Agents.jl | Ark.jl | vs Agents | vs Ark |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Schelling small | 13.41 | 7.39 | 3.12 | 1.45 | 0.84 | 0.71 | 1.73× | 2.05× |
+| Schelling large | 211.83 | 64.89 | 45.29 | 18.96 | 15.20 | 12.94 | 1.25× | 1.47× |
+| Flocking small | 24.39 | 9.83 | 13.95 | 3.27 | 4.32 | 3.17 | 0.76× | 1.03× |
+| Flocking large | 85.55 | 30.40 | 54.57 | 19.06 | 25.26 | 12.07 | 0.75× | 1.58× |
+| WolfSheep small | 12.31 | 9.96 | 3.70 | 1.35 | 1.17 | 0.47 | 1.15× | 2.84× |
+| WolfSheep large | 679.97 | 330.86 | 137.36 | 47.09 | 54.86 | 15.38 | 0.86× | 3.06× |
+
+### How much came from the compiler?
+
+The following speedups use the geometric mean across the six workloads.
+
+- Keeping the default SHA-256 stream gave a **2.17× speedup**. This
+  comparison includes the equivalent radius query in Flocking.
+- Keeping SplitMix64 gave a **2.82× speedup** over the first version
+  with that protocol. That build already had the first map optimizations.
+- Switching from original SHA-256 to optimized SplitMix64 gave a
+  **8.77× speedup**. Changing the random stream changes trajectories
+  and can change how much work there is,
+  especially as animals are born or die. This comparison combines both
+  effects.
+
+We reran archived executables for the [original comparison](https://github.com/expectedparrot/edsl/commit/acd39b2523f08771c815638e7da85be33d39e8ed)
+and the [first SplitMix64 version](https://github.com/expectedparrot/edsl/commit/59d6e08ba6d03aadce223ebbc1d22277a295f9b7)
+alongside the [optimized compiler](https://github.com/expectedparrot/edsl/commit/8858c0ceb0e9f2fa692c5c5ce95d924b604cd333).
+All 600 final JSON results matched the earlier executable byte for byte
+within each protocol, for 1,200 matched pairs. This checks equivalence
+between EDSL builds. The Julia implementations use their own generators
+and differ in some initialization and update details.
+
+We ran Julia and the EDSL builds sequentially on the same Apple Silicon
+host after the test suite finished. Each used one thread. Julia used the
+upstream scripts without model changes, with Distributions added to the
+local Julia project. The scripts use the lower middle observation. The
+EDSL runner averages the two middle observations. Small differences can
+reflect timing noise. The original multi-framework results below came
+from a separate run.
+
 ## Reproduce the EDSL measurements
 
 Run from the EDSL checkout with the development environment and Cargo available.
