@@ -1538,6 +1538,9 @@ def _question_summary(question) -> dict:
         data["question_options"] = getattr(question, "question_options")
     if getattr(question, "option_labels", None):
         data["option_labels"] = question.option_labels
+    for attr in ("item_labels", "column_labels", "cell_labels", "randomize_items", "items_to_pin"):
+        if getattr(question, attr, None):
+            data[attr] = getattr(question, attr)
     for attr in (
         "min_value", "max_value", "question_items",
         "num_selections", "min_selections", "max_selections",
@@ -1803,6 +1806,9 @@ def _wording_rows(survey, warnings):
         yield name, "", item.question_text
         for field in ("question_items", "question_options"):
             values = getattr(item, field, None)
+            shown = "item_labels" if field == "question_items" else "column_labels"
+            if isinstance(values, list) and getattr(item, shown, None):
+                continue  # Respondents see the labels below, not these keys.
             if isinstance(values, dict) and isinstance(values.get("from"), str):
                 warnings.append(f"{name}.{field} is dynamic. Its template and saved additions are included; runtime choices are unavailable.")
                 yield name, "", values["from"]
@@ -1834,6 +1840,13 @@ def _wording_rows(survey, warnings):
                 label = labels.get(code, labels.get(str(code)))
                 if label is not None:
                     yield name, code, label
+        for field in ("item_labels", "column_labels"):
+            for key, label in (getattr(item, field, None) or {}).items():
+                yield name, key, label
+        for row, cells in (getattr(item, "cell_labels", None) or {}).items():
+            for column, label in cells.items():
+                if label:
+                    yield name, f"{row}, {column}", label
 
 
 def _instruction_summary(survey) -> list[dict]:

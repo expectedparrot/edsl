@@ -21,6 +21,7 @@ from pydantic import (
 from jinja2 import Template
 
 from . import markdown_layout as md
+from .matrix_labels import MatrixLabelsMixin, check_cell_labels
 from .question_base import QuestionBase
 from .descriptors import (
     QuestionOptionsDescriptor,
@@ -766,7 +767,7 @@ class MatrixResponseValidator(ResponseValidatorABC):
         return response
 
 
-class QuestionMatrix(QuestionBase):
+class QuestionMatrix(MatrixLabelsMixin, QuestionBase):
     """
     A ratings grid with one choice per row. Rows may come from a prior checkbox answer.
 
@@ -810,6 +811,9 @@ class QuestionMatrix(QuestionBase):
         permissive: bool = False,
         randomize_items: bool = False,
         items_to_pin: Optional[List[str]] = None,
+        item_labels: Optional[Dict[str, str]] = None,
+        column_labels: Optional[Dict[str, str]] = None,
+        cell_labels: Optional[Dict[str, Dict[str, str]]] = None,
     ):
         """
         Initialize a matrix question.
@@ -826,6 +830,11 @@ class QuestionMatrix(QuestionBase):
             permissive: Whether to allow any values & extra items instead of strictly checking
             randomize_items: Whether to randomize the matrix rows for each interview
             items_to_pin: Row values that should remain in their declared positions
+            item_labels: Text to show for each row key in question_items. Answers keep the
+                keys. If the rows are piped, label every key that could be shown.
+            column_labels: Text to show for each column key in question_options, by the
+                same rules. Replaces option_labels, which adds text beside the option.
+            cell_labels: Text to show in each cell, by row key and then column key.
         """
         self.question_name = question_name
 
@@ -839,6 +848,11 @@ class QuestionMatrix(QuestionBase):
         self.question_items = question_items
         self.question_options = question_options
         self.option_labels = option_labels or {}
+        self._set_axis_labels(item_labels, column_labels, option_labels)
+        if cell_labels is not None:
+            self._cell_labels = check_cell_labels(
+                cell_labels, question_items, question_options
+            )
 
         self.include_comment = include_comment
         self.answering_instructions = answering_instructions
@@ -904,7 +918,7 @@ class QuestionMatrix(QuestionBase):
                 <th></th>
                 {% for option in question_options %}
                 <th>
-                    {{ option }}
+                    {% if column_labels %}{{ column_labels[option] | e }}{% else %}{{ option }}{% endif %}
                     {% if option in option_labels %}
                     <br>
                     <small>{{ option_labels[option] }}</small>
@@ -914,9 +928,10 @@ class QuestionMatrix(QuestionBase):
             </tr>
             {% for item in question_items %}
             <tr>
-                <td>{{ item }}</td>
+                <td>{% if item_labels %}{{ item_labels[item] | e }}{% else %}{{ item }}{% endif %}</td>
                 {% for option in question_options %}
                 <td>
+                    {% if cell_labels %}{{ cell_labels[item][option] | e }}{% endif %}
                     <input type="radio" 
                            name="{{ question_name }}_{{ item }}" 
                            value="{{ option }}"
@@ -933,6 +948,9 @@ class QuestionMatrix(QuestionBase):
             question_items=self.question_items,
             question_options=self.question_options,
             option_labels=self.option_labels,
+            item_labels=self.item_labels,
+            column_labels=self.column_labels,
+            cell_labels=self.cell_labels,
         )
 
     @classmethod
