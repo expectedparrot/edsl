@@ -8,13 +8,15 @@
 )]
 use serde_json::{json, Value as V};
 use std::collections::HashMap;
-use std::io::{self, Write};
+use std::io::{self, BufRead, Write};
+use std::ops::Range;
 type R<T> = Result<T, String>;
 
 include!("plan.rs");
 
 #[derive(Default)]
 struct Tables {
+    native: Option<Native>,
     runs: Vec<V>,
     rounds: Vec<V>,
     events: Vec<V>,
@@ -227,9 +229,9 @@ impl Trial<'_> {
     }
 }
 
-fn trial_parameters(design: &V, id: usize) -> (V, V, String) {
+fn trial_parameters(design: &V, id: usize, base: u64) -> (V, V, String) {
     let replicate = id % REPETITIONS;
-    let seed = SEED + replicate as u64;
+    let seed = base + replicate as u64;
     let mut cell = id / REPETITIONS;
     let mut params = design["parameters"].clone();
     // Least significant axis varies fastest, like itertools.product.
@@ -258,8 +260,80 @@ fn save(runs: &mut Vec<V>, rounds: &mut Vec<V>, mut row: V, last: bool, done: bo
     }
 }
 
-fn simulate() -> R<Tables> {
-    if let Some(tables) = specialized() {
+#[derive(Clone, Copy)]
+struct Options {
+    seed: u64,
+    workers: usize,
+    columns: bool,
+}
+
+fn options(seed: u64, workers: Option<usize>, columns: bool) -> R<Options> {
+    if seed > (1u64 << 63) - REPETITIONS as u64 {
+        return Err("Seed range exceeds signed 64-bit integers".into());
+    }
+    if workers == Some(0) {
+        return Err("Expected a positive worker count".into());
+    }
+    if HAS_ASK && workers.unwrap_or(1) > 1 {
+        return Err("Ask requires sequential execution".into());
+    }
+    let workers = if HAS_ASK || RUNS == 1 || workers == Some(1) {
+        1
+    } else {
+        let available = std::thread::available_parallelism().map_or(1, |n| n.get());
+        workers.unwrap_or(available).min(available).min(RUNS)
+    };
+    Ok(Options {
+        seed,
+        workers,
+        columns,
+    })
+}
+
+// Each contiguous range owns its output. Joining in range order preserves
+// ordering even when trials stop early and the workers finish out of order.
+fn batches<T: Send>(workers: usize, run: impl Fn(Range<usize>) -> T + Sync) -> Vec<T> {
+    if workers == 1 {
+        return vec![run(0..RUNS)];
+    }
+    std::thread::scope(|scope| {
+        let mut handles = Vec::with_capacity(workers);
+        let mut start = 0;
+        for worker in 0..workers {
+            let end = start + RUNS / workers + usize::from(worker < RUNS % workers);
+            let task = &run;
+            handles.push(scope.spawn(move || task(start..end)));
+            start = end;
+        }
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    })
+}
+
+fn merge(mut parts: Vec<Tables>) -> Tables {
+    if parts.len() == 1 {
+        return parts.pop().unwrap();
+    }
+    let mut out = Tables::default();
+    for mut part in parts {
+        if let Some(cols) = part.native {
+            let offset = if HISTORY {
+                out.rounds.len()
+            } else {
+                out.runs.len()
+            };
+            out.native
+                .get_or_insert_with(Native::default)
+                .extend(cols, offset);
+        }
+        out.runs.append(&mut part.runs);
+        out.rounds.append(&mut part.rounds);
+        out.events.append(&mut part.events);
+    }
+    out
+}
+
+fn simulate(opts: Options) -> R<Tables> {
+    if let Some(tables) = specialized(opts) {
         return Ok(tables);
     }
     if std::env::args().any(|s| s == "--require-typed") {
@@ -272,57 +346,218 @@ fn simulate() -> R<Tables> {
         let state = edsl_machine::run(&json!({"machine":name,"op":"initial_state"}))?;
         initial.insert(name.clone(), vec![state; size.as_u64().unwrap() as usize]);
     }
-    let mut tables = Tables::default();
-    for id in 0..RUNS {
-        let (params, meta, seed) = trial_parameters(&design, id);
-        let mut s = Trial {
-            params,
-            seed,
-            id,
-            round: 0,
-            step: 0,
-            rejections: 0,
-            states: initial.clone(),
-            views: HashMap::new(),
-            pending: Vec::new(),
-            events: &mut tables.events,
-            members: &design["members"],
-        };
-        setup(&mut s).map_err(|e| format!("Run {id} setup: {e}"))?;
-        loop {
-            let done = finished(&mut s)?;
-            let last = done || s.round == MAX_ROUNDS;
-            if HISTORY || last {
-                let mut row = meta.clone();
-                row["round"] = V::from(s.round);
-                row["rejections"] = V::from(s.rejections);
-                record(&mut s, &mut row)?;
-                save(&mut tables.runs, &mut tables.rounds, row, last, done);
-                if last {
-                    break;
+    let parts = batches(opts.workers, |ids| -> R<Tables> {
+        let mut tables = Tables::default();
+        for id in ids {
+            let (params, meta, seed) = trial_parameters(&design, id, opts.seed);
+            let mut s = Trial {
+                params,
+                seed,
+                id,
+                round: 0,
+                step: 0,
+                rejections: 0,
+                states: initial.clone(),
+                views: HashMap::new(),
+                pending: Vec::new(),
+                events: &mut tables.events,
+                members: &design["members"],
+            };
+            setup(&mut s).map_err(|e| format!("Run {id} setup: {e}"))?;
+            loop {
+                let done = finished(&mut s)?;
+                let last = done || s.round == MAX_ROUNDS;
+                if HISTORY || last {
+                    let mut row = meta.clone();
+                    row["round"] = V::from(s.round);
+                    row["rejections"] = V::from(s.rejections);
+                    record(&mut s, &mut row)?;
+                    save(&mut tables.runs, &mut tables.rounds, row, last, done);
+                    if last {
+                        break;
+                    }
                 }
+                s.round += 1;
+                s.step = 0;
+                s.views.clear();
+                advance(&mut s)
+                    .map_err(|e| format!("Run {id} round {} step {}: {e}", s.round, s.step))?;
             }
-            s.round += 1;
-            s.step = 0;
-            s.views.clear();
-            advance(&mut s)
-                .map_err(|e| format!("Run {id} round {} step {}: {e}", s.round, s.step))?;
+        }
+        Ok(tables)
+    });
+    Ok(merge(parts.into_iter().collect::<R<_>>()?))
+}
+
+// Both output shapes stream the same typed buffers. The final observation
+// is shared between runs and rounds, and metadata remains small JSON rows.
+struct Table<'a> {
+    rows: &'a [V],
+    native: Option<&'a Native>,
+    finals: bool,
+    columns: bool,
+}
+struct Row<'a>(&'a Table<'a>, usize);
+struct Column<'a>(&'a Table<'a>, usize);
+struct Cell<'a>(&'a Table<'a>, usize, usize);
+
+impl Table<'_> {
+    fn keys(&self) -> impl Iterator<Item = &str> {
+        let meta = self
+            .rows
+            .first()
+            .and_then(V::as_object)
+            .into_iter()
+            .flat_map(|m| m.keys().map(String::as_str));
+        let names = if self.rows.is_empty() || self.native.is_none() {
+            &[][..]
+        } else {
+            Native::NAMES
+        };
+        // The ordinary row interface puts stop_reason after recorded fields.
+        let final_row = self.finals && !names.is_empty();
+        meta.filter(move |k| !final_row || *k != "stop_reason")
+            .chain(names.iter().copied())
+            .chain(final_row.then_some("stop_reason"))
+    }
+}
+impl serde::Serialize for Cell<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let Self(table, row, col) = *self;
+        let meta = table.rows[row].as_object().unwrap();
+        let split = meta.len() - usize::from(table.finals && table.native.is_some());
+        if col < split {
+            return meta.iter().nth(col).unwrap().1.serialize(s);
+        }
+        let native = table.native.unwrap();
+        let i = if table.finals {
+            native.finals[row]
+        } else {
+            row
+        };
+        if col == split + Native::NAMES.len() {
+            return meta["stop_reason"].serialize(s);
+        }
+        native.cell(col - split, i, s)
+    }
+}
+impl serde::Serialize for Row<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        if self.0.native.is_none() {
+            return self.0.rows[self.1].serialize(s);
+        }
+        s.collect_map(
+            self.0
+                .keys()
+                .enumerate()
+                .map(|(j, k)| (k, Cell(self.0, self.1, j))),
+        )
+    }
+}
+impl serde::Serialize for Column<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq((0..self.0.rows.len()).map(|i| Cell(self.0, i, self.1)))
+    }
+}
+impl serde::Serialize for Table<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        if self.columns {
+            s.collect_map(self.keys().enumerate().map(|(i, k)| (k, Column(self, i))))
+        } else {
+            s.collect_seq((0..self.rows.len()).map(|i| Row(self, i)))
         }
     }
-    Ok(tables)
+}
+
+fn emit(tables: Tables, columns: bool, out: &mut impl Write) -> R<()> {
+    use serde::ser::SerializeMap;
+    use serde::Serializer;
+    let mut s = serde_json::Serializer::new(out);
+    let mut result = s.serialize_map(Some(3)).map_err(|e| e.to_string())?;
+    let native = tables.native.as_ref();
+    for (key, table) in [
+        (
+            "runs",
+            Table {
+                rows: &tables.runs,
+                native,
+                finals: true,
+                columns,
+            },
+        ),
+        (
+            "rounds",
+            Table {
+                rows: &tables.rounds,
+                native,
+                finals: false,
+                columns,
+            },
+        ),
+        (
+            "events",
+            Table {
+                rows: &tables.events,
+                native: None,
+                finals: false,
+                columns,
+            },
+        ),
+    ] {
+        result
+            .serialize_entry(key, &table)
+            .map_err(|e| e.to_string())?;
+    }
+    result.end().map_err(|e| e.to_string())
+}
+
+fn request(line: &str) -> R<Options> {
+    let obj: V = serde_json::from_str(line).map_err(|e| e.to_string())?;
+    let seed = obj["seed"].as_u64().ok_or("Expected seed")?;
+    let workers = if obj["workers"].is_null() {
+        None
+    } else {
+        Some(obj["workers"].as_u64().ok_or("Expected worker count")? as usize)
+    };
+    options(seed, workers, obj["columns"].as_bool().unwrap_or(false))
 }
 
 fn main() -> R<()> {
+    let mut out = io::BufWriter::new(io::stdout().lock());
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let flag = |name: &str| args.iter().any(|s| s == name);
+    if flag("--worker") {
+        if HAS_ASK {
+            return Err("Ask requires an EDSL host".into());
+        }
+        for line in io::stdin().lock().lines() {
+            let line = line.map_err(|e| e.to_string())?;
+            match request(&line).and_then(|opts| simulate(opts).map(|t| (opts, t))) {
+                Ok((opts, tables)) => emit(tables, opts.columns, &mut out)?,
+                Err(e) => serde_json::to_writer(&mut out, &json!({"error":e}))
+                    .map_err(|e| e.to_string())?,
+            }
+            writeln!(out)
+                .and_then(|_| out.flush())
+                .map_err(|e| e.to_string())?;
+        }
+        return Ok(());
+    }
+    let workers = args
+        .iter()
+        .position(|x| x == "--workers")
+        .map(|i| {
+            args.get(i + 1)
+                .and_then(|s| s.parse::<usize>().ok())
+                .ok_or("Expected worker count")
+        })
+        .transpose()?;
+    let opts = options(SEED, workers, flag("--columns"))?;
     let start = std::time::Instant::now();
-    let tables = simulate()?;
-    if std::env::args().any(|arg| arg == "--timing") {
+    let tables = simulate(opts)?;
+    if flag("--timing") {
         eprintln!("{}", start.elapsed().as_secs_f64());
     }
-    let mut out = io::BufWriter::new(io::stdout().lock());
-    let mut result = json!({});
-    result["runs"] = V::Array(tables.runs);
-    result["rounds"] = V::Array(tables.rounds);
-    result["events"] = V::Array(tables.events);
-    serde_json::to_writer(&mut out, &result).map_err(|e| e.to_string())?;
+    emit(tables, opts.columns, &mut out)?;
     out.flush().map_err(|e| e.to_string())
 }

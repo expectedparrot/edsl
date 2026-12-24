@@ -340,6 +340,63 @@ the built executable to make such a fallback fail instead. Pass `--timing` to
 write the simulation time in seconds to stderr. This interval includes
 initialization and recording and excludes process startup and JSON export.
 
+### Parallel trials and repeated calls
+
+Both Rust schedulers can run independent parameter combinations and replicates
+on separate threads. Each trial gets fresh state and the same seed it would
+receive in serial execution. The runner merges results in design order, even
+when some trials stop early. A single trial keeps its declared activation order.
+
+```python
+from dataclasses import replace
+from edsl.examples.shared_state.simulation_plans import opinions
+
+plan = replace(opinions().grid(weight=[0.0, 0.5, 1.0]), repetitions=8)
+compiled = plan.compile(optimize=True)
+serial = compiled.run(workers=1)
+with compiled.worker(workers=4) as worker:
+    first = worker.run(columns=True)
+    another = worker.run(seed=100, columns=True)
+
+assert first.to_results().rows == serial.rows
+print(first.runs.select("param.weight", "round"))
+```
+
+By default the executable caps the thread count at the smaller of the
+available CPU count and the trial count. Use `workers` to set a lower cap.
+The context manager keeps one Rust process alive across calls and reuses
+immutable typed tables. A seed override changes the trial draws for that call.
+It leaves the initial population embedded in the plan unchanged. The opinions
+model is deterministic, so changing its seed only changes the metadata.
+
+The typed loop stores recorded values in native vectors. Both schedulers can
+export column-oriented JSON with `columns=True`. The returned
+`SimulationColumns` exposes `.runs`, `.rounds` and `.events` as EDSL datasets.
+Use `.columns` for the underlying arrays and `.to_results()` for the usual rows.
+The standalone flags are `--workers N` and `--columns`. Plans with `Ask` use
+the Python host and serial row output via `compiled.run()`.
+
+### How the compiler selects an index
+
+Consider a command that looks up the people assigned to a particular team.
+
+```python
+from edsl.sharedstate import arg, constant, field, filter_items, local
+
+members = filter_items(
+    constant("staff"),
+    item="person",
+    predicate=field("assignment").indexed_get(local("person")) == arg("team"),
+)
+```
+
+For a single machine instance with a fixed roster of unique text IDs, the
+typed compiler can group IDs by their assigned text value. It requires an
+initial assignment for every ID and updates through `put`. After a move, the
+next command sees the updated group in original roster order. This preserves
+the meaning of choosing a member by position. The same rule applies when
+assignments are cell IDs on a grid. Other filters keep their ordinary scans.
+
 ## Examples
 
 From the checkout, `python -m examples.mesa_models all --source --out artifacts/mesa_models`

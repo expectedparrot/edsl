@@ -4,9 +4,11 @@ import hashlib
 import json
 import subprocess
 import tempfile
+from contextlib import contextmanager
+from threading import Lock
 
 from ..model import SharedState
-from ..rust_compiler import RustCompiler, _ASSETS, _constants, _quote
+from ..rust_compiler import _ASSETS, RustCompiler, _constants, _quote
 from .decisions import Decisions
 from .plan import (
     Ask,
@@ -20,7 +22,7 @@ from .plan import (
     _source,
     _steps,
 )
-from .runner import SimulationResults
+from .runner import SimulationColumns, SimulationResults
 
 
 def _condition(binding):
@@ -155,6 +157,14 @@ def _schedule(steps):
     return "\n".join(code)
 
 
+def _has_ask(steps):
+    return any(
+        isinstance(step, Ask)
+        or (isinstance(step, (When, Parallel, Repeat)) and _has_ask(step.steps))
+        for step in _steps(steps)
+    )
+
+
 def _generate(plan):
     design = {
         "parameters": plan.parameters,
@@ -169,6 +179,7 @@ def _generate(plan):
         f"row[{_quote(k)}]={_read(v)};" for k, v in plan.outputs().items()
     )
     return f"""
+const HAS_ASK: bool = {str(_has_ask(plan.setup) or _has_ask(plan.schedule)).lower()};
 const TRACE: bool = {str(plan.trace).lower()};
 const HISTORY: bool = {str(plan.history).lower()};
 const RUNS: usize = {plan.run_count};
@@ -198,7 +209,10 @@ class _Project(RustCompiler):
         self.is_typed = typed is not None
         self.plan_code = _generate(plan)
         if typed is None:
-            self.plan_code += "\nfn specialized() -> Option<Tables> { None }\n"
+            from .typed_layout import columns
+
+            self.plan_code += columns({})[0]
+            self.plan_code += "\nfn specialized(_:Options) -> Option<Tables> { None }\n"
         else:
             self.plan_code += (_ASSETS / "typed.rs").read_text(encoding="utf-8") + typed
 
@@ -225,6 +239,8 @@ class SimulationCompiler:
     def __init__(self, plan, *, target="rust", optimize=False):
         self._project = _Project(plan, target, optimize)
         self.is_typed = self._project.is_typed
+        self._hosted = _has_ask(plan.setup) or _has_ask(plan.schedule)
+        self._seed, self._repetitions = plan.seed, plan.repetitions
         self.names = self._project.names
         self.native_modules = self._project.native_modules
 
@@ -236,19 +252,97 @@ class SimulationCompiler:
             raise ValueError("Simulation plans support rust source and native binaries")
         return self._project.build(output, cache=cache, cache_dir=cache_dir)
 
-    def run(self, *, replay=None, cache=False):
+    def _options(self, workers, columns):
+        if workers is not None and (
+            type(workers) is not int or not 1 <= workers < 2**63
+        ):
+            raise ValueError("workers must be a positive integer")
+        if type(columns) is not bool:
+            raise ValueError("columns must be Boolean")
+        if self._hosted and (columns or workers not in (None, 1)):
+            raise ValueError("Ask requires serial, row-oriented execution")
+
+    def run(self, *, replay=None, cache=False, workers=None, columns=False):
+        self._options(workers, columns)
         binary = self._project.binary or self.build()
+        args = ["--workers", str(workers)] if workers is not None else []
+        if columns:
+            args.append("--columns")
         with Decisions(replay, cache) as decisions:
-            rows = _execute(binary, decisions)
-            return SimulationResults(decisions.finish(rows))
+            rows = _execute(binary, decisions, args)
+            result = decisions.finish(rows)
+            return SimulationColumns(result) if columns else SimulationResults(result)
+
+    @contextmanager
+    def worker(self, *, workers=None):
+        """Keep a compiled local process alive. Each run starts from fresh state."""
+        self._options(workers, False)
+        if self._hosted:
+            raise ValueError("Ask requires the EDSL host, use compiled.run()")
+        binary = self._project.binary or self.build()
+        with tempfile.TemporaryFile(
+            mode="w+", encoding="utf-8"
+        ) as errors, subprocess.Popen(
+            [binary, "--worker"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=errors,
+            text=True,
+            encoding="utf-8",
+        ) as child:
+            try:
+                yield _Worker(self, child, errors, workers)
+            finally:
+                if child.poll() is None:
+                    child.terminate()
+                    child.wait()
 
 
-def _execute(binary, decisions):
+class _Worker:
+    def __init__(self, compiler, child, errors, workers):
+        self._compiler = compiler
+        self._child = child
+        self._errors = errors
+        self._workers = workers
+        self._lock = Lock()
+
+    def run(self, *, seed=None, columns=False):
+        """Change the trial seed only. The compiled initial population stays fixed."""
+        self._compiler._options(self._workers, columns)
+        if seed is None:
+            seed = self._compiler._seed
+        if (
+            type(seed) is not int
+            or not 0 <= seed <= 2**63 - self._compiler._repetitions
+        ):
+            raise ValueError("Invalid seed range")
+        request = dict(seed=seed, workers=self._workers, columns=columns)
+        with self._lock:
+            if self._child.poll() is not None:
+                raise RuntimeError("Simulation worker is closed")
+            try:
+                self._child.stdin.write(json.dumps(request) + "\n")
+                self._child.stdin.flush()
+                line = self._child.stdout.readline()
+            except BrokenPipeError:
+                line = ""
+            if not line:
+                self._errors.seek(0)
+                raise RuntimeError(
+                    f"Simulation worker exited: {self._errors.read().strip()}"
+                )
+            result = json.loads(line)
+            if "error" in result:
+                raise RuntimeError(f"Compiled simulation failed: {result['error']}")
+            return SimulationColumns(result) if columns else SimulationResults(result)
+
+
+def _execute(binary, decisions, args):
     """Serve newline-delimited Ask requests until Rust emits the final tables."""
     with tempfile.TemporaryFile(
         mode="w+", encoding="utf-8"
     ) as errors, subprocess.Popen(
-        [binary, "--edsl-host"],
+        [binary, "--edsl-host", *args],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=errors,

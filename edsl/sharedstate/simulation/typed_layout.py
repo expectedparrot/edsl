@@ -128,25 +128,75 @@ class Value:
         return f"({self.code} as f64)" if resolve(self.ty) == INT else f"({self.code})"
 
 
-def wire(v):
-    t = resolve(v.ty)
-    if t == TEXT:
-        return f"V::from(({v.code}).as_str())"
-    if t in (INT, FLOAT, BOOL):
-        return f"V::from({v.own()})"
-    need(isinstance(t, tuple))
-    k, item = t
-    if k == "record":
-        values = "".join(
-            f"out[{_quote(key)}]={wire(Value(ty,f'item.{i}'))};"
-            for i, (key, ty) in enumerate(item)
-        )
-        return f"{{ let item=&({v.code}); let mut out=json!({{}}); {values} out }}"
-    body = wire(Value(item, "(*item)"))
-    if k == "vec":
-        return f"V::Array(({v.code}).iter().map(|item| {body}).collect())"
-    need(k == "map")
-    return f"V::Object(({v.code}).iter().map(|(k,item)| (k.to_string(), {body})).collect())"
+def columns(outputs):
+    """Store typed values in independent vectors. Stream records by field name.
+
+    Ordinary Rust tuples serialize as arrays. Generate serializer adapters
+    only where the inferred layout includes a named record.
+    """
+    adapters = {}
+    declarations = []
+
+    def adapt(t, expr):
+        t = resolve(t)
+        if isinstance(t, str):
+            return expr
+        k, item = t
+        if k == "record":
+            steps = "".join(
+                f'obj.serialize_entry({_quote(key)}, &{adapt(ty,f"self.0.{i}")})?;'
+                for i, (key, ty) in enumerate(item)
+            )
+            body = f"let mut obj=s.serialize_map(Some({len(item)}))?; {steps} obj.end()"
+        else:
+            val = adapt(item, "(*v)")
+            if val == "(*v)":
+                return expr
+            if k == "vec":
+                body = f"s.collect_seq(self.0.iter().map(|v| {val}))"
+            else:
+                body = f"s.collect_map(self.0.iter().map(|(k,v)| (k,{val})))"
+        key = rust(t), body
+        if key not in adapters:
+            name = f"Output{len(adapters)}"
+            adapters[key] = name
+            declarations.append(
+                f"""
+                struct {name}<'a>(&'a {rust(t)});
+                impl serde::Serialize for {name}<'_> {{
+                    fn serialize<S:serde::Serializer>(&self,s:S)->Result<S::Ok,S::Error> {{
+                        use serde::ser::SerializeMap;
+                        {body}
+                    }}
+                }}
+            """
+            )
+        return f"{adapters[key]}(&{expr})"
+
+    fields, extend, arms, record = [], [], [], []
+    for i, (key, v) in enumerate(outputs.items()):
+        fields.append(f"c{i}:Vec<{rust(v.ty)}>,")
+        extend.append(f"self.c{i}.append(&mut other.c{i});")
+        value = adapt(v.ty, f"self.c{i}[row]")
+        arms.append(f"{i}=>serde::Serialize::serialize(&{value},s),")
+        record.append(f"cols.c{i}.push({v.own()});")
+    declarations.append(
+        f"""
+        #[derive(Default)]
+        struct Native {{finals:Vec<usize>, {''.join(fields)} }}
+        impl Native {{
+            const NAMES:&'static [&'static str]=&[{','.join(map(_quote,outputs))}];
+            fn extend(&mut self,mut other:Self,offset:usize){{
+                self.finals.extend(other.finals.into_iter().map(|i|i+offset));
+                {''.join(extend)}
+            }}
+            fn cell<S:serde::Serializer>(&self,col:usize,row:usize,s:S)->Result<S::Ok,S::Error> {{
+                match col {{ {''.join(arms)} _=>unreachable!() }}
+            }}
+        }}
+    """
+    )
+    return "\n".join(declarations), "\n".join(record)
 
 
 def literal(x):

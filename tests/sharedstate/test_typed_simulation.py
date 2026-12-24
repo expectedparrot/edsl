@@ -52,7 +52,7 @@ def test_opt_in_and_general_fallback(tmp_path):
     optimized.write(tmp_path / "project")
     source = (tmp_path / "project" / "src" / "plan.rs").read_text()
     assert "struct State0" in source
-    assert "fn specialized()" in source
+    assert "fn specialized(" in source
     with pytest.raises(ValueError, match="rust"):
         plan.run(optimize=True)
 
@@ -80,6 +80,7 @@ def test_native_loops(plan):
     assert c.is_typed
     out = subprocess.check_output([c.build(), "--require-typed"])
     assert json.loads(out) == expected
+    assert c.run(workers=1, columns=True).to_results().rows == expected
 
 
 @rust
@@ -171,3 +172,94 @@ def test_lookup_order_uses_matching_keys_only():
     assert c.is_typed
     out = json.loads(subprocess.check_output([c.build(), "--require-typed"]))
     assert out == plan.run().rows
+
+
+def teams(roster):
+    """A reassignment takes effect after the current dispatch selects its team."""
+    from edsl.sharedstate import filter_items, local, put
+
+    team = field("assignment")
+    selected = filter_items(
+        constant("staff"),
+        item="person",
+        predicate=team.indexed_get(local("person")) == arg("team"),
+    )
+    m = Machine(
+        "Dispatch",
+        {"staff": roster},
+        {
+            "assignment": state_field(T.map(), {"a": "blue", "b": "red", "c": "blue"}),
+            "selected": state_field(T.sequence(T.text()), []),
+        },
+        {
+            "dispatch": Command(
+                {"team": T.text()},
+                (put("assignment", "b", arg("team")), assign("selected", selected)),
+            )
+        },
+        {"selected": field("selected")},
+    )
+    return Simulation(
+        {"office": m},
+        [Call("office", "dispatch", {"team": Param("team")})],
+        2,
+        parameters={"team": "blue"},
+        repetitions=3,
+    ).grid(team=["blue", "red", "new"])
+
+
+@pytest.mark.parametrize(
+    "roster,indexed", [(["c", "b", "a"], True), (["b", "a", "a"], False)]
+)
+def test_group_lookup_selection(tmp_path, roster, indexed):
+    plan = teams(roster)
+    c = plan.compile(optimize=True)
+    assert c.is_typed
+    c.write(tmp_path / "project")
+    code = (tmp_path / "project" / "src" / "plan.rs").read_text()
+    assert ("GroupIndex::new(" in code) == indexed
+    if os.getenv("EDSL_TEST_RUST") == "1":
+        expected = plan.run().rows
+        assert (
+            json.loads(
+                subprocess.check_output(
+                    [c.build(), "--require-typed", "--workers", "4"]
+                )
+            )
+            == expected
+        )
+        assert c.run(columns=True, workers=3).to_results().rows == expected
+
+
+@pytest.mark.parametrize("optimize", [True, False])
+@rust
+def test_worker_resets_state_and_preserves_order(optimize):
+    plan = replace(
+        epidemic().grid(chance=[0, 50, 100]), repetitions=3, trace=not optimize
+    )
+    compiled = plan.compile(optimize=optimize)
+    expected = compiled.run(workers=1).rows
+    assert expected == plan.run().rows
+    with compiled.worker(workers=4) as worker:
+        columns = worker.run(columns=True)
+        assert columns.to_results().rows == expected
+        for table, rows in expected.items():
+            assert list(columns.columns[table]) == (list(rows[0]) if rows else [])
+        assert len(columns.runs) == plan.run_count
+        assert worker.run(seed=87).rows == plan.run(seed=87).rows
+        with pytest.raises(ValueError, match="seed"):
+            worker.run(seed=2**63 - 1)
+        assert worker.run().rows == expected
+    with pytest.raises(RuntimeError, match="closed"):
+        worker.run()
+
+
+def test_worker_options():
+    compiled = transfer().compile()
+    for n in (0, False, -1, 1.5):
+        with pytest.raises(ValueError, match="workers"):
+            compiled.run(workers=n)
+    with pytest.raises(ValueError, match="columns"):
+        compiled.run(columns=1)
+    with pytest.raises(ValueError, match="rust"):
+        transfer().run(workers=2)

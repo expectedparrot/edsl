@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
 import json
+from dataclasses import dataclass, field, replace
 from math import prod
 
 from edsl._data_contracts import validate_data
+
 from ..dsl import Machine
 from ..refs import AnswerRef
 from ..resources import Budget, ExecutionLimits
@@ -645,18 +646,27 @@ class Simulation:
         replay=None,
         cache=False,
         optimize=False,
+        workers=None,
+        columns=False,
         **settings,
     ):
         """Run fresh trials. Overrides such as seed, history and trace are local to this call."""
         if grid is not None or settings:
             plan = self.grid(**grid) if grid is not None else self
             return replace(plan, **settings).run(
-                backend=backend, replay=replay, cache=cache, optimize=optimize
+                backend=backend,
+                replay=replay,
+                cache=cache,
+                optimize=optimize,
+                workers=workers,
+                columns=columns,
             )
         if backend == "rust":
-            return self.compile(optimize=optimize).run(replay=replay, cache=cache)
-        if optimize:
-            raise ValueError("optimize requires backend='rust'")
+            return self.compile(optimize=optimize).run(
+                replay=replay, cache=cache, workers=workers, columns=columns
+            )
+        if optimize or workers is not None or columns:
+            raise ValueError("optimize, workers and columns require backend='rust'")
         if backend != "python":
             raise ValueError("Expected python or rust backend")
         from .runner import run

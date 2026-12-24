@@ -24,7 +24,7 @@ fn half_even(a: i64, b: i64) -> Option<i64> {
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Text {
     Short([u8; 15], u8),
-    Long(std::rc::Rc<str>),
+    Long(std::sync::Arc<str>),
 }
 impl From<&str> for Text {
     fn from(s: &str) -> Self {
@@ -105,5 +105,71 @@ fn at_key<'a, T>(map: &'a Dict<T>, index: usize, key: &Text) -> Option<&'a T> {
     match map.get_index(index) {
         Some((k, v)) if k == key => Some(v),
         _ => map.get(key),
+    }
+}
+
+impl serde::Serialize for Text {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.as_str())
+    }
+}
+
+fn context_key(round: i64, step: u64, machine: &str, index: usize) -> Text {
+    use std::fmt::Write;
+    let mut key = Text::from(itoa::Buffer::new().format(round));
+    for part in [
+        ":",
+        itoa::Buffer::new().format(step),
+        ":",
+        machine,
+        ":",
+        itoa::Buffer::new().format(index),
+    ] {
+        key.write_str(part).unwrap();
+    }
+    key
+}
+
+// Reverse a text-valued map over a fixed roster. Each bucket retains the
+// source order even after moves, so seeded selections see the same sequence.
+struct GroupIndex {
+    rank: Dict<usize>,
+    groups: Dict<Vec<Text>>,
+}
+impl GroupIndex {
+    fn new(roster: &[Text], assignments: &Dict<Text>) -> Option<Self> {
+        let mut result = Self {
+            rank: Dict::default(),
+            groups: Dict::default(),
+        };
+        for (i, id) in roster.iter().enumerate() {
+            result.rank.insert(id.clone(), i);
+            result
+                .groups
+                .entry(assignments.get(id)?.clone())
+                .or_default()
+                .push(id.clone());
+        }
+        Some(result)
+    }
+    fn members(&self, group: &Text) -> &[Text] {
+        self.groups.get(group).map_or(&[], Vec::as_slice)
+    }
+    fn update(&mut self, assignments: &Dict<Text>, id: &Text, new: &Text) {
+        let Some(&pos) = self.rank.get(id) else {
+            return;
+        };
+        let old = &assignments[id];
+        if old == new {
+            return;
+        }
+        let previous = self.groups.get_mut(old).unwrap();
+        previous.retain(|v| v != id);
+        if previous.is_empty() {
+            self.groups.swap_remove(old);
+        }
+        let next = self.groups.entry(new.clone()).or_default();
+        let at = next.partition_point(|v| self.rank[v] < pos);
+        next.insert(at, id.clone());
     }
 }

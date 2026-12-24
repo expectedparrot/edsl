@@ -7,7 +7,7 @@ the element layout. Unsupported plans retain the general Rust scheduler.
 
 import json
 
-from ..dsl import Expr
+from ..dsl import Expr, walk
 from ..rust_compiler import _quote
 from .plan import Call, Each, Sweep, _source, _steps
 from .typed_layout import (
@@ -20,6 +20,7 @@ from .typed_layout import (
     Unsupported,
     Value,
     check,
+    columns,
     element,
     literal,
     need,
@@ -28,8 +29,54 @@ from .typed_layout import (
     rust,
     shape,
     unify,
-    wire,
 )
+
+
+def _reference(x, namespace):
+    if isinstance(x, Expr) and x.op == "ref" and x.kwargs["namespace"] == namespace:
+        return x.kwargs["name"]
+
+
+def _membership(predicate, item):
+    """Find a necessary equality without skipping any fallible tests.
+
+    Only pass over comparisons of plain references or literals. For example,
+    a division before the equality must still run for non-matching keys.
+    """
+
+    def simple(x):
+        return type(x) in SCALARS or (
+            isinstance(x, Expr)
+            and x.op == "ref"
+            and x.kwargs["namespace"] in ("input", "local", "state")
+        )
+
+    if not isinstance(predicate, Expr):
+        return
+    if predicate.op == "and":
+        left, right = predicate.args
+        match = _membership(left, item)
+        if match:
+            return match
+        if (
+            isinstance(left, Expr)
+            and left.op in ("equals", "not_equals")
+            and all(map(simple, left.args))
+        ):
+            return _membership(right, item)
+    if predicate.op == "equals":
+        for lookup, group in (predicate.args, predicate.args[::-1]):
+            if (
+                isinstance(lookup, Expr)
+                and lookup.op in ("indexed_get", "get")
+                and lookup.args[2] is None
+                and _reference(lookup.args[1], "local") == item
+                and simple(group)
+                and _reference(group, "local") != item
+            ):
+                field = _reference(lookup.args[0], "state")
+                if field is not None:
+                    return field, group
 
 
 class Lower:
@@ -164,9 +211,7 @@ class Lower:
                     return Value(INT, f"({i} as i64)")
                 return Value(
                     TEXT,
-                    'join(format_args!("{}:{}:{}:{}",round,step,'
-                    + _quote(env["name"])
-                    + f",{i}))",
+                    f'context_key(round,step,{_quote(env["name"])},{i})',
                 )
             need((ns, key) in env)
             return env[ns, key]
@@ -261,28 +306,9 @@ class Lower:
                 ty, f"if {cond.code} {{ {left.own()} }} else {{ {right.own()} }}"
             )
         if op in ("filter_items", "map_sequence"):
-            col = emit(a[0])
-            var = self.fresh()
-            item = Value(element(col.ty), f"(*{var})")
-            select = op == "filter_items"
-            idx = self.fresh()
-            body = self.expr(
-                kw["predicate" if select else "value_expr"],
-                {
-                    **env,
-                    ("local", kw["item"]): item,
-                    "ordinals": {**env.get("ordinals", {}), item.code: idx},
-                },
-            )
-            if select:
-                need(resolve(body.ty) == BOOL)
-                action = f"if {body.code} {{ out.push({item.own()}); }}"
-            else:
-                action = f"out.push({body.own()});"
-            return Value(
-                ("vec", item.ty if select else body.ty),
-                f"{{ let mut out=Vec::new(); for ({idx},{var}) in ({col.code}).iter().enumerate() {{ {action} }} out }}",
-            )
+            return self.sequence(x, env)
+        if op == "length" and isinstance(a[0], Expr) and a[0].op == "filter_items":
+            return self.sequence(a[0], env, count=True)
         if op == "reduce":
             col = emit(a[1])
             t = element(col.ty)
@@ -315,13 +341,15 @@ class Lower:
             init = emit(a[1])
             if kw.get("accumulator_type") is not None:
                 need(not check(kw["accumulator_type"], init))
-            body = nested(
-                kw["body"], {kw["item"]: item, kw["accumulator"]: Value(init.ty, acc)}
-            )
+            bindings = {
+                ("local", kw["item"]): item,
+                ("local", kw["accumulator"]): Value(init.ty, acc),
+            }
+            body = self.fold_update(kw["body"], {**env, **bindings}, acc)
             unify(init.ty, body.ty)
             return Value(
                 init.ty,
-                f"{{let mut {acc}={init.own()}; for {var} in ({seq.code}).iter() {{ {acc}={body.own()}; }} {acc} }}",
+                f"{{let mut {acc}={init.own()}; for {var} in ({seq.code}).iter() {{ {acc}={body.code}; }} {acc} }}",
             )
         if op == "iterate":
             need(
@@ -471,6 +499,127 @@ class Lower:
         sign = {"add": "+", "subtract": "-", "multiply": "*", "divide": "/"}[op]
         return Value(FLOAT, f"finite({v.number()} {sign} {w.number()})?")
 
+    def prepare_indexes(self, name, initial):
+        """Index stable ordered rosters by group, including discrete spatial cells."""
+        if self.plan.size(name) != 1:
+            return
+        machine = self.plan.machine(name)
+        effects = [
+            effect for cmd in machine.commands.values() for effect in cmd.effects
+        ]
+        replaced = {effect.target for effect in effects if effect.op != "put"}
+        for node in walk(effects):
+            if not isinstance(node, Expr) or node.op != "filter_items":
+                continue
+            key = _reference(node.args[0], "constant")
+            if not key or "." in key:
+                continue
+            roster = machine.constants.get(key)
+            if not isinstance(roster, (list, tuple)) or not roster:
+                continue
+            match = _membership(node.kwargs["predicate"], node.kwargs["item"])
+            if not match:
+                continue
+            field, group = match
+            if field in replaced or field not in initial:
+                continue
+            mapping = initial[field]
+            if not isinstance(mapping, dict) or not all(
+                type(v) is str for v in mapping.values()
+            ):
+                continue
+            if not all(type(k) is str and k in mapping for k in roster) or len(
+                set(roster)
+            ) != len(roster):
+                continue
+            indexes = self.indexes.setdefault((name, field), {})
+            index = indexes.setdefault(key, self.fresh())
+            self.filters[name, id(node)] = (index, group)
+
+    def sequence(self, x, env, *, count=False):
+        """Fuse iteration with filtering and counting, preserving input order."""
+        source = x.args[0]
+        kw = x.kwargs
+        select = x.op == "filter_items"
+        var, idx = self.fresh(), self.fresh()
+        before, skip = "", ""
+        match = self.filters.get((env["name"], id(x)))
+        if match:
+            index, group = match
+            needle = self.expr(group, env)
+            if resolve(needle.ty) != TEXT:
+                match = None
+        if match:
+            ty = TEXT
+            iterator = f"{index}.members(&({needle.code}))"
+            method = "iter"
+        elif isinstance(source, Expr) and source.op == "values":
+            table = self.expr(source.args[0], env)
+            ty = element(table.ty, "map")
+            iterator = f"({table.code})"
+            method = "values"
+        else:
+            if isinstance(source, Expr) and source.op == "remove_value":
+                source, excluded = source.args
+                excluded = self.expr(excluded, env)
+                before = f"let exclude={excluded.own()};"
+                skip = f"if *{var}==exclude {{continue;}}"
+            col = self.expr(source, env)
+            ty = element(col.ty)
+            if skip:
+                unify(ty, excluded.ty)
+            iterator = f"({col.code})"
+            method = "iter"
+        item = Value(ty, f"(*{var})")
+        body = self.expr(
+            kw["predicate" if select else "value_expr"],
+            {
+                **env,
+                ("local", kw["item"]): item,
+                "ordinals": {**env.get("ordinals", {}), item.code: idx},
+            },
+        )
+        result = item if select else body
+        out = (
+            "0i64"
+            if count
+            else ("Vec::new()" if select else "Vec::with_capacity(iter.len())")
+        )
+        action = "out+=1;" if count else f"out.push({result.own()});"
+        if select:
+            need(resolve(body.ty) == BOOL)
+            action = f"if {body.code} {{ {action} }}"
+        return Value(
+            INT if count else ("vec", result.ty),
+            f"{{ {before} let source=&{iterator}; let iter=source.{method}(); let mut out={out}; for ({idx},{var}) in iter.enumerate() {{ {skip} {action} }} out }}",
+        )
+
+    def fold_update(self, node, env, acc):
+        """Move an unchanged accumulator on tail branches instead of copying it."""
+        if isinstance(node, Expr) and node.op == "let":
+            bound = self.expr(node.args[0], env)
+            var = self.fresh()
+            child = {
+                **env,
+                ("local", node.kwargs["name"]): Value(bound.ty, f"(*{var})"),
+            }
+            tail = self.fold_update(node.kwargs["body"], child, acc)
+            return Value(tail.ty, f"{{ let {var}=&({bound.code}); {tail.code} }}")
+        if isinstance(node, Expr) and node.op == "if":
+            pred = self.expr(node.args[0], env)
+            need(resolve(pred.ty) == BOOL)
+            a, b = [self.fold_update(n, env, acc) for n in node.args[1:]]
+            if {resolve(a.ty), resolve(b.ty)} == {INT, FLOAT}:
+                return Value(
+                    FLOAT,
+                    f"if {pred.code} {{ {a.exact_number()} }} else {{ {b.exact_number()} }}",
+                )
+            return Value(
+                unify(a.ty, b.ty), f"if {pred.code} {{ {a.code} }} else {{ {b.code} }}"
+            )
+        v = self.expr(node, env)
+        return Value(v.ty, v.code if v.code == acc else v.own())
+
     def best(self, kw, seq, item, var, env):
         # A fold from null: the first iteration must produce a record.
         # Short-circuiting the null check permits projections in later steps.
@@ -543,7 +692,7 @@ class Lower:
             item = view("j")
             return Value(
                 ("vec", item.ty),
-                f"{{let mut vs=Vec::new(); for j in {order} {{ if j>={self.plan.size(target)} {{return None;}} vs.push({item.own()}); }} vs}}",
+                f"{{let indices={order}; let mut vs=Vec::with_capacity(indices.len()); for j in indices {{ if j>={self.plan.size(target)} {{return None;}} vs.push({item.own()}); }} vs}}",
             )
         raise Unsupported
 
@@ -636,7 +785,11 @@ class Lower:
             if op == "put":
                 need(resolve(args[0].ty) == TEXT)
                 unify(element(ty, "map"), args[1].ty)
-                write = f"{dest}.insert({b}.0,{b}.1);"
+                maintain = "".join(
+                    f"{index}.update(&{dest},&{b}.0,&{b}.1);"
+                    for index in self.indexes.get((name, k), {}).values()
+                )
+                write = maintain + f"{dest}.insert({b}.0,{b}.1);"
             elif op == "append":
                 unify(element(ty), args[0].ty)
                 write = f"{dest}.push({b}.0);"
@@ -750,11 +903,13 @@ class Lower:
             self.init.append(
                 f"let {var}:{t}=serde_json::from_value(params[{_quote(k)}].clone()).ok()?;"
             )
+        self.indexes, self.filters = {}, {}
         initial = {}
         for n, name in enumerate(plan.machines):
             machine = plan.machine(name)
             self.slots[name] = f"p{n}"
             fields = self.fields[name] = {}
+            raw = {}
             for k, f in machine.fields.items():
                 x = f.initial
                 if isinstance(x, Expr):
@@ -764,6 +919,7 @@ class Lower:
                         need(isinstance(data, dict) and part in data)
                         data = data[part]
                     x = data
+                raw[k] = x
                 if isinstance(x, dict) and not x:
                     self.blank.add((name, k))
                     v = Value(Hole(), "Dict::default()")
@@ -778,6 +934,7 @@ class Lower:
                     v = literal(float(x))
                 fields[k] = v.ty
                 initial[name, k] = v
+            self.prepare_indexes(name, raw)
         setup = self.schedule(plan.setup)
         advance = self.schedule(plan.schedule)
         done = "false"
@@ -785,10 +942,10 @@ class Lower:
             v = self.read(plan.until)
             need(resolve(v.ty) == BOOL)
             done = v.code
-        record = "".join(
-            f"row[{_quote(k)}]={wire(self.read(src))};\n"
-            for k, src in plan.outputs().items()
+        output_code, record = columns(
+            {k: self.read(src) for k, src in plan.outputs().items()}
         )
+        self.decls.append(output_code)
         for n, name in enumerate(plan.machines):
             fields, values = [], []
             for j, (k, t) in enumerate(self.fields[name].items()):
@@ -807,9 +964,16 @@ class Lower:
             self.init.append(
                 f"let mut p{n}=vec![State{n}{{ {','.join(values)} }};{plan.size(name)}];"
             )
+        for (name, field), indexes in self.indexes.items():
+            state = self.state(name, "0")[field]
+            for key, index in indexes.items():
+                roster = self.data(plan.machine(name).constants[key])
+                self.init.append(
+                    f"let mut {index}=GroupIndex::new({roster.code},&{state.code})?;"
+                )
         tables = "\n".join(
-            f"let {v.code}:{rust(v.ty)}=serde_json::from_str({_quote(data)}).ok()?;"
-            for v, data, _ in self.tables.values()
+            f"static DATA_{i}:std::sync::LazyLock<Option<{rust(v.ty)}>>=std::sync::LazyLock::new(||serde_json::from_str({_quote(data)}).ok()); let {v.code}=DATA_{i}.as_ref()?;"
+            for i, (v, data, _) in enumerate(self.tables.values())
         )
         params = _quote(
             json.dumps(
@@ -819,12 +983,14 @@ class Lower:
         )
         code = f"""
         {' '.join(self.decls)}
-        fn specialized()->Option<Tables> {{
+        fn specialized(opts:Options)->Option<Tables> {{
             let design:V=serde_json::from_str({params}).ok()?;
             {tables}
+            let parts=batches(opts.workers,|ids| {{
             let mut tables=Tables::default();
-            for id in 0..RUNS {{
-                let (params,meta,seed)=trial_parameters(&design,id);
+            let mut cols=Native::default();
+            for id in ids {{
+                let (params,meta,seed)=trial_parameters(&design,id,opts.seed);
                 let mut round=0i64;
                 let mut step=0u64;
                 {' '.join(self.init)}
@@ -836,6 +1002,7 @@ class Lower:
                         let mut row=meta.clone();
                         row["round"]=V::from(round);
                         row["rejections"]=V::from(0);
+                        if last {{cols.finals.push(if HISTORY {{tables.rounds.len()}} else {{tables.runs.len()}});}}
                         {record}
                         save(&mut tables.runs,&mut tables.rounds,row,last,done);
                     }}
@@ -845,7 +1012,10 @@ class Lower:
                     {advance}
                 }}
             }}
+            tables.native=Some(cols);
             Some(tables)
+            }});
+            Some(merge(parts.into_iter().collect::<Option<_>>()?))
         }}
         """
 

@@ -7,7 +7,6 @@ from .plan import (
     Call,
     Complete,
     Each,
-    Sweep,
     Gather,
     Lookup,
     Member,
@@ -18,11 +17,12 @@ from .plan import (
     Repeat,
     Schedule,
     Simulation,
+    Sweep,
     View,
     Views,
     When,
 )
-from .runner import SimulationResults
+from .runner import SimulationColumns, SimulationResults
 
 __all__ = [
     "AllOf",
@@ -42,6 +42,7 @@ __all__ = [
     "Repeat",
     "Schedule",
     "Simulation",
+    "SimulationColumns",
     "SimulationResults",
     "View",
     "Views",

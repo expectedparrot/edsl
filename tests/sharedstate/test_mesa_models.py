@@ -84,6 +84,7 @@ def run(plan, *, require_typed=False):
         if optimized.is_typed:
             result = subprocess.check_output([optimized.build(), "--require-typed"])
             compare(rows, json.loads(result))
+            assert optimized.run(columns=True).to_results().rows == json.loads(result)
     return rows
 
 

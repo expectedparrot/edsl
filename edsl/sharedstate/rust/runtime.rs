@@ -819,7 +819,9 @@ fn component(hash: &mut Sha256, s: &str) -> R<()> {
 }
 fn prefix(op: &str, seed: &str, scope: &str, key: &str) -> R<Sha256> {
     let mut hash = Sha256::new();
-    hash.update(format!("edsl.machine.{op}@1\0"));
+    hash.update(b"edsl.machine.");
+    hash.update(op.as_bytes());
+    hash.update(b"@1\0");
     for part in [seed, scope, key] {
         component(&mut hash, part)?;
     }
@@ -869,10 +871,17 @@ pub fn draw(seed: &str, lo: i64, hi: i64, scope: &str, key: &str) -> R<i64> {
     // The rejected tail is shorter than 2^64, so only its low word can vary.
     // The width fits in u64. Each remainder therefore leaves 64 bits
     // free in u128 for the next big-endian word.
-    let tail = (0..4).fold(1u128, |r, _| (r << 64) % width);
+    let tail = if width.is_power_of_two() {
+        0
+    } else {
+        (0..4).fold(1u128, |r, _| (r << 64) % width)
+    };
     for i in 0..1_000_000u64 {
         let bytes = base.clone().chain_update(i.to_be_bytes()).finalize();
         let low_word = u64::from_be_bytes(bytes[24..].try_into().unwrap()) as u128;
+        if width.is_power_of_two() {
+            return Ok((low + (low_word & (width - 1)) as i128) as i64);
+        }
         if low_word >= (1u128 << 64) - tail && bytes[..24].iter().all(|b| *b == 255) {
             continue;
         }

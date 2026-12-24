@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from itertools import product
-import json
 
 from ..dsl import seeded_order
 from ..dsl_runtime import default_runtime
@@ -84,6 +84,43 @@ class SimulationResults:
 
     def to_json(self):
         return json.dumps(self.rows, allow_nan=False)
+
+
+@dataclass
+class SimulationColumns:
+    """Column-oriented output, directly consumable by EDSL Dataset."""
+
+    columns: dict[str, dict[str, list]]
+
+    @staticmethod
+    def _table(fields):
+        from edsl.dataset import Dataset
+
+        return Dataset([{name: values} for name, values in fields.items()])
+
+    @property
+    def runs(self):
+        return self._table(self.columns["runs"])
+
+    @property
+    def rounds(self):
+        return self._table(self.columns["rounds"])
+
+    @property
+    def events(self):
+        return self._table(self.columns["events"])
+
+    def to_results(self):
+        """Materialize ordinary row-oriented tables only when needed."""
+        return SimulationResults(
+            {
+                table: [
+                    dict(zip(fields, values))
+                    for values in zip(*fields.values(), strict=True)
+                ]
+                for table, fields in self.columns.items()
+            }
+        )
 
 
 class _Trial:

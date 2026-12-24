@@ -1,12 +1,12 @@
 """Model decisions stay at schedule boundaries in both simulation engines."""
 
-from dataclasses import replace
 import json
 import os
 import subprocess
+from dataclasses import replace
 
-from click.testing import CliRunner
 import pytest
+from click.testing import CliRunner
 
 from edsl import (
     Cache,
@@ -232,3 +232,14 @@ def test_compiled_ask_and_cross_backend_replay(example, tmp_path):
     reference.rows["decisions"].clear()
     with pytest.raises(ValueError, match="replay mismatch"):
         compiler.run(replay=reference)
+
+
+def test_ask_requires_serial_host():
+    compiled = scripted().compile()
+    with pytest.raises(ValueError, match="Ask"):
+        with compiled.worker():
+            pytest.fail("Started worker without host")
+    with pytest.raises(ValueError, match="Ask"):
+        compiled.run(workers=2)
+    with pytest.raises(ValueError, match="Ask"):
+        compiled.run(columns=True)
