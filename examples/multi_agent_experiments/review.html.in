@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Communication and policy · Paired experiments</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f6f2;color:#182c3c;font:16px/1.52 system-ui,sans-serif}
+main{max-width:1100px;margin:auto;padding:34px 28px 80px}
+header{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;border-top:4px solid #162e43;border-bottom:1px solid #bcc8cb;padding:13px 0;font:600 12px system-ui;letter-spacing:.11em;color:#136654}
+h1,h2{font:normal 40px/1.1 Georgia,serif;letter-spacing:-.025em;margin:32px 0 14px}
+h2{font-size:29px;margin:0}p{margin:10px 0}#note,.muted,small{color:#506271}nav{display:flex;flex-wrap:wrap;gap:6px;margin:25px 0 28px}
+button,select{cursor:pointer;font:inherit;border:1px solid #b2bdc0;color:inherit;background:white;border-radius:6px;padding:7px 13px}
+button[aria-pressed=true]{background:#162e43;color:white;border-color:#162e43}
+button:hover,select:hover{border-color:#136654}
+#question{font-size:19px;font-weight:600}section{border-top:1px solid #b9c6c9;padding:24px 0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+article{background:white;padding:16px 20px;border-radius:8px;border-top:3px solid #345f95;min-width:0}
+article+article{border-color:#007963}
+.cap{letter-spacing:.08em;text-transform:uppercase;font-size:13px;color:#345f95;font-weight:bold}
+article+article .cap{color:#007963}
+.big{font:36px Georgia,serif;margin:4px 0}
+.bar{display:flex;height:13px;border-radius:3px;overflow:hidden;margin:18px 0 8px}
+.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:12px}
+.toolbar h2{margin-right:auto}
+#stats{font-size:14px}#cards{margin:16px 0}
+select{max-width:100%}table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:7px 5px;border-bottom:1px solid #dae0e1}
+td:first-child,th:first-child{text-align:left}
+strong{font-weight:650}summary{cursor:pointer;color:#076552;font-weight:600}
+details{margin-top:16px}.scroll{overflow:auto}
+pre{background:#edf2f3;border-radius:4px;font:13px/1.45 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px}
+li{margin:9px 0;overflow-wrap:anywhere;font-size:14px}ol{padding-left:22px}li summary{font-weight:400;color:#334e64}
+.scores{margin:12px 0;border-top:1px solid #d0dbde}
+.scores tr td,.scores tr th{text-align:center;padding:9px 2px}
+.scores .shown{background:#e2f2ec;color:#125444;font-weight:600}
+.scores sup{margin-left:2px;font-size:10px}
+.scores+p,.scores~p{font-size:14px}
+li details{margin:0}.err{color:#ab3b1c}
+@media(max-width:675px){main{padding:18px 14px}h1{font-size:33px}.grid{grid-template-columns:1fr}article{padding:13px}button,select{font-size:14px}h2{font-size:25px}}
+</style></head><body><main>
+<header><span>EDSL &nbsp; / &nbsp; SHARED STATE</span><span id="meta"></span></header>
+<h1>How do the rules change group decisions?</h1>
+<p id="note"></p>
+<nav id="tabs" aria-label="Experiments"></nav>
+<section>
+<div id="question"></div><p class="muted" id="change"></p>
+<div class="grid" id="cards"></div>
+<div class="bar" id="bar" aria-hidden="true"></div><div id="stats"></div>
+<details><summary>All measures and paired differences</summary><div class="scroll"><table id="measures"></table></div>
+<p class="muted">Differences are treatment minus control. Each row includes pairs with both scores available. SE is the standard error of the paired differences.</p></details>
+</section>
+<section>
+<div class="toolbar"><h2>Inspect a matched pair</h2>
+<select id="filter" aria-label="Filter by outcome"><option value="all">All pairs</option><option value="changed">Primary score changed</option><option value="better">Treatment better</option><option value="worse">Control better</option></select>
+<select id="pair" aria-label="Pair number"></select></div>
+<div id="pairbody"><p class="muted" id="sequence"></p>
+<details><summary>State machine diff</summary><pre id="diff"></pre></details>
+<details><summary>Operator view of the private inputs</summary><pre id="case"></pre></details>
+<p class="muted">Expand a decision for the exact board view returned to that agent. The observer can inspect both policies and all ballots.</p>
+<div class="grid" id="logs"></div></div><p id="empty" hidden>No pairs match this filter.</p>
+</section>
+</main>
+<script>
+const [config,summary,cases]=__DATA__;
+const descriptions={
+ committee:["Committee","Can independent recommendations improve majority accuracy?","The open board shows earlier recommendations immediately. The sealed board releases all three together. Discussion follows, then private votes. Three different votes count as a failure."],
+ disclosure:["Score disclosure","Does first-round visibility help a committee pick the highest total?","Three agents each share one verified score per round. The open board displays the first round immediately. The sealed board reveals it after the third disclosure. Both then allow an open second round and private votes."],
+ forecast:["Forecasting","Does hiding the first estimates reduce squared error?","Initial estimates become visible one at a time or together. The group prediction is the mean of three private revisions."],
+ search:["Search","Do reservations improve the best value found in nine inspections?","The treatment makes claims visible within a batch and prevents duplicate claims. Both groups see results after the batch."],
+ allocation:["Allocation","Which rule directs the unit to a higher-value project?","One unit goes to the first applicant or the highest bidder. Ties favor the earlier applicant. The score is the winner’s private value."],
+ routing:["Routing","How much longer is the chosen path when sharing costs money?","A disclosure costs zero or one distance unit per edge. Excess distance excludes charges. Total cost includes them."]
+};
+const $=id=>document.getElementById(id);
+function add(parent,tag,text,cls){let e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;parent.append(e);return e}
+function opt(select,value,label){add(select,'option',label).value=value}
+const pretty=n=>n==null?'—':Number(n.toFixed(4)).toString();
+const label=k=>k.replaceAll('_',' ');
+const fmt=x=>JSON.stringify(x,null,2);
+let task,info,policies,values;
+$('meta').textContent=config.pairs+' PAIRS PER TASK   /   SEED '+config.seed;
+$('note').textContent=config.driver==='baseline'?'Deterministic baseline strategies. These results describe the programmed strategies only. Each pair shares one problem and agent order.':'Driver '+config.driver+' · '+(config.model||'default model')+' · Each pair shares one problem and agent order.';
+function compare(pair){
+ const [a,b]=policies.map(k=>pair[k].metrics[info.primary]);
+ return Math.sign(b-a)*(info.better==='higher'?1:-1);
+}
+function choose(t){
+ task=t;info=summary[t];policies=[info.control,info.treatment];values=cases[t];
+ for(let b of $('tabs').children)b.setAttribute('aria-pressed',b.dataset.task===t);
+ $('question').textContent=descriptions[t][1];$('change').textContent=descriptions[t][2];
+ $('cards').replaceChildren();$('measures').replaceChildren();
+ for(let [i,name] of policies.entries()){
+  const a=add($('cards'),'article'),v=info.metrics[info.primary][i?'treatment':'control'];
+  add(a,'div',(i?'Treatment · ':'Control · ')+name,'cap');
+  add(a,'div',info.primary==='correct_majority'?pretty(v*100)+'%':pretty(v),'big');
+  add(a,'small',label(info.primary)+' · '+info.better+' is better');
+ }
+ const s=values.map(compare),w=s.filter(x=>x>0).length,l=s.filter(x=>x<0).length,z=s.length-w-l;
+ $('bar').replaceChildren();
+ for(let [v,c] of [[l,'#345f95'],[z,'#ccd5d8'],[w,'#007963']]){let bar=add($('bar'),'div');bar.style.width=100*v/s.length+'%';bar.style.background=c}
+ $('stats').textContent=l+' favor control   ·   '+z+' equal   ·   '+w+' favor treatment';
+ let head=add($('measures'),'tr');for(let x of ['Measure','Pairs',...policies,'Difference','SE'])add(head,'th',x);
+ for(let [metric,m] of Object.entries(info.metrics)){let r=add($('measures'),'tr');add(r,'td',label(metric));for(let n of [m.pairs,m.control,m.treatment,m.delta,m.paired_se])add(r,'td',pretty(n))}
+ $('filter').value='all';filter();
+}
+function filter(){
+ $('pair').replaceChildren();
+ values.forEach((p,i)=>{const k=compare(p);if(({all:true,changed:k!==0,better:k>0,worse:k<0})[$('filter').value])opt($('pair'),i,'Pair '+String(i).padStart(4,'0'))});
+ inspect();
+}
+function scoreTable(a,log,problem){
+ const table=add(a,'table',null,'scores');
+ const head=add(table,'tr');
+ for(const h of ['Agent','A','B','C','D','Vote'])add(head,'th',h);
+ const accepted=log.events.filter(e=>!e.error).map(e=>({...JSON.parse(e.raw),agent:e.agent,phase:e.phase}));
+ for(const agent of problem.order){
+  const row=add(table,'tr'), actions=accepted.filter(x=>x.agent===agent);
+  add(row,'td',agent);
+  for(const c of 'ABCD'){
+   const rounds=actions.filter(x=>x.fact===c).map(x=>x.phase.slice(-1));
+   const cell=add(row,'td',rounds.length?problem.private[agent][c]:'—',rounds.length?'shown':'muted');
+   if(rounds.length)add(cell,'sup',rounds.join(','));
+  }
+  add(row,'th',actions.find(x=>x.phase==='vote').choice);
+ }
+ add(a,'small','Superscripts mark the round. A dash means the score stayed private.');
+ const t=log.metrics.totals;
+ add(a,'p','Actual totals  ·  '+Object.entries(t).map(([c,v])=>c+' '+v).join('  /  '),'muted');
+}
+function inspect(){
+ const p=values[$('pair').value];$('pairbody').hidden=!p;$('empty').hidden=!!p;if(!p)return;
+ $('diff').replaceChildren();
+ for(let line of p.diff.split('\n')){
+  const span=add($('diff'),'span',line+'\n');
+  if(line.startsWith('+'))span.style.color='#006456';
+  if(line.startsWith('-'))span.style.color='#a13619';
+ }
+ $('case').textContent=fmt(p.case);$('sequence').textContent='Agent order  '+p.case.order.join(' → ')+'    ·    Run order  '+p.order.join(' → ');
+ $('logs').replaceChildren();
+ for(let k of policies){
+  const log=p[k],a=add($('logs'),'article');
+  add(a,'div',k+' · '+label(info.primary)+' '+pretty(log.metrics[info.primary]),'cap');
+  if(info.primary==='correct_majority')add(a,'p','Majority '+(log.metrics.winner||'undecided')+'  ·  Optimal '+log.metrics.optimum);
+  if(task==='disclosure')scoreTable(a,log,p.case);
+  let list=add(a,'ol');
+  for(let e of log.events){
+   let item=add(add(list,'li'),'details');
+   add(item,'summary',e.agent+' · '+e.phase+(e.error?' · rejected':''),e.error?'err':'');
+   add(item,'pre',fmt(e.view));if(e.error)add(item,'div',e.error,'err');
+   add(list.lastChild,'span',e.raw);
+  }
+  let details=add(a,'details');add(details,'summary','Outcome measures');add(details,'pre',fmt(log.metrics))
+ }
+}
+for(let t of config.tasks){let b=add($('tabs'),'button',descriptions[t][0]);b.dataset.task=t;b.onclick=()=>choose(t)}
+$('pair').onchange=inspect;$('filter').onchange=filter;choose(config.tasks[0]);
+</script></body></html>
