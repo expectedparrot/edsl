@@ -827,6 +827,75 @@ fn prefix(op: &str, seed: &str, scope: &str, key: &str) -> R<Sha256> {
     }
     Ok(hash)
 }
+// Explicit simulation operators. The existing keyed SHA draws and
+// order-independent assignment protocol never enter this code.
+pub struct SplitMix(u64);
+impl SplitMix {
+    pub fn new(tag: u64, seed: &str, scope: &str, key: &str) -> Option<Self> {
+        let mut state = 14695981039346656037u64 ^ tag;
+        for part in [seed, scope, key] {
+            if part.is_empty() {
+                return None;
+            }
+            let len = u32::try_from(part.len()).ok()?.to_be_bytes();
+            for byte in len.iter().chain(part.as_bytes()) {
+                state = (state ^ u64::from(*byte)).wrapping_mul(1099511628211);
+            }
+        }
+        Some(Self(state))
+    }
+
+    fn below(&mut self, width: u64) -> Option<u64> {
+        for _ in 0..1_000_000 {
+            self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15);
+            let mut x = self.0;
+            x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+            x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
+            let product = (x ^ (x >> 31)) as u128 * width as u128;
+            let low = product as u64;
+            if low >= width || low >= width.wrapping_neg() % width {
+                return Some((product >> 64) as u64);
+            }
+        }
+        None
+    }
+
+    pub fn integer(&mut self, lo: i64, hi: i64) -> Option<i64> {
+        if hi <= lo {
+            return None;
+        }
+        Some(lo.wrapping_add(self.below(hi.wrapping_sub(lo) as u64)? as i64))
+    }
+
+    pub fn shuffle<T>(&mut self, items: &mut [T]) -> Option<()> {
+        for i in (1..items.len()).rev() {
+            let j = self.below((i + 1) as u64)? as usize;
+            items.swap(i, j);
+        }
+        Some(())
+    }
+}
+pub fn splitmix_integer(seed: V, lo: V, hi: V, opts: V) -> R<V> {
+    let mut rng = SplitMix::new(1, text(&seed)?, text(&opts["scope"])?, text(&opts["key"])?)
+        .ok_or("invalid random components")?;
+    Ok(V::from(
+        rng.integer(integer(&lo)?, integer(&hi)?)
+            .ok_or("invalid random bounds")?,
+    ))
+}
+pub fn splitmix_shuffle(mut items: V, opts: V) -> R<V> {
+    let mut rng = SplitMix::new(
+        2,
+        text(&opts["seed"])?,
+        text(&opts["scope"])?,
+        text(&opts["key"])?,
+    )
+    .ok_or("invalid random components")?;
+    rng.shuffle(items.as_array_mut().ok_or("expected sequence")?)
+        .ok_or("shuffle budget exhausted")?;
+    Ok(items)
+}
+
 pub fn permutation(items: &[&str], seed: &str, scope: &str, key: &str) -> R<Vec<usize>> {
     let base = prefix("seeded_order", seed, scope, key)?;
     let mut ranked = Vec::with_capacity(items.len());

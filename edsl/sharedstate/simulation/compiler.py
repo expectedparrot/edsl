@@ -222,7 +222,9 @@ class _Project(RustCompiler):
         (src / "plan.rs").write_text(self.plan_code, encoding="utf-8")
         (src / "main.rs").write_bytes((_ASSETS / "simulation.rs").read_bytes())
         with (src / "lib.rs").open("a") as f:
-            f.write("\npub use runtime::{seeded_order,permutation,draw,round_ratio};\n")
+            f.write(
+                "\npub use runtime::{seeded_order,permutation,draw,round_ratio,SplitMix};\n"
+            )
         return root
 
     def _cache_path(self, target, cache_dir):

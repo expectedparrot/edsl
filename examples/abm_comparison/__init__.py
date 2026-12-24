@@ -16,8 +16,11 @@ from edsl.sharedstate import (
     expr,
     field,
     fold,
+    let,
     local,
     put,
+    splitmix_integer,
+    splitmix_shuffle,
     when,
 )
 from edsl.sharedstate import (
@@ -25,18 +28,44 @@ from edsl.sharedstate import (
 )
 from examples.mesa_models.common import (
     bind,
-    chance,
-    draw,
     each,
     ids,
     neighbors,
-    pick,
     select,
-    shuffled,
     text,
     world,
 )
 from examples.mesa_models.continuous import wrap
+
+
+class _Draws:
+    """Choose a portable protocol when constructing the plan, before serialization."""
+
+    def __init__(self, protocol):
+        from edsl.sharedstate import seeded_integer, seeded_order
+
+        if protocol not in ("sha256", "splitmix64"):
+            raise ValueError("Unknown random protocol")
+        self.integer, self.shuffle = (
+            (splitmix_integer, splitmix_shuffle)
+            if protocol == "splitmix64"
+            else (seeded_integer, seeded_order)
+        )
+        self.key = current_value("key", "initial")
+        self.seed = current_value("seed", "0")
+
+    def draw(self, label, high=2**32):
+        return self.integer(self.seed, 0, high, scope=label, key=self.key)
+
+    def pick(self, values, label):
+        options = local("options")
+        return let("options", values, options.at(self.draw(label, options.length())))
+
+    def chance(self, label, p):
+        return self.draw(label) / 2**32 < p
+
+    def shuffled(self, values, label):
+        return self.shuffle(values, seed=self.seed, scope=label, key=self.key)
 
 
 def _sweep(commands, view):
@@ -65,8 +94,9 @@ def _number(site):
     return constant("numbers").indexed_get(site)
 
 
-def schelling(large=False, *, settings=None):
+def schelling(large=False, *, settings=None, protocol="sha256"):
     """Residents evaluate the live grid. Each move swaps with one vacancy."""
+    rng = _Draws(protocol)
     side, n, r, minimum = settings or ((100, 8000, 2, 8) if large else (40, 1000, 1, 3))
     empty = side**2 - n
     i = arg("id")
@@ -83,12 +113,12 @@ def schelling(large=False, *, settings=None):
         field("board").indexed_get(neighbor, 0) == me.get("group"),
     )
     happy = bind(matches.length() >= constant("threshold"), base=_number(pos))
-    slot = text(draw("vacancy", empty))
+    slot = text(rng.draw("vacancy", empty))
     dest = field("empty").indexed_get(slot)
     stay = field("happy")
     commands = {
         "shuffle": Command(
-            {}, (assign("layout", shuffled(constant("sites"), "placement")),)
+            {}, (assign("layout", rng.shuffled(constant("sites"), "placement")),)
         ),
         "place": Command(
             inputs,
@@ -142,24 +172,25 @@ def schelling(large=False, *, settings=None):
         extra_views=dict(
             ids=constant("ids"),
             slots=constant("slots"),
-            order=shuffled(constant("ids"), "turn"),
+            order=rng.shuffled(constant("ids"), "turn"),
         ),
     )
     return replace(plan, history=False)
 
 
-def flocking(large=False, *, settings=None):
+def flocking(large=False, *, settings=None, protocol="sha256"):
     """Periodic displacements and Euclidean vision, with a fresh flock per seed."""
+    rng = _Draws(protocol)
     size, n, vision = settings or ((150, 400, 15.0) if large else (100, 200, 5.0))
     birds = field("birds")
     key = arg("id")
     me = local("me")
     other = local("other")
-    angle = draw("angle", 2**53) * (tau / 2**53)
+    angle = rng.draw("angle", 2**53) * (tau / 2**53)
     initial = dict(
         id=field("next_id"),
-        x=draw("x", 2**53) * (size / 2**53),
-        y=draw("y", 2**53) * (size / 2**53),
+        x=rng.draw("x", 2**53) * (size / 2**53),
+        y=rng.draw("y", 2**53) * (size / 2**53),
         dx=expr("cos", angle),
         dy=expr("sin", angle),
         speed=1.0,
@@ -256,13 +287,16 @@ def flocking(large=False, *, settings=None):
         1,
         setup=[_sweep("spawn", "ids")],
         constants=dict(ids=ids(n)),
-        extra_views=dict(ids=constant("ids"), order=shuffled(constant("ids"), "turn")),
+        extra_views=dict(
+            ids=constant("ids"), order=rng.shuffled(constant("ids"), "turn")
+        ),
     )
     return replace(plan, history=False)
 
 
-def wolf_sheep(large=False, *, settings=None):
+def wolf_sheep(large=False, *, settings=None, protocol="sha256"):
     """Separate species rosters. The phase order is sheep, wolves, then regrowth."""
+    rng = _Draws(protocol)
     side, ns, nw, delay, ps, pw = settings or (
         (100, 1000, 500, 10, 0.4, 0.2) if large else (25, 60, 40, 20, 0.2, 0.1)
     )
@@ -276,7 +310,9 @@ def wolf_sheep(large=False, *, settings=None):
             inputs,
             (
                 put(
-                    "ready", i, choose(chance("ripe", 0.5), 1, draw("delay", delay) + 2)
+                    "ready",
+                    i,
+                    choose(rng.chance("ripe", 0.5), 1, rng.draw("delay", delay) + 2),
                 ),
             ),
         )
@@ -295,7 +331,7 @@ def wolf_sheep(large=False, *, settings=None):
         constants[names] = ids(count)
         views[names] = constant(names)
         group = field(kind)
-        first = text(draw("site", side**2))
+        first = text(rng.draw("site", side**2))
 
         def animal(number, site, energy):
             x = expr("floor", _number(site) / side)
@@ -314,7 +350,9 @@ def wolf_sheep(large=False, *, settings=None):
 
         spawn = [
             put(
-                kind, child, animal(counter, first, draw("energy", int(2 * gain)) + 1.0)
+                kind,
+                child,
+                animal(counter, first, rng.draw("energy", int(2 * gain)) + 1.0),
             ),
             assign("next_id", counter + 1),
         ]
@@ -329,11 +367,11 @@ def wolf_sheep(large=False, *, settings=None):
             victim = ""
             fed = ready.indexed_get(dest) <= tick
         else:
-            victim = choose(at(dest).length() > 0, pick(at(dest), "prey"), "")
+            victim = choose(at(dest).length() > 0, rng.pick(at(dest), "prey"), "")
             fed = local("victim") != ""
         energy = local("energy")
         alive = energy >= (1.0 if grazer else 0.0)
-        birth = alive & chance("birth", me.get("prob"))
+        birth = alive & rng.chance("birth", me.get("prob"))
         decision = bind(
             dict(
                 site=dest,
@@ -343,7 +381,7 @@ def wolf_sheep(large=False, *, settings=None):
                 victim=local("victim"),
                 energy=choose(birth, energy / 2, energy),
             ),
-            site=text(_number(old) + pick(_offsets(old), "walk")),
+            site=text(_number(old) + rng.pick(_offsets(old), "walk")),
             victim=victim,
             energy=me.get("energy") - 1.0 + choose(fed, me.get("gain"), 0.0),
         )
@@ -386,7 +424,7 @@ def wolf_sheep(large=False, *, settings=None):
                 ]
             )
         commands["settle_" + kind] = Command(inputs, tuple(effects))
-        views[kind + "_order"] = shuffled(
+        views[kind + "_order"] = rng.shuffled(
             each(group.values(), "a", text(local("a").get("id"))), kind
         )
         schedule.append(_sweep(["move_" + kind, "settle_" + kind], kind + "_order"))

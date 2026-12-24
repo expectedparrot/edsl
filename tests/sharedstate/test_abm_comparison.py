@@ -33,8 +33,11 @@ def compare(actual, expected):
 
 
 @pytest.mark.parametrize("builder,settings", CASES)
-def test_typed_histories(builder, settings):
-    plan = replace(builder(settings=settings), history=True, max_rounds=4)
+@pytest.mark.parametrize("protocol", ["sha256", "splitmix64"])
+def test_typed_histories(builder, settings, protocol):
+    plan = replace(
+        builder(settings=settings, protocol=protocol), history=True, max_rounds=4
+    )
     restored = Simulation.from_json(plan.to_json())
     compiled = restored.compile(optimize=True)
     assert compiled.is_typed

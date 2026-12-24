@@ -24,6 +24,8 @@ ARITIES = {
     **MATH_ARITIES,
     "seeded_integer": 3,
     "seeded_order": 1,
+    "splitmix_integer": 3,
+    "splitmix_shuffle": 1,
     "decimal_units": 1,
     "round_ratio": 2,
 }
@@ -38,6 +40,8 @@ def validate_options(op, options):
     required = {
         "seeded_integer": {"scope", "key"},
         "seeded_order": {"seed", "scope", "key"},
+        "splitmix_integer": {"scope", "key"},
+        "splitmix_shuffle": {"seed", "scope", "key"},
         "decimal_units": {"places", "rounding"},
         "round_ratio": {"rounding"},
     }[op]
@@ -73,6 +77,35 @@ def _digest(prefix, suffix):
     # Charge every attempt, including rejected samples, to the shared budget.
     _active_budget.get().charge(1 + (len(prefix) + len(suffix) + 63) // 64)
     return hashlib.sha256(prefix + suffix).digest()
+
+
+# SplitMix64 is a reproducible simulation PRNG. Keep its domain separate
+# from the SHA-based, order-independent protocol used for assignments.
+_MASK = (1 << 64) - 1
+
+
+def _splitmix_start(tag, seed, scope, key):
+    state = 14695981039346656037 ^ tag
+    for part in (seed, scope, key):
+        encoded = _text(part)
+        _active_budget.get().charge(len(encoded))
+        for byte in encoded:
+            state = ((state ^ byte) * 1099511628211) & _MASK
+    return state
+
+
+def _splitmix_below(state, width):
+    # Multiply-high range reduction with rejection of the incomplete tail.
+    for _ in range(1_000_000):
+        _active_budget.get().charge()
+        state = (state + 0x9E3779B97F4A7C15) & _MASK
+        x = state
+        x = ((x ^ (x >> 30)) * 0xBF58476D1CE4E5B9) & _MASK
+        x = ((x ^ (x >> 27)) * 0x94D049BB133111EB) & _MASK
+        product = (x ^ (x >> 31)) * width
+        if product & _MASK >= (1 << 64) % width:
+            return state, product >> 64
+    raise ValueError("SplitMix64 draw budget exhausted")
 
 
 def _round(numerator, denominator, mode):
@@ -119,6 +152,27 @@ def evaluate(op, args, options):
         except (OverflowError, ValueError) as exc:
             raise ValueError(f"Invalid {op} input or non-finite result") from exc
     budget = _active_budget.get()
+    if op == "splitmix_integer":
+        seed, low, high = args
+        if (
+            type(low) is not int
+            or type(high) is not int
+            or not -(2**63) <= low < high < 2**63
+        ):
+            raise ValueError(
+                "splitmix_integer requires signed 64-bit integer low < high"
+            )
+        start = _splitmix_start(1, seed, options["scope"], options["key"])
+        return low + _splitmix_below(start, high - low)[1]
+    if op == "splitmix_shuffle":
+        if not isinstance(args[0], (list, tuple)):
+            raise ValueError("splitmix_shuffle requires a sequence")
+        state = _splitmix_start(2, options["seed"], options["scope"], options["key"])
+        items = list(args[0])
+        for n in range(len(items), 1, -1):
+            state, j = _splitmix_below(state, n)
+            items[n - 1], items[j] = items[j], items[n - 1]
+        return items
     if op == "seeded_integer":
         seed, low, high = args
         if type(low) is not int or type(high) is not int or high <= low:

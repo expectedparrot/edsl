@@ -267,6 +267,16 @@ def seeded_order(items: Any, *, seed: Any, scope: Any, key: Any) -> Expr:
     return expr("seeded_order", items, seed=seed, scope=scope, key=key)
 
 
+def splitmix_integer(seed: Any, low: Any, high: Any, *, scope: Any, key: Any) -> Expr:
+    """Reproducible SplitMix64 simulation draw on [low, high)."""
+    return expr("splitmix_integer", seed, low, high, scope=scope, key=key)
+
+
+def splitmix_shuffle(items: Any, *, seed: Any, scope: Any, key: Any) -> Expr:
+    """Shuffle a sequence using SplitMix64. Input order matters and duplicates are allowed."""
+    return expr("splitmix_shuffle", items, seed=seed, scope=scope, key=key)
+
+
 def decimal_units(value: Any, *, places: int, rounding: str) -> Expr:
     """Convert exact decimal text to integer units with explicit rounding."""
     return expr("decimal_units", value, places=places, rounding=rounding)

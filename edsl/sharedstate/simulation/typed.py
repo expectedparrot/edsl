@@ -127,7 +127,7 @@ class Lower:
     def expr(self, x, env):
         if (
             isinstance(x, Expr)
-            and x.op in ("let", "seeded_integer", "fold")
+            and x.op in ("let", "seeded_integer", "splitmix_integer", "fold")
             and "cache" in env
         ):
             entry = env["cache"].get(repr(x))
@@ -416,6 +416,22 @@ class Lower:
                 + '",'
                 + ",".join(y.code for y in args)
                 + "))",
+            )
+        if op in ("splitmix_integer", "splitmix_shuffle"):
+            scope, key = emit(kw["scope"]), emit(kw["key"])
+            need(scope.ty == key.ty == TEXT)
+            if op == "splitmix_shuffle":
+                seed = emit(kw["seed"])
+                need(seed.ty == TEXT)
+                element(t)
+                return Value(
+                    t,
+                    f"{{let mut items={v.own()}; edsl_machine::SplitMix::new(2,&({seed.code}),&({scope.code}),&({key.code}))?.shuffle(&mut items)?; items}}",
+                )
+            need(t == TEXT and args[1].ty == args[2].ty == INT)
+            return Value(
+                INT,
+                f"edsl_machine::SplitMix::new(1,&{left},&({scope.code}),&({key.code}))?.integer({args[1].code},{args[2].code})?",
             )
         if op in ("seeded_order", "seeded_integer"):
             scope, key = emit(kw["scope"]), emit(kw["key"])
@@ -758,7 +774,12 @@ class Lower:
             }.get(x.op, [])
             bound = {kw[k] for k in names}
             free.update(visit(kw) - bound)
-            if not free and x.op in ("let", "seeded_integer", "fold"):
+            if not free and x.op in (
+                "let",
+                "seeded_integer",
+                "splitmix_integer",
+                "fold",
+            ):
                 key = repr(x)
                 counts[key] = counts.get(key, 0) + 1
             return free

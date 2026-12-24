@@ -12,6 +12,8 @@ EXPRESSION_OPERATORS = {
     *MATH_ARITIES,
     "seeded_integer",
     "seeded_order",
+    "splitmix_integer",
+    "splitmix_shuffle",
     "decimal_units",
     "round_ratio",
     "let",

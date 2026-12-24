@@ -24,7 +24,18 @@ timer includes reading embedded constants, randomized placement, stepping
 and recording final state. Python plan construction, compilation, executable
 startup, JSON export and validation are outside the timer.
 
-## Local comparison
+To test the same rules with the opt-in simulation random stream, run
+
+```sh
+python -m examples.abm_comparison --protocol splitmix64 --out artifacts/abm_comparison/splitmix64
+```
+
+This uses keyed SplitMix64 draws and positional Fisher–Yates shuffles. The
+new expressions appear in each saved plan. The trial seeds and workload
+sizes stay fixed, but the resulting trajectories can differ. The default
+`--protocol sha256` keeps the original plans reproducible.
+
+## Original local comparison
 
 Median milliseconds per simulation over 100 runs on the same Apple Silicon
 host. Lower is faster. These are local measurements. Some benchmark processes

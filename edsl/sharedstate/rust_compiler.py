@@ -52,7 +52,7 @@ _EXPRESSIONS = (
     | set(
         """
     indexed_get ref record type reduce equals not_equals and or if not let fold iterate map_items
-    filter_items map_sequence concat minimum seeded_integer seeded_order decimal_units
+    filter_items map_sequence concat minimum seeded_integer seeded_order splitmix_integer splitmix_shuffle decimal_units
     round_ratio map_of neural_network
 """.split()
     )
@@ -287,7 +287,14 @@ class _Emitter:
             return f"V::Bool(compare(&{a[0]}, &{a[1]})?.{_COMPARE[op]}())"
         if op in ("minimum", "concat", "map_of"):
             return f"{op}(vec![{', '.join(a)}])?"
-        if op in ("seeded_order", "seeded_integer", "decimal_units", "round_ratio"):
+        if op in (
+            "seeded_order",
+            "seeded_integer",
+            "splitmix_integer",
+            "splitmix_shuffle",
+            "decimal_units",
+            "round_ratio",
+        ):
             a.append(emit(kw))
         elif op not in _SIMPLE:
             raise ValueError(f"Unsupported Rust operator {op!r}")

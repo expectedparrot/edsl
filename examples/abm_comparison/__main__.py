@@ -64,11 +64,11 @@ def validate(name, large, row):
                     raise ValueError("Invalid animal identity, position or energy")
 
 
-def measure(name, large, seeds, out):
+def measure(name, large, seeds, out, protocol):
     case = name + ("-large" if large else "-small")
     folder = out / case
     folder.mkdir(exist_ok=True, parents=True)
-    plan = MODELS[name](large)
+    plan = MODELS[name](large, protocol=protocol)
     encoded = plan.to_json()
     (folder / "plan.json").write_text(encoded)
     compiler = Simulation.from_json(encoded).compile(optimize=True)
@@ -122,6 +122,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=Path("artifacts/abm_comparison"))
     parser.add_argument("--runs", type=int, default=100)
+    parser.add_argument(
+        "--protocol", choices=["sha256", "splitmix64"], default="sha256"
+    )
     args = parser.parse_args()
     if not 1 <= args.runs <= 10000:
         parser.error("Choose 1 to 10000 trials")
@@ -129,7 +132,7 @@ def main():
     rows = []
     for name in MODELS:
         for large in (False, True):
-            row = measure(name, large, seeds, args.out)
+            row = measure(name, large, seeds, args.out, args.protocol)
             rows.append(row)
             print(json.dumps(row), flush=True)
     with (args.out / "medians.csv").open("w", newline="") as f:

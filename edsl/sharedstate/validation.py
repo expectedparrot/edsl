@@ -346,16 +346,23 @@ class _References:
             k: self.expression(v, f"{path}.kwargs[{k!r}]", locals_, inputs)
             for k, v in value.kwargs.items()
         }
-        if op in {"seeded_integer", "seeded_order"}:
+        if op in {
+            "seeded_integer",
+            "seeded_order",
+            "splitmix_integer",
+            "splitmix_shuffle",
+        }:
             for option in ("scope", "key"):
                 self.expect(kwargs[option], {"text"}, path, op)
-            if op == "seeded_integer":
+            if op in {"seeded_integer", "splitmix_integer"}:
                 self.expect(args[0], {"text"}, path, op)
                 for shape in args[1:]:
                     self.expect(shape, {"integer"}, path, op)
                 return StateType.integer()
             self.expect(kwargs["seed"], {"text"}, path, op)
             self.expect(args[0], {"sequence", "rank"}, path, op)
+            if op == "splitmix_shuffle":
+                return args[0]
             if _kind(args[0]) == "sequence":
                 self.expect(args[0].kwargs["item"], {"text"}, path, op)
             return StateType.sequence(StateType.text())

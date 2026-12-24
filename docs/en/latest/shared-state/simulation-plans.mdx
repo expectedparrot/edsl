@@ -377,6 +377,32 @@ The standalone flags are `--workers N` and `--columns`. Use `--seed N` to
 override the base seed for one invocation. Plans with `Ask` use
 the Python host and serial row output via `compiled.run()`.
 
+### Choosing a random protocol
+
+For high-volume Monte Carlo work you can request SplitMix64 draws directly
+in a machine definition. These are ordinary serialized expressions. The
+Python interpreter and both Rust backends support the same draws.
+
+```python
+from edsl.sharedstate import constant, current_value, splitmix_integer, splitmix_shuffle
+
+seed = current_value("seed", "0")
+key = current_value("key", "initial")
+die = splitmix_integer(seed, 1, 7, scope="roll", key=key)
+order = splitmix_shuffle(constant("ids"), seed=seed, scope="turn", key=key)
+```
+
+The lower integer bound is inclusive and the upper bound is exclusive. Both
+must fit in a signed 64-bit integer. All three text components must be
+nonempty. Reusing the same scope and key under a seed gives the same draw.
+Give independent decisions different scopes. The shuffle uses Fisher–Yates
+on a copy of the supplied sequence, including repeated elements.
+
+This option changes the random stream. Use it for simulations, never for
+security or unpredictable allocation. Keep `seeded_order` for stable priority
+independent of input order. Existing `seeded_integer` and `seeded_order`
+expressions retain their original protocol.
+
 ### How the compiler selects an index
 
 Consider a command that looks up the people assigned to a particular team.
