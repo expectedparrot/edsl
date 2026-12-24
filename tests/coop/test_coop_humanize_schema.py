@@ -1875,3 +1875,27 @@ def test_describe_assistant_page_permissions_and_stale_override_names():
     assert all(
         "assistant" not in p for p in describe_humanize_layout(survey, schema)["pages"]
     )
+
+
+def test_request_response_requires_optional():
+    survey = Survey(
+        [QuestionNumerical(question_name="amount", question_text="How much?")]
+    )
+
+    def validate(settings):
+        validate_humanize_schema(survey, {"questions": {"amount": settings}})
+
+    validate({"optional": True, "request_response": True})
+    for settings in (
+        {"request_response": True},
+        {"optional": False, "request_response": True},
+    ):
+        with pytest.raises(HumanizeSchemaValidationError):
+            validate(settings)
+
+
+def test_request_response_is_on_every_type_with_optional():
+    models = set(QUESTION_TYPE_TO_HUMANIZE_CLASS.values())
+    with_optional = {m for m in models if "optional" in m.model_fields}
+    assert with_optional
+    assert with_optional == {m for m in models if "request_response" in m.model_fields}
