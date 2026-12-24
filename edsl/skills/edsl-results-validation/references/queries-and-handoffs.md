@@ -26,6 +26,6 @@ ep results export signed.ep --ref COMMIT --field answer.rating Rating --output s
 
 Long exports use each interview's recorded question type when available. Follow the recorded-prompt command in `ep inspect results.ep --ref COMMIT` for the prompt shown on that revision.
 
-Lists and dictionaries export as JSON within CSV cells. An empty list differs from a blank cell. In SQL, checkbox and ranked-choice arrays have zero-based positions. Matrix objects use row labels. To retain selected-but-unrated items, expand selections and left join ratings within each response.
+Lists and dictionaries export as JSON within CSV cells. An empty list differs from a blank cell. In SQL, checkbox and ranked-choice arrays have zero-based positions. Matrix objects use the values in `question_items` as keys, even when `item_labels` shows different wording. To retain selected-but-unrated items, expand selections and left join ratings within each response.
 
 For rates and costs, repeat `--report-column FIELD HEADING` to choose columns and labels. Use `--count-by HEADER` with the final output name for counts of exported rows. With SQL exports, `--preview-rows 5` returns `data.preview.rows` and `truncated` alongside the full CSV. To treat ASCII whitespace-only replies as empty in SQLite use `trim([answer.comment], char(9,10,11,12,13,32))`.

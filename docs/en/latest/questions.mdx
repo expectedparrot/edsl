@@ -207,6 +207,17 @@ The answer is keyed by row, for example `{"speed": "2", "care": "1"}`.
 
 Give every row or column a label. Column labels cannot be blank. Labels can repeat and can contain templates. Keys must be text and cannot contain templates. If the rows of a `matrix` or the columns of a `checkbox_matrix` come from an earlier answer, label every key that could be shown.
 
+`column_labels` and `option_labels` both add wording to the columns, but suit different cases:
+
+| | `option_labels` | `column_labels` |
+| --- | --- | --- |
+| Column heading | The option with the label beside it, such as `5` and "Excellent" | The label in place of the option |
+| Columns to label | Any of them | All of them |
+| Options | Text or numbers | Text only |
+| Use it for | Anchoring points on a numeric scale | Showing wording that differs from the saved answer, such as a translation |
+
+If the wording itself can be the saved answer, use it in `question_options` and leave out both settings.
+
 Use `cell_labels` when each row needs its own wording. Name each cell by its row key and then its column key. Use an empty string to leave a cell without text:
 
 ```python

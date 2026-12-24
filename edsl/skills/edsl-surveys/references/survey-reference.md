@@ -226,6 +226,56 @@ row order is recorded with the result under
 what each respondent saw. Randomization changes presentation order, not answer
 keys. Decide it before fielding and preview pinned positions.
 
+#### Matrix labels
+
+Use labels when the displayed wording should differ from the saved value, such
+as long statements, translated wording or a description in each cell. Answers,
+rules and piping keep using the keys in `question_items` and `question_options`.
+
+```python
+q = QuestionMatrix(
+    question_name="service",
+    question_text="Rate our service.",
+    question_items=["speed", "care"],
+    question_options=["1", "2"],
+    item_labels={"speed": "Speed of service", "care": "Care taken"},
+    column_labels={"1": "Poor", "2": "Good"},
+    cell_labels={
+        "speed": {"1": "Slow", "2": "Fast"},
+        "care": {"1": "Careless", "2": "Careful"},
+    },
+)
+```
+
+The answer is still `{"speed": "2", "care": "1"}`.
+
+- Labeled rows and columns must be text, so use `"1"` rather than `1`. For numeric
+  options use `option_labels`.
+- `item_labels` and `column_labels` need a label for every row or column. Column
+  labels cannot be blank.
+- `cell_labels` maps each row to its columns. It needs fixed rows and columns.
+  Use `""` for a cell without text.
+- Use `column_labels` or `option_labels`, not both. `option_labels` adds text
+  beside the option, can label only some options and allows numbers, as in
+  `{1: "Poor", 5: "Excellent"}`. `column_labels` replaces the option shown. If
+  the wording itself can be the saved answer, use it as the option and skip
+  both.
+- When rows are piped from an earlier answer, label every row that could appear.
+  Only the labels for the rows shown are used.
+- Labels can contain templates such as `{{ scenario.shop }}`.
+
+From the CLI, pass each setting as JSON:
+
+```bash
+ep surveys create --question-type matrix --question-name service \
+  --question-text "Rate our service." \
+  --question-item speed --question-item care \
+  --option 1 --option 2 \
+  --param 'item_labels={"speed":"Speed of service","care":"Care taken"}' \
+  --param 'column_labels={"1":"Poor","2":"Good"}' \
+  --output service.ep
+```
+
 ### QuestionCheckboxMatrix
 
 Use a checkbox matrix when each row can have zero or more selected options. The
@@ -249,6 +299,10 @@ q = QuestionCheckboxMatrix(
 A response has the form `{"answer": {"Monday": ["Exercise", "Reading"],
 "Tuesday": [], "Wednesday": ["Cooking"]}}`. Rows are required and selections
 must be declared options unless `permissive=True`.
+
+`randomize_items`, `items_to_pin`, `item_labels` and `column_labels` work as they
+do for [`QuestionMatrix`](#matrix-labels). `cell_labels` is for `QuestionMatrix`
+only.
 
 ### QuestionSideBySide
 

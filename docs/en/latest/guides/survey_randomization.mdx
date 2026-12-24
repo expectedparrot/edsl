@@ -9,7 +9,7 @@ Suppose you are testing a grocery delivery service. Showing shoppers the deliver
 | --- | --- | --- |
 | Order of all choices, perhaps with “Other” fixed | `Survey(..., questions_to_randomize=..., options_to_pin=...)` | `question_options.<name>` beside `answer.<name>` |
 | Which choices appear in one question | `QuestionMultipleChoice(..., option_sample_size=k)` | `randomization.option_orders` |
-| Order of rows in a rating grid | `QuestionMatrix(..., randomize_items=True)` | `randomization.matrix_row_orders` |
+| Order of rows in a rating grid | `QuestionMatrix(..., randomize_items=True)` or `QuestionCheckboxMatrix(..., randomize_items=True)` | `randomization.matrix_row_orders` |
 | Whether a scale runs low-to-high or high-to-low | `survey.randomize_scale_direction(...)` | `randomization.scale_directions` and `randomization.option_orders` |
 | Which questions each respondent gets | `survey.sample_questions(...)` | `randomization.sampled_questions` and `randomization.unselected_questions` |
 | Order of questions everyone reaching a section should answer | `survey.randomize_question_order(...)` | `randomization.planned_question_order` and actual exposure |
