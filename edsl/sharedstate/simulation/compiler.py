@@ -223,7 +223,7 @@ class _Project(RustCompiler):
         (src / "main.rs").write_bytes((_ASSETS / "simulation.rs").read_bytes())
         with (src / "lib.rs").open("a") as f:
             f.write(
-                "\npub use runtime::{seeded_order,permutation,draw,round_ratio,SplitMix};\n"
+                "\npub use runtime::{seeded_order,permutation,draw,round_ratio,SplitMix,in_radius};\n"
             )
         return root
 

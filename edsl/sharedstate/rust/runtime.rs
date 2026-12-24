@@ -1051,3 +1051,47 @@ pub fn decimal_units(v: V, opts: V) -> R<V> {
         &opts,
     )
 }
+
+// Rescale near the limits of binary64 to avoid comparing two infinities
+// or treating a tiny nonzero displacement as an exact match.
+#[inline]
+pub fn in_radius(dx: f64, dy: f64, r: f64) -> bool {
+    let limit = r * r;
+    if limit.is_normal() {
+        dx * dx + dy * dy <= limit
+    } else if r == 0. {
+        dx == 0. && dy == 0.
+    } else {
+        let (u, v) = (dx / r, dy / r);
+        u * u + v * v <= 1.
+    }
+}
+
+pub fn within_radius(table: V, x: V, y: V, r: V, opts: V) -> R<V> {
+    let (w, h) = (number(&opts["width"])?, number(&opts["height"])?);
+    let (xf, yf) = (text(&opts["x_field"])?, text(&opts["y_field"])?);
+    let periodic = boolean(&opts["periodic"])?;
+    let coord = |v: &V, extent: f64| -> R<f64> {
+        let n = number(v)?;
+        ensure(
+            n >= 0. && n < extent,
+            "within_radius coordinate outside domain",
+        )?;
+        Ok(n)
+    };
+    let (x, y, r) = (coord(&x, w)?, coord(&y, h)?, number(&r)?);
+    ensure(r >= 0., "within_radius requires nonnegative radius")?;
+    let mut result = vec![];
+    for row in map(&table)?.values() {
+        let mut dx = (coord(&row[xf], w)? - x).abs();
+        let mut dy = (coord(&row[yf], h)? - y).abs();
+        if periodic {
+            dx = dx.min(w - dx);
+            dy = dy.min(h - dy);
+        }
+        if in_radius(dx, dy, r) {
+            result.push(row.clone());
+        }
+    }
+    Ok(V::Array(result))
+}

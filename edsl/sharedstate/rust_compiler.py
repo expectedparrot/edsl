@@ -52,7 +52,7 @@ _EXPRESSIONS = (
     | set(
         """
     indexed_get ref record type reduce equals not_equals and or if not let fold iterate map_items
-    filter_items map_sequence concat minimum seeded_integer seeded_order splitmix_integer splitmix_shuffle decimal_units
+    filter_items map_sequence concat minimum seeded_integer seeded_order splitmix_integer splitmix_shuffle within_radius decimal_units
     round_ratio map_of neural_network
 """.split()
     )
@@ -292,6 +292,7 @@ class _Emitter:
             "seeded_integer",
             "splitmix_integer",
             "splitmix_shuffle",
+            "within_radius",
             "decimal_units",
             "round_ratio",
         ):

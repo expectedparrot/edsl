@@ -83,10 +83,10 @@ impl<T> Dict<T> {
         self.position(key).is_some()
     }
 
-    fn insert(&mut self, key: Text, value: T) {
+    fn insert(&mut self, key: Text, value: T) -> usize {
         if let Some(pos) = self.position(&key) {
             self.entries[pos] = Some((key, value));
-            return;
+            return pos;
         }
         let pos = self.entries.len();
         if let Some(i) = key.ordinal() {
@@ -99,6 +99,7 @@ impl<T> Dict<T> {
             self.named.insert(key.clone(), pos);
         }
         self.entries.push(Some((key, value)));
+        pos
     }
     fn shift_remove(&mut self, key: &Text) {
         let Some(pos) = self.position(key) else {
@@ -317,5 +318,122 @@ impl GroupIndex {
         let next = self.groups.entry(new.clone()).or_default();
         let at = next.partition_point(|v| self.rank[v] < pos);
         next.insert(at, id.clone());
+    }
+}
+// A uniform grid over a bounded 2D domain. Cell masks use stable storage
+// positions, so visiting set bits preserves the map's insertion order even
+// when a record crosses a boundary. Only used for maps without deletions.
+#[derive(Default)]
+struct SpatialCell {
+    bits: Vec<u64>,
+}
+
+struct SpatialIndex {
+    width: f64,
+    height: f64,
+    periodic: bool,
+    cells: Vec<SpatialCell>,
+    points: Vec<(f64, f64)>,
+}
+
+impl SpatialIndex {
+    const N: usize = 16;
+    fn new(width: f64, height: f64, periodic: bool) -> Self {
+        Self {
+            width,
+            height,
+            periodic,
+            points: vec![],
+            cells: (0..Self::N * Self::N)
+                .map(|_| SpatialCell::default())
+                .collect(),
+        }
+    }
+    #[inline]
+    fn cell(pos: f64, extent: f64) -> usize {
+        ((pos / extent * Self::N as f64) as usize).min(Self::N - 1)
+    }
+    fn valid(&self, x: f64, y: f64) -> bool {
+        x >= 0. && y >= 0. && x < self.width && y < self.height
+    }
+    fn update(&mut self, i: usize, x: f64, y: f64) -> Option<()> {
+        if !self.valid(x, y) {
+            return None;
+        }
+        let bucket = Self::cell(x, self.width) * Self::N + Self::cell(y, self.height);
+        let bit = 1u64 << (i % 64);
+        let w = i / 64;
+        if i == self.points.len() {
+            self.points.push((x, y));
+        } else {
+            let (ox, oy) = std::mem::replace(self.points.get_mut(i)?, (x, y));
+            let old = Self::cell(ox, self.width) * Self::N + Self::cell(oy, self.height);
+            if old == bucket {
+                return Some(());
+            }
+            self.cells[old].bits[w] &= !bit;
+        }
+        let bits = &mut self.cells[bucket].bits;
+        if bits.len() <= w {
+            bits.resize(w + 1, 0);
+        }
+        bits[w] |= bit;
+        Some(())
+    }
+
+    // Include edge cells on both sides of an exact boundary. A wide query
+    // visits each cell at most once, even on a torus.
+    fn span(&self, pos: f64, extent: f64, r: f64) -> std::ops::Range<usize> {
+        let center = Self::cell(pos, extent);
+        let reach = ((r / extent * Self::N as f64) as usize).min(Self::N) + 1;
+        if self.periodic {
+            if reach * 2 + 1 >= Self::N {
+                return 0..Self::N;
+            }
+            let start = center + Self::N - reach;
+            start..start + reach * 2 + 1
+        } else {
+            center.saturating_sub(reach)..(center + reach + 1).min(Self::N)
+        }
+    }
+
+    fn query(&self, x: f64, y: f64, r: f64) -> Option<impl Iterator<Item = usize> + '_> {
+        if !self.valid(x, y) || !(r >= 0.) {
+            return None;
+        }
+        let mut mask = vec![0u64; self.points.len().div_ceil(64)];
+        let ys = self.span(y, self.height, r);
+        for a in self.span(x, self.width, r) {
+            for b in ys.clone() {
+                let cell = &self.cells[(a % Self::N) * Self::N + b % Self::N];
+                for (word, bits) in mask.iter_mut().zip(&cell.bits) {
+                    *word |= *bits;
+                }
+            }
+        }
+        Some(
+            mask.into_iter()
+                .enumerate()
+                .flat_map(|(w, mut bits)| {
+                    std::iter::from_fn(move || {
+                        if bits == 0 {
+                            return None;
+                        }
+                        let i = bits.trailing_zeros() as usize;
+                        bits &= bits - 1;
+                        Some(w * 64 + i)
+                    })
+                })
+                .filter(move |&i| {
+                    let (u, v) = self.points[i];
+                    let mut dx = (u - x).abs();
+                    let mut dy = (v - y).abs();
+                    if self.periodic {
+                        dx = dx.min(self.width - dx);
+                        dy = dy.min(self.height - dy);
+                    }
+                    edsl_machine::in_radius(dx, dy, r)
+                }),
+        )
     }
 }

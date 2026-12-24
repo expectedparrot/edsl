@@ -377,6 +377,34 @@ The standalone flags are `--workers N` and `--columns`. Use `--seed N` to
 override the base seed for one invocation. Plans with `Ask` use
 the Python host and serial row output via `compiled.run()`.
 
+### Finding nearby records
+
+Use `within_radius` to query a map of points. For example, on a periodic
+100 by 100 grid a point at (99, 0) is one unit from (0, 0).
+
+```python
+from edsl.sharedstate import field, within_radius
+
+neighbors = within_radius(
+    field("positions"), 0, 0, 5, width=100, height=100, periodic=True
+)
+```
+
+The result contains records in map insertion order, including points exactly
+on the circle and at the center. Filter by ID to exclude the caller. By
+default the coordinates are `x` and `y`. Set `x_field` and `y_field` for other
+names. Dimensions, field names and the periodic flag are literals. The center
+and nonnegative radius can be expressions. Each coordinate must be at least
+zero and strictly below the corresponding dimension. The default bounded
+domain uses ordinary Euclidean distance. A periodic domain uses the shortest
+displacement on each axis.
+
+For a single machine instance whose map changes only through `put`, the
+typed compiler can maintain a spatial index. A move updates the index before
+the next command. A `fold` can read matching records directly in the same
+order as a full scan. The index is internal to the executable and the saved
+plan contains only the query and the data.
+
 ### Choosing a random protocol
 
 For high-volume Monte Carlo work you can request SplitMix64 draws directly

@@ -512,7 +512,11 @@ class _References:
                     allow_extra=args[0].kwargs["allow_extra"],
                 )
             return StateType.map()
-        if op == "values":
+        if op == "within_radius":
+            self.expect(args[0], {"map", "record"}, path, op)
+            for shape in args[1:]:
+                self.expect(shape, {"integer", "number"}, path, op)
+        if op in ("values", "within_radius"):
             if _kind(args[0]) == "record":
                 return StateType.sequence(_join(list(args[0].kwargs["fields"].values())))
             return (

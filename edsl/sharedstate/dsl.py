@@ -272,6 +272,21 @@ def splitmix_integer(seed: Any, low: Any, high: Any, *, scope: Any, key: Any) ->
     return expr("splitmix_integer", seed, low, high, scope=scope, key=key)
 
 
+def within_radius(
+    table: Any, x: Any, y: Any, radius: Any, *, width: float, height: float,
+    periodic: bool = False, x_field: str = "x", y_field: str = "y",
+) -> Expr:
+    """Records in insertion order at distance <= radius, including the center.
+
+    Coordinates lie in [0, width) × [0, height). Periodic domains use the
+    shortest displacement along each axis. Domain and field names are literals.
+    """
+    return expr(
+        "within_radius", table, x, y, radius, width=width, height=height,
+        periodic=periodic, x_field=x_field, y_field=y_field,
+    )
+
+
 def splitmix_shuffle(items: Any, *, seed: Any, scope: Any, key: Any) -> Expr:
     """Shuffle a sequence using SplitMix64. Input order matters and duplicates are allowed."""
     return expr("splitmix_shuffle", items, seed=seed, scope=scope, key=key)

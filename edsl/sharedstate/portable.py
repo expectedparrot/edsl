@@ -7,6 +7,7 @@ These do not replace the separately versioned legacy market algorithms.
 import hashlib
 import math
 import re
+import sys
 
 from .resources import BoundedCollection, _active_budget
 
@@ -26,6 +27,7 @@ ARITIES = {
     "seeded_order": 1,
     "splitmix_integer": 3,
     "splitmix_shuffle": 1,
+    "within_radius": 4,
     "decimal_units": 1,
     "round_ratio": 2,
 }
@@ -42,11 +44,23 @@ def validate_options(op, options):
         "seeded_order": {"seed", "scope", "key"},
         "splitmix_integer": {"scope", "key"},
         "splitmix_shuffle": {"seed", "scope", "key"},
+        "within_radius": {"width", "height", "periodic", "x_field", "y_field"},
         "decimal_units": {"places", "rounding"},
         "round_ratio": {"rounding"},
     }[op]
     if set(options) != required:
         raise ValueError(f"{op} requires exactly options {sorted(required)}")
+    if op == "within_radius":
+        for name in ("width", "height"):
+            n = options[name]
+            if type(n) not in (float, int) or not 0 < n <= sys.float_info.max:
+                raise ValueError(f"within_radius requires positive finite {name}")
+        if type(options["periodic"]) is not bool or not all(
+            isinstance(options[k], str) and options[k] for k in ("x_field", "y_field")
+        ):
+            raise ValueError(
+                "within_radius requires literal field names and periodic flag"
+            )
     if "rounding" in required and (
         not isinstance(options["rounding"], str) or options["rounding"] not in ROUNDING
     ):
@@ -152,6 +166,45 @@ def evaluate(op, args, options):
         except (OverflowError, ValueError) as exc:
             raise ValueError(f"Invalid {op} input or non-finite result") from exc
     budget = _active_budget.get()
+    if op == "within_radius":
+        table, x, y, r = args
+        width, height = float(options["width"]), float(options["height"])
+
+        def coord(n, extent):
+            if type(n) not in (float, int) or not 0 <= float(n) < extent:
+                raise ValueError("within_radius coordinate outside domain")
+            return float(n)
+
+        x, y = coord(x, width), coord(y, height)
+        if (
+            not isinstance(table, dict)
+            or type(r) not in (float, int)
+            or not 0 <= r <= sys.float_info.max
+        ):
+            raise ValueError(
+                "within_radius requires a map and nonnegative finite radius"
+            )
+        r = float(r)
+        limit = r * r
+        result = BoundedCollection()
+        for row in table.values():
+            budget.charge(1)
+            if not isinstance(row, dict):
+                raise ValueError("within_radius expects records")
+            dx = abs(coord(row.get(options["x_field"]), width) - x)
+            dy = abs(coord(row.get(options["y_field"]), height) - y)
+            if options["periodic"]:
+                dx, dy = min(dx, width - dx), min(dy, height - dy)
+            if r == 0:
+                matches = dx == dy == 0
+            elif sys.float_info.min <= limit <= sys.float_info.max:
+                matches = dx * dx + dy * dy <= limit
+            else:
+                u, v = dx / r, dy / r
+                matches = u * u + v * v <= 1
+            if matches:
+                result.append(row)
+        return result.value
     if op == "splitmix_integer":
         seed, low, high = args
         if (

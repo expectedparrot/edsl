@@ -14,6 +14,7 @@ EXPRESSION_OPERATORS = {
     "seeded_order",
     "splitmix_integer",
     "splitmix_shuffle",
+    "within_radius",
     "decimal_units",
     "round_ratio",
     "let",

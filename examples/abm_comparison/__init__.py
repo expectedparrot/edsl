@@ -22,6 +22,7 @@ from edsl.sharedstate import (
     splitmix_integer,
     splitmix_shuffle,
     when,
+    within_radius,
 )
 from edsl.sharedstate import (
     StateType as T,
@@ -215,9 +216,7 @@ def flocking(large=False, *, settings=None, protocol="sha256"):
     x, y = local("x"), local("y")
     d2 = x * x + y * y
     close = d2 < me.get("separation") * me.get("separation")
-    visible = (other.get("id") != me.get("id")) & (
-        d2 <= me.get("vision") * me.get("vision")
-    )
+    visible = other.get("id") != me.get("id")
     contribution = bind(
         choose(
             visible,
@@ -236,7 +235,15 @@ def flocking(large=False, *, settings=None, protocol="sha256"):
         y=heading("y"),
     )
     totals = fold(
-        birds.values(),
+        within_radius(
+            birds,
+            me.get("x"),
+            me.get("y"),
+            me.get("vision"),
+            width=size,
+            height=size,
+            periodic=True,
+        ),
         dict(n=0, x=0.0, y=0.0, sx=0.0, sy=0.0, dx=0.0, dy=0.0),
         item="other",
         accumulator="acc",

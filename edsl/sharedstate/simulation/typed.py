@@ -345,17 +345,24 @@ class Lower:
                 return Value(t, f"({col.code}).iter().try_fold(0{t}, |acc,val| {acc})?")
             need(a[0] == "max")
             return Value(t, f"({col.code}).iter().copied().reduce({t}::max)?")
+        if op == "within_radius":
+            ty, iterator = self.nearby(x, env)
+            return Value(("vec", ty), f"{{{iterator}.cloned().collect::<Vec<_>>()}}")
         if op == "fold":
             # Fold a map's live values by reference in stable insertion order.
-            if isinstance(a[0], Expr) and a[0].op == "values" and a[1] is not None:
+            source = a[0].op if isinstance(a[0], Expr) and a[1] is not None else None
+            if source == "within_radius":
+                item_type, iterator = self.nearby(a[0], env)
+            elif source == "values":
                 table = emit(a[0].args[0])
-                seq = Value(("vec", element(table.ty, "map")), table.code)
+                item_type = element(table.ty, "map")
                 iterator = f"({table.code}).values()"
             else:
                 seq = emit(a[0])
+                item_type = element(seq.ty)
                 iterator = f"({seq.code}).iter()"
             acc, var = self.fresh(), self.fresh()
-            item = Value(element(seq.ty), f"(*{var})")
+            item = Value(item_type, f"(*{var})")
             if a[1] is None:
                 need(kw.get("accumulator_type") is None)
                 # A null-initialized fold can select the first maximal item.
@@ -555,6 +562,36 @@ class Lower:
         sign = {"add": "+", "subtract": "-", "multiply": "*", "divide": "/"}[op]
         return Value(FLOAT, f"finite({v.number()} {sign} {w.number()})?")
 
+    @staticmethod
+    def domain(node):
+        kw = node.kwargs
+        return (
+            float(kw["width"]),
+            float(kw["height"]),
+            kw["periodic"],
+            kw["x_field"],
+            kw["y_field"],
+        )
+
+    def nearby(self, node, env):
+        table = self.expr(node.args[0], env)
+        field = _reference(node.args[0], "state")
+        index = self.spatial.get((env["name"], field), {}).get(self.domain(node))
+        need(index is not None)
+        coords = ",".join(self.expr(a, env).number() for a in node.args[1:])
+        pos = self.fresh()
+        # The only mutation allowed on an indexed map is put. Every bit
+        # therefore identifies an occupied slot for the life of the index.
+        iterator = f"{index}.query({coords})?.map(|{pos}| &{table.code}.entries[{pos}].as_ref().unwrap().1)"
+        return element(table.ty, "map"), iterator
+
+    def spatial_updates(self, name, field, pos):
+        code = ""
+        for (_, _, _, xf, yf), index in self.spatial.get((name, field), {}).items():
+            row = Value(element(self.fields[name][field], "map"), "row")
+            code += f"{index}.update({pos},{row.field(xf).number()},{row.field(yf).number()})?;"
+        return code
+
     def prepare_indexes(self, name, initial):
         """Index stable ordered rosters by group, including discrete spatial cells."""
         if self.plan.size(name) != 1:
@@ -564,7 +601,18 @@ class Lower:
             effect for cmd in machine.commands.values() for effect in cmd.effects
         ]
         replaced = {effect.target for effect in effects if effect.op != "put"}
-        for node in walk(effects):
+        for node in walk([effects, machine.view]):
+            if isinstance(node, Expr) and node.op == "within_radius":
+                field = _reference(node.args[0], "state")
+                if field in initial and field not in replaced:
+                    domain = self.domain(node)
+                    # Avoid pruning candidates when squared distances can
+                    # underflow or overflow across entire cells.
+                    if all(1e-140 <= d <= 1e140 for d in domain[:2]):
+                        self.spatial.setdefault((name, field), {}).setdefault(
+                            domain, self.fresh()
+                        )
+                continue
             if not isinstance(node, Expr) or node.op != "filter_items":
                 continue
             key = _reference(node.args[0], "constant")
@@ -851,7 +899,11 @@ class Lower:
                     f"{index}.update(&{dest},&{b}.0,&{b}.1);"
                     for index in self.indexes.get((name, k), {}).values()
                 )
-                write = maintain + f"{dest}.insert({b}.0,{b}.1);"
+                insert = f"{dest}.insert({b}.0,{b}.1);"
+                if (name, k) in self.spatial:
+                    updates = self.spatial_updates(name, k, "pos")
+                    insert = f"{{let pos={insert} let row=&{dest}.entries[pos].as_ref()?.1; {updates}}}"
+                write = maintain + insert
             elif op == "append":
                 unify(element(ty), args[0].ty)
                 write = f"{dest}.push({b}.0);"
@@ -966,7 +1018,7 @@ class Lower:
             self.init.append(
                 f"let {var}:{t}=serde_json::from_value(params[{_quote(k)}].clone()).ok()?;"
             )
-        self.indexes, self.filters = {}, {}
+        self.indexes, self.filters, self.spatial = {}, {}, {}
         initial = {}
         for n, name in enumerate(plan.machines):
             machine = plan.machine(name)
@@ -1026,6 +1078,16 @@ class Lower:
             )
             self.init.append(
                 f"let mut p{n}=vec![State{n}{{ {','.join(values)} }};{plan.size(name)}];"
+            )
+        for (name, field), domains in self.spatial.items():
+            state = self.state(name, "0")[field]
+            for (w, h, periodic, _, _), index in domains.items():
+                self.init.append(
+                    f"let mut {index}=SpatialIndex::new({w}f64,{h}f64,{str(periodic).lower()});"
+                )
+            updates = self.spatial_updates(name, field, "pos")
+            self.init.append(
+                f"for (pos,row) in {state.code}.values().enumerate() {{ {updates} }}"
             )
         for (name, field), indexes in self.indexes.items():
             state = self.state(name, "0")[field]
