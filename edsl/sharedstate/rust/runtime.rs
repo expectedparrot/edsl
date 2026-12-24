@@ -829,22 +829,56 @@ fn prefix(op: &str, seed: &str, scope: &str, key: &str) -> R<Sha256> {
 }
 // Explicit simulation operators. The existing keyed SHA draws and
 // order-independent assignment protocol never enter this code.
+#[derive(Clone, Copy)]
 pub struct SplitMix(u64);
 impl SplitMix {
-    pub fn new(tag: u64, seed: &str, scope: &str, key: &str) -> Option<Self> {
-        let mut state = 14695981039346656037u64 ^ tag;
-        for part in [seed, scope, key] {
-            if part.is_empty() {
-                return None;
-            }
-            let len = u32::try_from(part.len()).ok()?.to_be_bytes();
-            for byte in len.iter().chain(part.as_bytes()) {
-                state = (state ^ u64::from(*byte)).wrapping_mul(1099511628211);
-            }
+    #[inline]
+    fn feed(mut self, bytes: &[u8]) -> Self {
+        for &byte in bytes {
+            self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(1099511628211);
         }
-        Some(Self(state))
+        self
     }
-
+    fn component(self, value: &str) -> Option<Self> {
+        if value.is_empty() {
+            return None;
+        }
+        Some(
+            self.feed(&u32::try_from(value.len()).ok()?.to_be_bytes())
+                .feed(value.as_bytes()),
+        )
+    }
+    pub fn prefix(tag: u64, seed: &str, scope: &str) -> Option<Self> {
+        Self(14695981039346656037u64 ^ tag)
+            .component(seed)?
+            .component(scope)
+    }
+    pub fn new(tag: u64, seed: &str, scope: &str, key: &str) -> Option<Self> {
+        Self::prefix(tag, seed, scope)?.component(key)
+    }
+    // Feed the standard "round:step:machine:index" key without allocating
+    // or revalidating its UTF-8 on every draw.
+    #[inline]
+    pub fn for_step(self, round: i64, step: u64, machine: &str, index: usize) -> Option<Self> {
+        let (mut a, mut b, mut c) = (
+            itoa::Buffer::new(),
+            itoa::Buffer::new(),
+            itoa::Buffer::new(),
+        );
+        let (r, s, i) = (a.format(round), b.format(step), c.format(index));
+        let length = u32::try_from(r.len() + s.len() + machine.len() + i.len() + 3).ok()?;
+        Some(
+            self.feed(&length.to_be_bytes())
+                .feed(r.as_bytes())
+                .feed(b":")
+                .feed(s.as_bytes())
+                .feed(b":")
+                .feed(machine.as_bytes())
+                .feed(b":")
+                .feed(i.as_bytes()),
+        )
+    }
+    #[inline]
     fn below(&mut self, width: u64) -> Option<u64> {
         for _ in 0..1_000_000 {
             self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15);
@@ -860,6 +894,7 @@ impl SplitMix {
         None
     }
 
+    #[inline]
     pub fn integer(&mut self, lo: i64, hi: i64) -> Option<i64> {
         if hi <= lo {
             return None;

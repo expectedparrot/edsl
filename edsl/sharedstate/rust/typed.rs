@@ -27,23 +27,25 @@ impl<T> Default for Dict<T> {
 impl Text {
     #[inline]
     fn ordinal(&self) -> Option<usize> {
-        let Self::Short(b, n @ 1..=7) = self else {
-            return None;
-        };
-        if *n > 1 && b[0] == b'0' {
-            return None;
+        match self {
+            Self::Short(_, _, id) if *id < INDEX_LIMIT as u32 => Some(*id as usize),
+            _ => None,
+        }
+    }
+    fn parse_ordinal(bytes: &[u8]) -> u32 {
+        if bytes.is_empty() || bytes.len() > 7 || (bytes.len() > 1 && bytes[0] == b'0') {
+            return u32::MAX;
         }
         let mut i = 0;
-        for &c in &b[..*n as usize] {
-            let d = c.wrapping_sub(b'0');
+        for &b in bytes {
+            let d = b.wrapping_sub(b'0');
             if d > 9 {
-                return None;
+                return u32::MAX;
             }
-            i = i * 10 + d as usize;
+            i = i * 10 + d as u32;
         }
-        (i < INDEX_LIMIT).then_some(i)
+        i
     }
-
     fn integer(n: i64) -> Self {
         Self::from(itoa::Buffer::new().format(n))
     }
@@ -166,7 +168,7 @@ fn half_even(a: i64, b: i64) -> Option<i64> {
 // allocating in an inner loop. Longer strings share immutable storage.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Text {
-    Short([u8; 15], u8),
+    Short([u8; 15], u8, u32),
     Long(std::sync::Arc<str>),
 }
 impl From<&str> for Text {
@@ -176,13 +178,13 @@ impl From<&str> for Text {
         }
         let mut bytes = [0; 15];
         bytes[..s.len()].copy_from_slice(s.as_bytes());
-        Self::Short(bytes, s.len() as u8)
+        Self::Short(bytes, s.len() as u8, Self::parse_ordinal(s.as_bytes()))
     }
 }
 impl Text {
     fn as_str(&self) -> &str {
         match self {
-            Self::Short(b, n) => std::str::from_utf8(&b[..*n as usize]).unwrap(),
+            Self::Short(b, n, _) => std::str::from_utf8(&b[..*n as usize]).unwrap(),
             Self::Long(s) => s,
         }
     }
@@ -200,11 +202,12 @@ impl std::fmt::Display for Text {
 }
 impl std::fmt::Write for Text {
     fn write_str(&mut self, s: &str) -> std::fmt::Result {
-        if let Self::Short(b, n) = self {
+        if let Self::Short(b, n, id) = self {
             let start = *n as usize;
             if start + s.len() <= b.len() {
                 b[start..start + s.len()].copy_from_slice(s.as_bytes());
                 *n += s.len() as u8;
+                *id = Self::parse_ordinal(&b[..*n as usize]);
                 return Ok(());
             }
         }

@@ -93,6 +93,7 @@ class Lower:
         self.init = []
         self.params = {}
         self.projections = []
+        self.streams = {}
 
     def fresh(self):
         self.serial += 1
@@ -264,6 +265,16 @@ class Lower:
             ):
                 pos = env["ordinals"][key.code]
                 get = f"at_key(&({obj.code}), {pos}, &({key.code}))"
+            if (
+                "reads" in env
+                and _reference(a[0], "state") is not None
+                and _reference(a[1], "input") is not None
+            ):
+                # The lookup cannot fail until the Option is consumed. Hoist it
+                # even through loops and conditions, retaining lazy misses.
+                if get not in env["reads"]:
+                    env["reads"][get] = self.fresh()
+                get = env["reads"][get]
             if a[2] is None:
                 return Value(ty, f"(*{get}?)")
             default = emit(a[2])
@@ -420,19 +431,35 @@ class Lower:
         if op in ("splitmix_integer", "splitmix_shuffle"):
             scope, key = emit(kw["scope"]), emit(kw["key"])
             need(scope.ty == key.ty == TEXT)
-            if op == "splitmix_shuffle":
-                seed = emit(kw["seed"])
-                need(seed.ty == TEXT)
+            shuffle = op == "splitmix_shuffle"
+            seed_ref = kw["seed"] if shuffle else a[0]
+            seed = emit(seed_ref) if shuffle else v
+            need(resolve(seed.ty) == TEXT)
+            tag = 2 if shuffle else 1
+            if (
+                _reference(seed_ref, "current") == "seed"
+                and type(kw["scope"]) is str
+                and _reference(kw["key"], "current") == "key"
+            ):
+                # The scope and base seed are invariant throughout the trial.
+                label = kw["scope"]
+                if (tag, label) not in self.streams:
+                    var = self.fresh()
+                    self.streams[tag, label] = var
+                    self.init.append(
+                        f"let {var}=edsl_machine::SplitMix::prefix({tag},&seed,{_quote(label)});"
+                    )
+                stream = self.streams[tag, label]
+                rng = f'{stream}?.for_step(round,step,{_quote(env["name"])},{env["index"]})?'
+            else:
+                rng = f"edsl_machine::SplitMix::new({tag},&({seed.code}),&({scope.code}),&({key.code}))?"
+            if shuffle:
                 element(t)
                 return Value(
-                    t,
-                    f"{{let mut items={v.own()}; edsl_machine::SplitMix::new(2,&({seed.code}),&({scope.code}),&({key.code}))?.shuffle(&mut items)?; items}}",
+                    t, f"{{let mut items={v.own()}; {rng}.shuffle(&mut items)?; items}}"
                 )
-            need(t == TEXT and args[1].ty == args[2].ty == INT)
-            return Value(
-                INT,
-                f"edsl_machine::SplitMix::new(1,&{left},&({scope.code}),&({key.code}))?.integer({args[1].code},{args[2].code})?",
-            )
+            need(args[1].ty == args[2].ty == INT)
+            return Value(INT, f"{rng}.integer({args[1].code},{args[2].code})?")
         if op in ("seeded_order", "seeded_integer"):
             scope, key = emit(kw["scope"]), emit(kw["key"])
             need(scope.ty == key.ty == TEXT)
@@ -752,6 +779,7 @@ class Lower:
         cmd = self.plan.machine(name).commands[key]
         need(cmd.require is None and inputs.keys() == cmd.inputs.keys())
         env = self.context(name, "i")
+        env["reads"] = {}
         counts = {}
 
         def visit(x):
@@ -864,7 +892,8 @@ class Lower:
             for entries in env["cache"].values()
             for n, v in entries
         ]
-        return "\n".join(cached + pre + post)
+        reads = [f"let {var}={lookup};" for lookup, var in env["reads"].items()]
+        return "\n".join(cached + reads + pre + post)
 
     def schedule(self, steps):
         code = []
