@@ -481,6 +481,11 @@ ep surveys response-schema market.ep
 ep results export market-results.ep --column answer.housing_market --output drawings.json
 ```
 
+For a web survey, the Humanize setting `drawing_size` limits the plot's width to 256, 384
+or 576 CSS pixels for `small`, `medium` or `large` (the default). It shrinks on narrow screens.
+`show_background_text` shows "Draw here" on an empty plot that has no `initial_lines`.
+Neither changes the recorded coordinates.
+
 For free drawing, omit `lines`. Dots are allowed. Each stroke can specify `style`
 (`solid`, `dashed`, `dotted` or `dash-dot`), `color` (six-digit hex with a leading
 `#`) and `width` (above 0 through 20). Defaults are solid black at width 2.

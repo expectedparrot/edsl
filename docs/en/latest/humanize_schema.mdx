@@ -259,6 +259,14 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
   Only the filename is checked, not the file's contents, so a renamed file is accepted.
 </ParamField>
 
+<ParamField path="drawing_size" type="string" default="large">
+  **Drawing only** (`drawing`). The widest the plot can be: `"small"` (256 CSS pixels), `"medium"` (384) or `"large"` (576). The plot shrinks to fit narrower screens. The recorded coordinates don't change with size.
+</ParamField>
+
+<ParamField path="show_background_text" type="boolean" default={false}>
+  **Drawing only** (`drawing`). Shows "Draw here" on an empty plot. The hint disappears when the respondent starts drawing, comes back if they clear the drawing, and is never part of the answer. It isn't shown on a plot with `initial_lines`.
+</ParamField>
+
 <ParamField path="initial_distribution" type="dict" default={{"type": "uniform"}}>
   **Distribution only** (`distribution`). What the chart shows before the respondent touches it. Respondents answer a distribution question by painting probability across its outcomes or bins; the percentages always add up to 100%.
 
