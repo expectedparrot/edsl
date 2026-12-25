@@ -152,6 +152,14 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
   Note: `optional` currently has no effect for `interview` and `rank`.
 </ParamField>
 
+<ParamField path="request_response" type="boolean" default={false}>
+  Whether to ask the respondent before they leave an optional question unanswered. Requires `optional` to be `true`. For example: `{"questions": {"rating": {"optional": True, "request_response": True}}}`.
+
+  When the respondent clicks **Next**, a dialog lets them return to the question or continue without answering. It appears once per click, even if several questions on the page are unanswered. A partly completed answer, such as a matrix with rows left blank, counts as unanswered. An answer of zero does not.
+
+  **Supported question types:** the same as `optional`. It has no effect for `interview` and `rank`.
+</ParamField>
+
 <ParamField path="time_limit" type="dict" required={false}>
   A limit on how long the respondent may spend answering the question. Omit or set to `null` for no limit.
 

@@ -2,10 +2,10 @@
 
 Rows:
 {% for item in question_items %}
-- {{ item }}
+- {{ item }}{% if item_labels is defined and item_labels %}: {{ item_labels.get(item, item) }}{% endif %}
 {% endfor %}
 
 Options (select all that apply):
 {% for option in question_options %}
-- {{ option }}{% if option in option_labels %}: {{ option_labels[option] }}{% endif %}
+- {{ option }}{% if column_labels is defined and column_labels %}: {{ column_labels.get(option, option) }}{% elif option in option_labels %}: {{ option_labels[option] }}{% endif %}
 {% endfor %}

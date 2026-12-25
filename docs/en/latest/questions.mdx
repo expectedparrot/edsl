@@ -133,7 +133,7 @@ Most types share `question_name` and `question_text`. The table lists additional
 | `multiple_choice` | `question_options`: allowed choices. | One choice. |
 | `yes_no` | Built-in Yes/No options. | One of the built-in choices. |
 | `checkbox` | `question_options`; optional `min_selections` and `max_selections`. | A list of choices within the bounds. |
-| `checkbox_matrix` | `question_items`, `question_options`; optional per-row `min_selections` and `max_selections`. | A mapping from each row to its list of selected choices. |
+| `checkbox_matrix` | `question_items`, `question_options`; optional per-row `min_selections` and `max_selections`, `item_labels`, and `column_labels`. | A mapping from each row to its list of selected choices. |
 | `top_k` | `question_options`; set `min_selections` and `max_selections` to the same positive count. | A list with exactly that many choices. |
 | `linear_scale` | `question_options`: consecutive integers; optional `option_labels`. | One scale value. |
 | `likert_five` | Built-in five-point agreement scale. | One agreement label. |
@@ -145,7 +145,7 @@ Most types share `question_name` and `question_text`. The table lists additional
 | `list` | Optional `max_list_items`. | A list of open-ended items. |
 | `extract` | `answer_template`: keys and example values. | A dictionary with the requested fields. |
 | `dict` | `answer_keys`, with optional `value_types` and `value_descriptions`. | A dictionary with named, typed values. |
-| `matrix` | `question_items`, `question_options`, and optional `option_labels`. | A mapping from each item to a rating. |
+| `matrix` | `question_items`, `question_options`, and optional `option_labels`, `item_labels`, `column_labels`, and `cell_labels`. | A mapping from each item to a rating. |
 | `side_by_side` | `question_items`, and `question_columns`: each column's `key`, `label`, `kind`, and `options` or `fields`. | A mapping from each row to its cells, by column key. |
 | `distribution` | `question_options` and optional `tolerance`. | A probability for each option, summing to one within the tolerance. |
 
@@ -174,6 +174,66 @@ q = QuestionCheckboxMatrix(
 ```
 
 The answer maps each row label to a list, for example `{"Monday": ["Exercise", "Reading"], "Tuesday": [], "Wednesday": ["Cooking"]}`. The bounds apply independently to every row. By default, every declared row must be present and all selections must be declared options.
+
+Set `randomize_items=True` on a `matrix` or `checkbox_matrix` to shuffle its rows for each interview, and list any rows that should stay in place in `items_to_pin`.
+
+### Matrix labels
+
+Labels let a matrix show one text and store another. Answers, rules, and piping use the keys in `question_items` and `question_options`:
+
+```python
+from edsl import QuestionMatrix
+
+q = QuestionMatrix(
+    question_name="service",
+    question_text="Rate each part of your visit",
+    question_items=["speed", "care"],
+    item_labels={
+        "speed": "How fast was {{ scenario.shop }}?",
+        "care": "How careful was it?",
+    },
+    question_options=["1", "2"],
+    column_labels={"1": "Poor", "2": "Good"},
+)
+```
+
+The answer is keyed by row, for example `{"speed": "2", "care": "1"}`.
+
+| Setting | Shows | Question types |
+| --- | --- | --- |
+| `item_labels` | Text for each row key. | `matrix`, `checkbox_matrix` |
+| `column_labels` | Text for each column key, in place of the option. Cannot be combined with `option_labels`, which adds text beside the option. | `matrix`, `checkbox_matrix` |
+| `cell_labels` | Text inside each cell. | `matrix` |
+
+Give every row or column a label. Column labels cannot be blank. Labels can repeat and can contain templates. Keys must be text and cannot contain templates. If the rows of a `matrix` or the columns of a `checkbox_matrix` come from an earlier answer, label every key that could be shown.
+
+`column_labels` and `option_labels` both add wording to the columns, but suit different cases:
+
+| | `option_labels` | `column_labels` |
+| --- | --- | --- |
+| Column heading | The option with the label beside it, such as `5` and "Excellent" | The label in place of the option |
+| Columns to label | Any of them | All of them |
+| Options | Text or numbers | Text only |
+| Use it for | Anchoring points on a numeric scale | Showing wording that differs from the saved answer, such as a translation |
+
+If the wording itself can be the saved answer, use it in `question_options` and leave out both settings.
+
+Use `cell_labels` when each row needs its own wording. Name each cell by its row key and then its column key. Use an empty string to leave a cell without text:
+
+```python
+q = QuestionMatrix(
+    question_name="service",
+    question_text="Rate each part of your visit",
+    question_items=["speed", "care"],
+    question_options=["1", "2"],
+    cell_labels={
+        "speed": {"1": "Slow", "2": "Fast"},
+        "care": {"1": "Careless", "2": "Careful"},
+    },
+)
+```
+
+`cell_labels` needs fixed rows and columns. A matrix with any of these labels continues online in a paper survey and cannot be exported to offline HTML.
 
 Use `side_by_side` when each column of a table asks something different about the same rows:
 

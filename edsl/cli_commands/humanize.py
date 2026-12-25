@@ -2534,6 +2534,11 @@ def register(humanize: click.Group) -> None:
                 back_button=back_button,
                 no_back_past_questions=no_back_past_questions,
             )
+            # The server merges this into the stored settings, so a stored
+            # request_response has to be turned off, not left out.
+            for entry in (schema.get("questions") or {}).values():
+                if isinstance(entry, dict) and entry.get("optional") is False:
+                    entry.setdefault("request_response", False)
             if survey is not None and validate_schema:
                 _validate_humanize_schema(survey, _schema_for_local_validation(schema), survey_path)
 
@@ -3794,7 +3799,10 @@ def register(humanize: click.Group) -> None:
         for question_name in _expand_question_names(optional_questions, survey):
             _question_entry(questions, question_name)["optional"] = True
         for question_name in _expand_question_names(required_questions, survey):
-            _question_entry(questions, question_name)["optional"] = False
+            entry = _question_entry(questions, question_name)
+            entry["optional"] = False
+            # Only valid on an optional question
+            entry.pop("request_response", None)
 
         for question_name, format_type in _parse_key_value_specs(format_specs, "--format"):
             if format_type not in {"radio", "dropdown", "input"}:
@@ -4367,14 +4375,19 @@ def register(humanize: click.Group) -> None:
         fragment the server merges into the stored logo. Validating it here
         would reject it for the source and alt that the stored logo already
         supplies, so it is left out of the copy.
+
+        Likewise, request_response without optional relies on the stored question
+        being optional. The copy assumes it is; the server checks the merged result.
         """
-        branding = (schema.get("survey") or {}).get("branding") or {}
+        partial = json.loads(json.dumps(schema))
+        branding = (partial.get("survey") or {}).get("branding") or {}
         logo = branding.get("logo") or {}
         if logo and "source" not in logo:
-            partial = json.loads(json.dumps(schema))
             partial["survey"].pop("branding", None)
-            return partial
-        return schema
+        for entry in (partial.get("questions") or {}).values():
+            if isinstance(entry, dict) and entry.get("request_response"):
+                entry.setdefault("optional", True)
+        return partial
 
 
     def _save_edsl_object(obj, output_path: str) -> dict:

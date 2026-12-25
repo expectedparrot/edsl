@@ -216,6 +216,12 @@ class DirectAnswerRegistry:
             )
             if isinstance(options, list):
                 if (
+                    question.question_type == "checkbox_matrix"
+                    and question.column_labels
+                ):
+                    # Piped columns can be fewer than the labeled keys.
+                    question.max_selections = min(question.max_selections, len(options))
+                if (
                     question.question_type == "linear_scale"
                     and options != sorted(options)
                 ):
@@ -232,6 +238,24 @@ class DirectAnswerRegistry:
         )
         if isinstance(items, list) and hasattr(question, "question_items"):
             question.question_items = items
+        labels = [
+            setting
+            for setting in ("item_labels", "column_labels", "cell_labels")
+            if getattr(question, setting, None)
+        ]
+        if labels:
+            from ..invigilators.question_template_replacements_builder import (
+                QuestionTemplateReplacementsBuilder,
+            )
+
+            builder = QuestionTemplateReplacementsBuilder.from_stored_answers(
+                entry.scenario, question, current_answers, entry.agent
+            )
+            shown = question.render(
+                builder.build_replacement_dict(question.data), return_dict=True
+            )
+            for setting in labels:
+                setattr(question, f"_{setting}", shown[setting])
         return question
 
     async def _execute_functional(self, entry: DirectAnswerEntry) -> dict:

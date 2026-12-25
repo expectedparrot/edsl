@@ -1617,10 +1617,11 @@ GROUP BY choice.value
 ORDER BY ballots DESC
 ```
 
-A matrix answer stores ratings by row label. Suppose respondents selected
+A matrix answer stores ratings by the values in `question_items`, even when
+`item_labels` shows different wording. Suppose respondents selected
 events to attend and then rated some of them. To export every selected event,
 including those without a rating, start with that respondent's selections.
-Match the ratings by event label. This works when an event name contains a comma,
+Match the ratings by event name. This works when an event name contains a comma,
 when respondents rate events in a different order, and when the whole grid is blank.
 
 ```sql
