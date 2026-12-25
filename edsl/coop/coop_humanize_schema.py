@@ -1302,12 +1302,26 @@ class MatrixFormatCarouselSchema(HumanizeSchemaBase):
     advance_on_select: bool = True
 
 
+class MatrixFormatDragDropSchema(HumanizeSchemaBase):
+    """Each row a card, moved into a box for the option it gets. Answers are the
+    same as the table's. There are no cells, so it can't show ``cell_labels``."""
+
+    type: Literal["drag_and_drop"] = "drag_and_drop"
+    # Whether to show only the next card to place, rather than every unplaced one.
+    # Placed cards always show.
+    one_by_one: bool = False
+
+
 # Discriminated on ``type`` so each shape carries only the options it can act on,
-# and so a third rendering can join as a sibling without reshaping stored configs.
+# and so another rendering can join as a sibling without reshaping stored configs.
 # "table" is the default, which is what every matrix rendered before this field
 # existed, so stored configs are unaffected.
 MatrixFormatSchema = Annotated[
-    Union[MatrixFormatTableSchema, MatrixFormatCarouselSchema],
+    Union[
+        MatrixFormatTableSchema,
+        MatrixFormatCarouselSchema,
+        MatrixFormatDragDropSchema,
+    ],
     Field(discriminator="type"),
 ]
 
@@ -1718,6 +1732,24 @@ def _validate_preselection_targets(
                 f"names option {rule.option.value!r}, which is not one of that "
                 "question's options."
             )
+
+
+def _validate_matrix_format(
+    question_name: str,
+    question: QuestionBase,
+    question_schema: BaseModel,
+) -> None:
+    """Reject drag and drop for a matrix with cell labels: it has no cells to show
+    them in, and dropping an author's text silently would change the question."""
+    if (
+        isinstance(question_schema, MatrixHumanizeSchema)
+        and question_schema.format.type == "drag_and_drop"
+        and getattr(question, "cell_labels", None)
+    ):
+        raise HumanizeSchemaValidationError(
+            f"Question {question_name!r} has cell labels, which the drag_and_drop "
+            "format can't show. Remove cell_labels or use another format."
+        )
 
 
 def _is_background_question(question: Any) -> bool:
@@ -2145,6 +2177,7 @@ def validate_humanize_schema(
         # an option exists is a fact about the question, and only this function has
         # both halves.
         _validate_preselection_targets(question_name, q, validated_entry)
+        _validate_matrix_format(question_name, q, validated_entry)
         _validate_attention_check_sampling(question_name, q, validated_entry)
         if warnings is not None and isinstance(validated_entry, NumericalHumanizeSchema):
             if isinstance(validated_entry.format, NumericalFormatSliderSchema):
