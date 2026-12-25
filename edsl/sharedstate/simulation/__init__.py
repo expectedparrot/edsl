@@ -1,5 +1,6 @@
 """Serializable schedules of existing shared-state machines."""
 
+from .calendar import Event, EventCalendar
 from .plan import (
     AllOf,
     AnyOf,
@@ -31,6 +32,8 @@ __all__ = [
     "Call",
     "Complete",
     "Each",
+    "Event",
+    "EventCalendar",
     "Sweep",
     "Gather",
     "Lookup",

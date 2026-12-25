@@ -79,6 +79,46 @@ def _membership(predicate, item):
                     return field, group
 
 
+def _queue_update(effect):
+    """Match a stable sort of tail(state) followed by optional singleton lists."""
+    if effect.op != "set" or effect.options:
+        return None
+    node = effect.args[0]
+    if (
+        not isinstance(node, Expr)
+        or node.op != "reduce"
+        or node.args[0] != "sort_records"
+    ):
+        return None
+    keys = node.kwargs.get("fields")
+    if (
+        set(node.kwargs) != {"fields"}
+        or not isinstance(keys, (list, tuple))
+        or not keys
+        or not all(isinstance(k, str) for k in keys)
+    ):
+        return None
+    seq = node.args[1]
+    additions = []
+    while isinstance(seq, Expr) and seq.op == "add":
+        seq, change = seq.args
+        condition = True
+        if isinstance(change, Expr) and change.op == "if":
+            condition, change, otherwise = change.args
+            if not isinstance(otherwise, (list, tuple)) or otherwise:
+                return None
+        if not isinstance(change, (list, tuple)) or len(change) != 1:
+            return None
+        additions.append((condition, change[0]))
+    if not (
+        isinstance(seq, Expr)
+        and seq.op == "drop_first"
+        and _reference(seq.args[0], "state") == effect.target
+    ):
+        return None
+    return tuple(keys), list(reversed(additions))
+
+
 class Lower:
     """Generate one Rust struct per machine, with a vector for its population."""
 
@@ -97,6 +137,7 @@ class Lower:
         self.empty_vectors = []
         self.dense = {}
         self.columns = {}
+        self.queues = {}
 
     def fresh(self):
         self.serial += 1
@@ -183,7 +224,6 @@ class Lower:
             "decimal_units",
             "first",
             "take",
-            "drop_first",
             "strip",
             "casefold",
             "logsumexp",
@@ -219,7 +259,18 @@ class Lower:
                     f'context_key(round,step,{_quote(env["name"])},{i})',
                 )
             need((ns, key) in env)
-            return env[ns, key]
+            v = env[ns, key]
+            if ns == "state" and (env["name"], key) in self.queues:
+                return Value(v.ty, f"{{{v.code}.snapshot()}}")
+            return v
+        if op in ("at", "length"):
+            key = _reference(a[0], "state")
+            if (env["name"], key) in self.queues:
+                queue = env["state", key]
+                if op == "length":
+                    return Value(INT, f"({queue.code}.heap.len() as i64)")
+                if type(a[1]) is int and a[1] == 0:
+                    return Value(element(queue.ty), f"({queue.code}.heap.peek()?.0)")
         if op == "let":
             v = emit(a[0])
             name = self.fresh()
@@ -360,16 +411,17 @@ class Lower:
             col = emit(a[1])
             t = element(col.ty)
             if a[0] == "sort_records":
+                fields = kw.get("fields")
+                need(isinstance(fields, (list, tuple)) and fields)
+                descending = kw.get("descending", [False] * len(fields))
                 need(
-                    isinstance(kw.get("fields"), (list, tuple))
-                    and len(kw["fields"]) == 1
-                    and kw.get("descending") is None
+                    isinstance(descending, (list, tuple))
+                    and len(descending) == len(fields)
                 )
-                key = Value(t, "row").field(kw["fields"][0])
-                need(resolve(key.ty) == INT)
+                order = self.sort_order(t, fields, descending)
                 return Value(
                     col.ty,
-                    f"{{let mut rows={col.own()}; rows.sort_by_key(|row| {key.code}); rows}}",
+                    f"{{let mut rows={col.own()}; rows.sort_by(|a,b| {order}); rows}}",
                 )
             need(t in (INT, FLOAT) and not kw)
             if a[0] == "sum":
@@ -435,6 +487,9 @@ class Lower:
         v = args[0]
         t = resolve(v.ty)
         left = f"({v.code})"
+        if op == "drop_first":
+            element(t)
+            return Value(t, f"{{ {left}.iter().skip(1).cloned().collect::<Vec<_>>() }}")
         if op == "length":
             need(isinstance(t, tuple) and t[0] in ("vec", "map"))
             return Value(INT, f"({left}.len() as i64)")
@@ -593,6 +648,73 @@ class Lower:
             return Value(INT, f"{left}.checked_{fn}({right})?")
         sign = {"add": "+", "subtract": "-", "multiply": "*", "divide": "/"}[op]
         return Value(FLOAT, f"finite({v.number()} {sign} {w.number()})?")
+
+    @staticmethod
+    def sort_order(t, fields, descending):
+        # Stable sorting preserves insertion order when all keys tie.
+        comparisons = []
+        for field, reverse in zip(fields, descending):
+            need(type(reverse) is bool)
+            left = Value(t, "a").field(field)
+            right = Value(t, "b").field(field)
+            kind = resolve(left.ty)
+            need(kind in (INT, FLOAT, TEXT))
+            if kind == FLOAT:
+                # Typed arithmetic and JSON input only produce finite values.
+                comparison = f"{left.code}.partial_cmp(&{right.code}).unwrap()"
+            elif kind == TEXT:
+                comparison = f"{left.code}.as_str().cmp({right.code}.as_str())"
+            else:
+                comparison = f"{left.code}.cmp(&{right.code})"
+            comparisons.append(comparison + (".reverse()" if reverse else ""))
+        return comparisons[0] + "".join(f".then_with(|| {c})" for c in comparisons[1:])
+
+    def prepare_queues(self, name, initial):
+        """Prove that every write to a sorted field preserves its ordering."""
+        machine = self.plan.machine(name)
+        for field, rows in initial.items():
+            if (
+                not isinstance(rows, (tuple, list))
+                or not rows
+                or not isinstance(rows[0], dict)
+            ):
+                continue
+            updates = []
+            for cmd in machine.commands.values():
+                writes = [e for e in cmd.effects if e.target == field]
+                if len(writes) > 1:
+                    break
+                if writes:
+                    match = _queue_update(writes[0])
+                    if match is None or (updates and match[0] != updates[0][0]):
+                        break
+                    updates.append(match)
+            else:
+                if not updates:
+                    continue
+                keys = updates[0][0]
+                ty = self.fields[name][field]
+                if check(machine.fields[field].type, Value(ty, "rows")):
+                    continue
+                item = element(ty)
+                order = self.sort_order(item, keys, [False] * len(keys))
+
+                # The initial order is observable even before the first update.
+                def rank(row):
+                    return tuple(row[key] for key in keys)
+
+                if any(rank(a) > rank(b) for a, b in zip(rows, rows[1:])):
+                    continue
+                tag = self.fresh()
+                self.queues[name, field] = tag
+                self.decls.append(
+                    f"""
+                #[derive(Clone)] struct {tag};
+                impl QueueOrder for {tag} {{
+                    type Row={rust(item)};
+                    fn compare(a:&Self::Row,b:&Self::Row)->std::cmp::Ordering {{ {order} }}
+                }}"""
+                )
 
     def constant_column(self, name, path):
         """Read a complete decimal key range as an array, preserving misses.
@@ -926,7 +1048,7 @@ class Lower:
         cached values live for one invocation and preserve lazy conditionals.
         """
         cmd = self.plan.machine(name).commands[key]
-        need(cmd.require is None and inputs.keys() == cmd.inputs.keys())
+        need(inputs.keys() == cmd.inputs.keys())
         env = self.context(name, "i")
         env["reads"] = {}
         counts = {}
@@ -968,6 +1090,7 @@ class Lower:
         for k, v in inputs.items():
             pre.append(check(cmd.inputs[k], v))
             env["input", k] = v
+        guard_at = len(pre)
         slot = self.slots[name]
         if staged:
             post.append(f"let mut next={slot}[i].clone();")
@@ -976,10 +1099,23 @@ class Lower:
             k = effect.target
             op = effect.op
             need(op in ("put", "set", "append") and not effect.options.get("once"))
-            args = [self.expr(x, env) for x in effect.args]
             ty = self.fields[name][k]
             pos = list(self.fields[name]).index(k)
             dest = ("next" if staged else f"{slot}[i]") + f".f{pos}"
+            if (name, k) in self.queues:
+                _, updates = _queue_update(effect)
+                post.append(f"{dest}.heap.pop();")
+                for condition, row in updates:
+                    pred, item = self.expr(condition, env), self.expr(row, env)
+                    need(resolve(pred.ty) == BOOL)
+                    unify(element(ty), item.ty)
+                    b = self.fresh()
+                    pre.append(
+                        f"let {b}=if {pred.code} {{Some({item.own()})}} else {{None}};"
+                    )
+                    post.append(f"if let Some(row)={b} {{ {dest}.push(row)?; }}")
+                continue
+            args = [self.expr(x, env) for x in effect.args]
             b = self.fresh()
             if (
                 op == "set"
@@ -1068,6 +1204,13 @@ class Lower:
                 need(resolve(pred.ty) == BOOL)
                 pre.append(f"let {b}=if {pred.code} {{Some({val})}} else {{None}};")
                 post.append(f"if let Some({b})={b} {{ {write} }}")
+        # Type-check the guard after inferring empty collection layouts
+        # from the effects, but emit it before evaluating any effect.
+        if cmd.require is not None:
+            # An unmet requirement defers to the general runner's no-op handling.
+            guard = self.expr(cmd.require, env)
+            need(resolve(guard.ty) == BOOL)
+            pre.insert(guard_at, f"if !({guard.code}) {{return None;}}")
         for k, f in self.plan.machine(name).fields.items():
             if isinstance(resolve(self.fields[name][k]), Hole):
                 continue
@@ -1176,6 +1319,11 @@ class Lower:
                 if isinstance(x, dict) and not x:
                     self.blank.add((name, k))
                     v = Value(Hole(), "Dict::default()")
+                elif isinstance(x, (list, tuple)) and not x:
+                    # JSON decoding interns the empty tuple. Each mutable
+                    # field needs its own independently inferred item type.
+                    v = Value(("vec", Hole()), self.fresh())
+                    self.empty_vectors.append((v.code, v.ty))
                 else:
                     v = self.data(x)
                 if (
@@ -1188,6 +1336,7 @@ class Lower:
                 fields[k] = v.ty
                 initial[name, k] = v
             self.prepare_indexes(name, raw)
+            self.prepare_queues(name, raw)
         setup = self.schedule(plan.setup)
         advance = self.schedule(plan.schedule)
         done = "false"
@@ -1207,6 +1356,9 @@ class Lower:
                 v = initial[name, k]
                 ty = rust(t)
                 value = v.own()
+                if (name, k) in self.queues:
+                    ty = f"StableQueue<{self.queues[name,k]}>"
+                    value = f"StableQueue::new(&{v.code})"
                 if (name, k) in self.optional:
                     ty = f"Option<{ty}>"
                     value = "None"
@@ -1255,13 +1407,15 @@ class Lower:
         code = f"""
         {' '.join(self.decls)}
         fn specialized(opts:Options)->Option<Tables> {{
-            let design:V=serde_json::from_str({params}).ok()?;
+            static DESIGN:std::sync::LazyLock<Option<V>>=
+                std::sync::LazyLock::new(||serde_json::from_str({params}).ok());
+            let design=DESIGN.as_ref()?;
             {tables}
             let parts=batches(opts.workers,|ids| {{
             let mut tables=Tables::default();
             let mut cols=Native::default();
             for id in ids {{
-                let (params,meta,seed)=trial_parameters(&design,id,opts.seed);
+                let (params,mut meta,seed)=trial_parameters(design,id,opts.seed);
                 let mut round=0i64;
                 let mut step=0u64;
                 {' '.join(self.init)}
@@ -1270,7 +1424,7 @@ class Lower:
                     let done={done};
                     let last=done || round as u64==MAX_ROUNDS;
                     if HISTORY || last {{
-                        let mut row=meta.clone();
+                        let mut row=if last {{std::mem::take(&mut meta)}} else {{meta.clone()}};
                         row["round"]=V::from(round);
                         row["rejections"]=V::from(0);
                         if last {{cols.finals.push(if HISTORY {{tables.rounds.len()}} else {{tables.runs.len()}});}}

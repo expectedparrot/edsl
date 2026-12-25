@@ -7,6 +7,11 @@ import tempfile
 from contextlib import contextmanager
 from threading import Lock
 
+try:
+    from pydantic_core import from_json as _decode_worker
+except ImportError:  # Older versions of Pydantic 2
+    from json import loads as _decode_worker
+
 from ..model import SharedState
 from ..rust_compiler import _ASSETS, RustCompiler, _constants, _quote
 from .decisions import Decisions
@@ -289,8 +294,6 @@ class SimulationCompiler:
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=errors,
-            text=True,
-            encoding="utf-8",
         ) as child:
             try:
                 yield _Worker(self, child, errors, workers)
@@ -307,6 +310,16 @@ class _Worker:
         self._errors = errors
         self._workers = workers
         self._lock = Lock()
+        # Worker options have already been validated. Only the integer seed
+        # varies within each output mode.
+        self._requests = {
+            columns: b'{"seed":%d,"workers":'
+            + json.dumps(workers).encode()
+            + b',"columns":'
+            + json.dumps(columns).encode()
+            + b"}\n"
+            for columns in (False, True)
+        }
 
     def run(self, *, seed=None, columns=False):
         """Change the trial seed only. The compiled initial population stays fixed."""
@@ -318,12 +331,12 @@ class _Worker:
             or not 0 <= seed <= 2**63 - self._compiler._repetitions
         ):
             raise ValueError("Invalid seed range")
-        request = dict(seed=seed, workers=self._workers, columns=columns)
+        request = self._requests[columns] % seed
         with self._lock:
             if self._child.poll() is not None:
                 raise RuntimeError("Simulation worker is closed")
             try:
-                self._child.stdin.write(json.dumps(request) + "\n")
+                self._child.stdin.write(request)
                 self._child.stdin.flush()
                 line = self._child.stdout.readline()
             except BrokenPipeError:
@@ -333,7 +346,11 @@ class _Worker:
                 raise RuntimeError(
                     f"Simulation worker exited: {self._errors.read().strip()}"
                 )
-            result = json.loads(line)
+            try:
+                result = _decode_worker(line)
+            except ValueError:
+                # Preserve stdlib behavior for deeply nested JSON.
+                result = json.loads(line)
             if "error" in result:
                 raise RuntimeError(f"Compiled simulation failed: {result['error']}")
             return SimulationColumns(result) if columns else SimulationResults(result)

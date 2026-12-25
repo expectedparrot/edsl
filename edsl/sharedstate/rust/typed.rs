@@ -517,3 +517,65 @@ impl<T: PartialEq> Dict<Vec<T>> {
         }
     }
 }
+
+// A sorted sequence with head-only removal and stable insertion. Heap layout
+// stays private; arbitrary sequence expressions see a sorted snapshot.
+trait QueueOrder: Clone {
+    type Row: Clone;
+    fn compare(a: &Self::Row, b: &Self::Row) -> std::cmp::Ordering;
+}
+
+#[derive(Clone)]
+struct Queued<Q: QueueOrder>(Q::Row, u64);
+
+impl<Q: QueueOrder> Ord for Queued<Q> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        // BinaryHeap pops the greatest entry. Earlier insertions win ties.
+        Q::compare(&other.0, &self.0).then_with(|| other.1.cmp(&self.1))
+    }
+}
+impl<Q: QueueOrder> PartialOrd for Queued<Q> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl<Q: QueueOrder> PartialEq for Queued<Q> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+impl<Q: QueueOrder> Eq for Queued<Q> {}
+
+#[derive(Clone)]
+struct StableQueue<Q: QueueOrder> {
+    heap: std::collections::BinaryHeap<Queued<Q>>,
+    next: u64,
+}
+
+impl<Q: QueueOrder> StableQueue<Q> {
+    fn new(rows: &[Q::Row]) -> Self {
+        let heap = rows
+            .iter()
+            .enumerate()
+            .map(|(i, row)| Queued(row.clone(), i as u64))
+            .collect();
+        Self {
+            heap,
+            next: rows.len() as u64,
+        }
+    }
+    fn push(&mut self, row: Q::Row) -> Option<()> {
+        self.heap.push(Queued(row, self.next));
+        self.next = self.next.checked_add(1)?;
+        Some(())
+    }
+    fn snapshot(&self) -> Vec<Q::Row> {
+        self.heap
+            .clone()
+            .into_sorted_vec()
+            .into_iter()
+            .rev()
+            .map(|x| x.0)
+            .collect()
+    }
+}

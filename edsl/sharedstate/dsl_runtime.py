@@ -966,6 +966,30 @@ class Runtime:
         for name, type_expr in command.inputs.items():
             self._validate_type(name, inputs[name], type_expr, context)
 
+    @bounded_operation
+    def _validate_initial_fields(self, spec: Machine, initial: dict[str, Any]) -> None:
+        # Check the input trees once for the whole operation. Starting a new
+        # standalone evaluation for each nested constraint would repeatedly
+        # walk all the records in the same state and constants.
+        from .capabilities import check_capabilities
+        from .exceptions import MachineValidationError
+
+        context = {
+            "constant": spec.constants,
+            "state": initial,
+            "input": {},
+            "current": {},
+        }
+        manifest = self.capability_manifest()
+        for name, definition in spec.fields.items():
+            try:
+                check_capabilities(definition.type, manifest)
+                self._validate_type(name, initial[name], definition.type, context)
+            except (ValueError, TypeError, KeyError) as exc:
+                raise MachineValidationError(
+                    spec.name, f"$.fields[{name!r}].initial", str(exc)
+                ) from exc
+
     def _validate_type(
         self, name: str, value: Any, type_expr: Expr, context: dict[str, Any]
     ) -> None:

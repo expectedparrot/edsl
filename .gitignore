@@ -105,3 +105,4 @@ artifacts/workflow_human_runs/
 !examples/mesa_models/sugar-map.txt
 artifacts/mesa_models/
 artifacts/abm_comparison/
+artifacts/simpy_models/

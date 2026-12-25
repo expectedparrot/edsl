@@ -896,21 +896,7 @@ class Machine:
         runtime = Runtime()
         try:
             initial = runtime._initial_state(self)
-            type_context = {
-                "constant": self.constants,
-                "state": initial,
-                "input": {},
-                "current": {},
-            }
-            for name, definition in self.fields.items():
-                try:
-                    runtime._validate_type(
-                        name, initial[name], definition.type, type_context
-                    )
-                except (ValueError, TypeError, KeyError) as exc:
-                    raise MachineValidationError(
-                        self.name, f"$.fields[{name!r}].initial", str(exc)
-                    ) from exc
+            runtime._validate_initial_fields(self, initial)
             runtime._render_view(self, initial)
         except MachineValidationError:
             raise
