@@ -44,8 +44,15 @@ def test_skills_index_routes_to_runnable_task_entrypoints():
         found.add(data["name"])
     assert expected <= found
     fallback = shlex.split(index["search_command"].replace("<task topic>", "shared state"))
-    assert fallback[:2] == ["ep", "skills"]
-    assert runner.invoke(skills_command, fallback[2:]).exit_code == 0
+    from edsl.__main__ import app
+
+    assert fallback[:2] == ["ep", "search"]
+    assert fallback[3:] == ["--kind", "skill", "--kind", "package"]
+    response = runner.invoke(app, fallback[1:])
+    assert response.exit_code == 0, response.output
+    hits = json.loads(response.stdout)["data"]["results"]
+    assert hits[0]["name"] == "edsl-shared-state"
+    assert hits[0]["next_command"].startswith("ep skills show edsl-shared-state ")
 
 
 @pytest.mark.parametrize("query", ["printable survey", "comment card", "bulk scans", "paper survey API"])
@@ -483,6 +490,20 @@ def test_router_description_states_when_to_use_it():
     assert "Use whenever" in router["description"]
     for topic in ("survey", "label", "classify", "respondents"):
         assert topic in router["description"]
+
+
+def test_router_copy_preserves_catalog_metadata(tmp_path):
+    import yaml
+
+    _install("--target", tmp_path, "--skill", "expectedparrot", "--executable", "/opt/ep/bin/ep")
+    installed = (tmp_path / "expectedparrot" / "SKILL.md").read_text(encoding="utf-8")
+    header = yaml.safe_load(installed.split("---", 2)[1])
+    catalog = CliRunner().invoke(skills_command, ["list", "--routing"])
+    skills = json.loads(catalog.stdout)["data"]["skills"]
+    router = next(skill for skill in skills if skill["name"] == "expectedparrot")
+    assert header["name"] == router["name"]
+    assert header["description"] == router["description"]
+    assert header["metadata"]["tags"] == router["tags"] == ["edsl", "harness", "routing"]
 
 
 def test_legacy_router_name_still_shows_the_router():

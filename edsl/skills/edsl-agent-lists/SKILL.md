@@ -1,6 +1,6 @@
 ---
 name: edsl-agent-lists
-description: Build and import AgentLists, create matched persona variants, draw random samples without replacement from a roster, and check recruitment quotas across traits.
+description: Import a respondent CSV, build AgentLists, create matched persona variants, draw random samples without replacement from a roster, and check recruitment quotas across traits.
 tags: [edsl, reference]
 ---
 

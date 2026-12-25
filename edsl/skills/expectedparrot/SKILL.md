@@ -1,18 +1,15 @@
 ---
 name: expectedparrot
-description: "Expected Parrot (EDSL) for research with AI and human respondents. Use whenever the user wants to design, review, run or analyze a survey, questionnaire, poll, interview or experiment; simulate respondents, personas or AI agents; label, classify, code or rate text, images or other data with LLMs; compare models or LLM judges on a task; field a survey to people (links, Prolific); or work with EDSL objects or the ep CLI. Finds the version-matched guidance for the task."
-tags: [edsl, harness, routing]
+description: "Expected Parrot (EDSL). Use whenever asked to draft, review or field a survey or questionnaire, design an experiment with simulated respondents, or plan or run LLM tasks to label, classify or rate data or compare models. Includes Markdown drafts, skip logic and agreement between raters. Use for .ep files and the ep CLI. Skip routine CSV cleanup and summaries of existing responses unless the user is working with EDSL."
+metadata:
+  tags: [edsl, harness, routing]
 ---
 
 # Expected Parrot
 
-EDSL is the Python package behind Expected Parrot, and `ep` is its CLI. Its detailed guidance ships with the installed package, so look it up instead of working from memory:
+Honor the requested tools and format. A questionnaire draft can stay in Markdown. Use the EDSL Python library or `ep` CLI for EDSL work. Go directly to a known operation. For syntax use the command's `--help`. For an unfamiliar task or research method, use `ep search "short task description"` and follow a relevant `next_command` if useful. Use general terms because search can query hosted objects. For local guidance only, add `--kind skill --kind package`. Stay within the requested scope.
 
-1. Find guidance for the task: `ep skills search "<task in a few words>" --snippets`. Load a match with `ep skills show NAME --reference SKILL.md`, which prints Markdown, and run the reference commands listed at its end for specific references. Omitting `--reference` loads the whole bundle.
-2. For a research method or companion package, use `ep search "<research decision>"` and follow `data.results[].next_command`.
-3. Before cloud operations, check access with `ep auth status`.
-
-Common tasks map directly to a skill:
+For common tasks, skip search. To read one overview, use `ep skills show NAME --reference SKILL.md`.
 
 | Task | Skill or command |
 | --- | --- |
@@ -20,30 +17,23 @@ Common tasks map directly to a skill:
 | Audit a draft questionnaire in Markdown or text | `ep surveys review-draft DRAFT` |
 | Audit a saved `.ep` questionnaire and select edits | `ep surveys audit SURVEY`, then `edsl-surveys` |
 | Ask a model or run a saved job | `edsl-run` |
+| Simulate respondents with different traits | `edsl-agent-lists` |
+| Have LLMs classify or rate many items | `edsl-judgment-evaluations` |
 | Import a respondent CSV | `edsl-agent-lists` |
 | Create a human survey link | `edsl-human-survey` |
 | Email survey respondents, or get response alerts, transcripts or AI summaries | `edsl-human-survey-notifications` |
 | Print a survey or collect scanned responses | `edsl-human-survey-paper` |
 | Print a quiz from a Job and read scans into local Results | `edsl-paper-scans` |
-| Rake respondent weights to population margins | `ep skills show edsl-results --reference SKILL.md` |
+| Rake respondent weights to population margins | `edsl-results` |
 | Audit assignments, exposure or response denominators | `edsl-results-validation` |
 | Summarize or export saved responses | `edsl-results` |
 | Count fieldworker backups or recover their interviews | `ep surveys offline-inventory BACKUP.json`, then `edsl-offline-surveys` |
+| Organize a study or hand it off to a colleague | `edsl-study-files` |
 
-For saved responses, generate every report from the source files with `ep results sql` or a script. Never put observed rows or computed totals into the script as literals.
+## Leave work others can use
 
-Match the method to the requested deliverable. For a simple descriptive report, counts, a brief summary of a few responses, an export, or a question rename, go directly to the relevant command. Add qualitative coding or a model panel only when the user asks for it or the analysis requires it. A discovery suggestion does not expand the task.
+Honor requested paths and existing conventions. A single edit or export can stand alone. For a new multi-file study, keep saved answers in `data/`, construction in `edsl_jobs/`, analysis scripts in `analysis/` and reports in `writeup/`. Create only what helps. In a short README, give a tested command that rebuilds the export or report from saved Results. Run that command to verify it. Keep inference (`ep run`) separate.
 
-To ask the person in the current conversation, use the host's question tool or chat. If the host advertises EDSL user-input cards, use `ep ask`. Never supply answers on the user's behalf. [Asking the researcher](references/research-and-project-guidance.md)
+Preserve inputs. If an import is ambiguous, request the complete corrected record and reserve the requested filename for a complete import. For a check of sources as written, report rejected inputs and leave them unbuilt. Reopen saved outputs and check their contents. Generate findings from source data and distinguish simulations from human evidence.
 
-CLI output defaults to a JSON envelope with `status`, `data` or `error`, and `warnings`. Help, Markdown and raw CSV use the exit code. For a missing documented command, compare the executable, interpreter and revision in `ep info`.
-
-Local packages work offline. Before cloud operations, `ep auth status` checks for a configured key and `ep check` tests server access. [Research packages, project files and approval history](references/research-and-project-guidance.md)
-
-When a cloud command fails, run `ep check --timeout 10` in the same environment before suggesting a fix. A connection failure is not evidence of an invalid key. [Diagnosing cloud access](references/research-and-project-guidance.md)
-
-## Source files
-
-When checking sources for use as written, save packages only for inputs that pass unchanged. For a rejected input, report the exact correction and leave the package unbuilt unless the user requests a repair.
-
-Reserve the requested filename for a complete import. If a row has too few fields, identify it and ask the source owner for the entire corrected row. Missing delimiters can shift values. Never guess which field is blank. Save useful partial work under a separate name.
+Confirm authorization before spending money, contacting people or publishing. For cloud access failures run `ep check --timeout 10`. See [research packages, user questions and troubleshooting](references/research-and-project-guidance.md).

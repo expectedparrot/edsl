@@ -49,3 +49,46 @@ def test_installer_keeps_provider_sdks_optional(tmp_path, use_uv, local_checkout
     assert args[0] == ("pip" if use_uv else "-m")
     expected = env.get("EDSL_REQUIREMENT", "edsl @ git+https://github.com/expectedparrot/edsl.git@main")
     assert args[args.index("--upgrade") + 1:] == [expected]
+
+
+@pytest.mark.parametrize("setup", [[], ["--setup", "full"]], ids=["default", "full"])
+def test_codex_installed_skills(tmp_path, setup):
+    """Exercise the real installer and skill CLI in a disposable home without network access."""
+    root = Path(__file__).resolve().parents[1]
+    binaries = tmp_path / ".local/share/edsl/harness-venv/bin"
+    binaries.mkdir(parents=True)
+    python = binaries / "python"
+    python.write_text('#!/bin/sh\nexec "$TEST_PYTHON" "$@"\n')
+    python.chmod(0o755)
+    for name in ("codex", "curl", "uv"):
+        stub = binaries / name
+        stub.write_text("#!/bin/sh\nexit 0\n")
+        stub.chmod(0o755)
+    cli = binaries / "ep"
+    cli.write_text(
+        '#!/bin/sh\n'
+        'if [ "$1" = auth ]; then\n'
+        '    echo \'{"status":"ok","data":{"authenticated":true}}\'\n'
+        'else\n'
+        '    exec python -m edsl "$@"\n'
+        'fi\n'
+    )
+    cli.chmod(0o755)
+    result = subprocess.run(
+        ["/bin/bash", str(root / "harnesses/install.sh"), "codex", *setup],
+        cwd=tmp_path,
+        env={
+            "HOME": str(tmp_path),
+            "PATH": f"{binaries}:/usr/bin:/bin",
+            "PYTHONPATH": str(root),
+            "TEST_PYTHON": sys.executable,
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    installed = tmp_path / ".agents/skills"
+    bundled = {p.parent.name for p in (root / "edsl/skills").glob("*/SKILL.md")}
+    assert {p.parent.name for p in installed.glob("*/SKILL.md")} == (
+        bundled if setup else {"expectedparrot"}
+    )
