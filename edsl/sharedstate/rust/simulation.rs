@@ -145,20 +145,47 @@ impl Trial<'_> {
             .map(V::Array)
     }
 
-    fn pairs(&mut self, name: &'static str, left: &str, right: &str) -> R<Vec<(usize, usize)>> {
-        let (mut a, mut b) = (Vec::new(), Vec::new());
+    fn pairs(
+        &mut self,
+        name: &'static str,
+        left: &str,
+        right: &str,
+        by: Option<&str>,
+    ) -> R<Vec<(usize, usize)>> {
+        // Iterate groups in first-seen order for identical Python/Rust traces.
+        let mut indices = HashMap::new();
+        let mut groups: Vec<(Vec<usize>, Vec<usize>)> = Vec::new();
         for i in self.order(name)? {
-            match (
-                boolean(self.view(name, i, left)?)?,
-                boolean(self.view(name, i, right)?)?,
-            ) {
-                (true, true) => return Err("Pair selectors must be disjoint Boolean views".into()),
-                (true, false) => a.push(i),
-                (false, true) => b.push(i),
-                _ => {}
+            let a = boolean(self.view(name, i, left)?)?;
+            let b = boolean(self.view(name, i, right)?)?;
+            if a && b {
+                return Err("Pair selectors must be disjoint Boolean views".into());
+            }
+            if !a && !b {
+                continue;
+            }
+            let key = match by {
+                Some(view) => self
+                    .view(name, i, view)?
+                    .as_str()
+                    .ok_or("Pair.by requires text values")?
+                    .to_owned(),
+                None => String::new(),
+            };
+            let group = *indices.entry(key).or_insert_with(|| {
+                groups.push((Vec::new(), Vec::new()));
+                groups.len() - 1
+            });
+            if a {
+                groups[group].0.push(i)
+            } else {
+                groups[group].1.push(i)
             }
         }
-        Ok(a.into_iter().zip(b).collect())
+        Ok(groups
+            .into_iter()
+            .flat_map(|(a, b)| a.into_iter().zip(b))
+            .collect())
     }
 
     fn begin(&mut self) {
@@ -229,18 +256,26 @@ impl Trial<'_> {
     }
 }
 
-fn trial_parameters(design: &V, id: usize, base: u64) -> (V, V, String) {
+fn trial_parameters(design: &V, id: usize, opts: &Options) -> (V, V, String) {
     let replicate = id % REPETITIONS;
-    let seed = base + replicate as u64;
+    let seed = opts.seed + replicate as u64;
     let mut cell = id / REPETITIONS;
+    let mut meta = json!({"run_id":id,"replicate":replicate,"seed":seed});
+    if SOLVING {
+        // Solver profiles already contain every parameter and axis. Save them
+        // once per solution instead of copying them into every output row.
+        return (V::Object(opts.parameters.clone()), meta, seed.to_string());
+    }
     let mut params = design["parameters"].clone();
+    for (key, value) in &opts.parameters {
+        params[key] = value.clone();
+    }
     // Least significant axis varies fastest, like itertools.product.
     for (key, axis) in design["axes"].as_object().unwrap().iter().rev() {
         let n = axis.as_array().unwrap().len();
         params[key] = axis[cell % n].clone();
         cell /= n;
     }
-    let mut meta = json!({"run_id":id,"replicate":replicate,"seed":seed});
     for (key, value) in params.as_object().unwrap() {
         meta[format!("param.{key}")] = value.clone();
     }
@@ -260,8 +295,8 @@ fn save(runs: &mut Vec<V>, rounds: &mut Vec<V>, mut row: V, last: bool, done: bo
     }
 }
 
-#[derive(Clone, Copy)]
 struct Options {
+    parameters: serde_json::Map<String, V>,
     seed: u64,
     workers: usize,
     columns: bool,
@@ -284,6 +319,7 @@ fn options(seed: u64, workers: Option<usize>, columns: bool) -> R<Options> {
         workers.unwrap_or(available).min(available).min(RUNS)
     };
     Ok(Options {
+        parameters: Default::default(),
         seed,
         workers,
         columns,
@@ -332,7 +368,7 @@ fn merge(mut parts: Vec<Tables>) -> Tables {
     out
 }
 
-fn simulate(opts: Options) -> R<Tables> {
+fn simulate(opts: &Options) -> R<Tables> {
     if let Some(tables) = specialized(opts) {
         return Ok(tables);
     }
@@ -349,7 +385,7 @@ fn simulate(opts: Options) -> R<Tables> {
     let parts = batches(opts.workers, |ids| -> R<Tables> {
         let mut tables = Tables::default();
         for id in ids {
-            let (params, meta, seed) = trial_parameters(&design, id, opts.seed);
+            let (params, meta, seed) = trial_parameters(&design, id, opts);
             let mut s = Trial {
                 params,
                 seed,
@@ -511,6 +547,18 @@ fn emit(tables: Tables, columns: bool, out: &mut impl Write) -> R<()> {
     result.end().map_err(|e| e.to_string())
 }
 
+// The compiled plan fixes layouts and the Cartesian product. A request can
+// replace numeric inputs with the same layout, never change the grid.
+fn compatible(default: &V, value: &V) -> bool {
+    let real = |v: &V| v.is_f64() && v.as_f64().is_some_and(f64::is_finite);
+    match (default, value) {
+        (V::Array(a), V::Array(b)) => {
+            !a.is_empty() && a.len() == b.len() && a.iter().all(real) && b.iter().all(real)
+        }
+        _ => (default.is_i64() && value.is_i64()) || (real(default) && real(value)),
+    }
+}
+
 fn request(line: &str) -> R<Options> {
     let obj: V = serde_json::from_str(line).map_err(|e| e.to_string())?;
     let seed = obj["seed"].as_u64().ok_or("Expected seed")?;
@@ -519,10 +567,20 @@ fn request(line: &str) -> R<Options> {
     } else {
         Some(obj["workers"].as_u64().ok_or("Expected worker count")? as usize)
     };
-    options(seed, workers, obj["columns"].as_bool().unwrap_or(false))
+    let mut opts = options(seed, workers, obj["columns"].as_bool().unwrap_or(false))?;
+    if let Some(values) = obj.get("parameters") {
+        static DESIGN: std::sync::LazyLock<V> = std::sync::LazyLock::new(design);
+        for (k, v) in values.as_object().ok_or("Expected a parameter map")? {
+            if DESIGN["axes"].get(k).is_some() || !compatible(&DESIGN["parameters"][k], v) {
+                return Err(format!("Invalid parameter override: {k}"));
+            }
+            opts.parameters.insert(k.clone(), v.clone());
+        }
+    }
+    Ok(opts)
 }
 
-fn main() -> R<()> {
+fn simulation_main() -> R<()> {
     let mut out = io::BufWriter::new(io::stdout().lock());
     let args: Vec<_> = std::env::args().skip(1).collect();
     let flag = |name: &str| args.iter().any(|s| s == name);
@@ -532,7 +590,7 @@ fn main() -> R<()> {
         }
         for line in io::stdin().lock().lines() {
             let line = line.map_err(|e| e.to_string())?;
-            match request(&line).and_then(|opts| simulate(opts).map(|t| (opts, t))) {
+            match request(&line).and_then(|opts| simulate(&opts).map(|t| (opts, t))) {
                 Ok((opts, tables)) => emit(tables, opts.columns, &mut out)?,
                 Err(e) => serde_json::to_writer(&mut out, &json!({"error":e}))
                     .map_err(|e| e.to_string())?,
@@ -564,7 +622,7 @@ fn main() -> R<()> {
         .unwrap_or(SEED);
     let opts = options(seed, workers, flag("--columns"))?;
     let start = std::time::Instant::now();
-    let tables = simulate(opts)?;
+    let tables = simulate(&opts)?;
     if flag("--timing") {
         eprintln!("{}", start.elapsed().as_secs_f64());
     }

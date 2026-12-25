@@ -79,7 +79,10 @@ def random_value(rng, depth=0):
         if leaf
         else ["dict", "list", "tuple", "node", "pair", "class", "str", "int"]
     )
-    child = lambda: random_value(rng, depth + 1)
+
+    def child():
+        return random_value(rng, depth + 1)
+
     width = rng.randint(0, 5)
     if kind == "str":
         return "x" * rng.randint(0, 12)
@@ -195,3 +198,31 @@ def test_a_machine_and_its_state_match_the_reference():
             assert outcome(Budget(limits), value, ast=ast) == outcome(
                 ReferenceBudget(limits), value, ast=ast
             )
+
+
+def test_repeated_expression_reads_and_collection_entries_match_plain_walks():
+    rng = random.Random(952)
+    for _ in range(2000):
+        value, limits = random_value(rng), random_limits(rng)
+        new, reference = Budget(limits), ReferenceBudget(limits)
+        new.read_sizes = {}
+        for pair in ((value,), ("key", value)):
+            expected, steps = outcome(reference, value)
+            if isinstance(expected, tuple) and isinstance(expected[0], str):
+                # A dataclass class with missing attributes is not DSL data.
+                break
+            if isinstance(expected, str):
+                with pytest.raises(ResourceLimitError) as error:
+                    new.evaluated(value)
+                assert (str(error.value), new.steps) == (expected, steps)
+                break
+            new.evaluated(value)
+            assert new.steps == steps
+            expected, steps = outcome(reference, pair, start_depth=1)
+            try:
+                actual = new.entry(pair)
+            except ResourceLimitError as error:
+                actual = str(error)
+            assert (actual, new.steps) == (expected, steps)
+            if isinstance(expected, str):
+                break

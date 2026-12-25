@@ -57,6 +57,12 @@ results = plan.grid(scale=[1, 2, 4]).run()
 assert results.runs.select("round").to_list() == [4, 2, 1]
 ```
 
+For quick experiments, use the default Python backend. Each `run()` checks
+the plan again, so you can edit a machine and rerun it immediately. Python
+prepares each declarative machine once for the whole grid and gives every
+member of every trial its own copy of the initial state. Machines with
+registered algorithm callbacks keep their per-operation checks.
+
 ## What happens in a round
 
 Each trial starts from fresh machine state. Optional `setup` steps run once,
@@ -72,16 +78,17 @@ Use a list of steps or wrap the list in `Schedule`.
 | Step | Semantics |
 | --- | --- |
 | `Call(target, command, inputs)` | Invoke one singleton command. |
-| `Each(target, command, inputs, mode="simultaneous")` | All members read the same snapshot. Use `"sequential"` for immediate updates in member order or `"random"` for seeded sequential order. |
+| `Each(target, command, inputs, mode="simultaneous")` | Members read the same snapshot. Set `where="eligible"` to select a Boolean view before any model calls. Use `"sequential"` for immediate updates in member order or `"random"` for seeded sequential order. |
 | `Parallel([step1, step2])` | Stage calls on distinct targets against one snapshot. Accepts singleton calls and simultaneous population steps. This describes visibility, with no guarantee of concurrent CPU execution. |
 | `Sweep(target, command, items, item="id", inputs={})` | Snapshot a sequence once. Run one command or a list of commands on a singleton for each item in order. |
 | `Ask(question.by(model), scenario=..., then=...)` | Obtain a validated EDSL answer and pass it to a Call or Each. |
-| `Pair(target, command, left, right, inputs)` | Match two disjoint groups selected by Boolean views in seeded order without replacement. Each command input maps to a partner view name. Exchange both ways from the pre-step snapshot. An unmatched member stays put. A rejection aborts the trial. |
+| `Pair(target, command, left, right, inputs)` | Match two disjoint groups selected by Boolean views in seeded order without replacement. Set `by="place"` to pair within groups defined by a text view. Each command input maps to a partner view name. Exchange both ways from the pre-step snapshot. An unmatched member stays put. A rejection aborts the trial. |
 | `When(condition, steps)` | Run the steps only if the condition is true. |
 | `Repeat(times, steps)` | Execute a fixed number of times within the round. |
 
 Each input accepts a JSON literal or one binding. Use `Param("name")` for a
 plan parameter and `Member("attribute")` for a member record in an `Each`.
+Use `Own("place")` for the member’s current view in `Each` or the scenario of an `Ask` targeting that step.
 Use `Population(machine, n=100)` for identical initial instances.
 `View("group", "value", index=2)` reads one population member.
 `Views("group", "value")` reads all members in index order.
@@ -124,6 +131,103 @@ to return a copy minus one entry. The expressions `expr("sqrt", x)`,
 `expr("log", x)`, `expr("power", x, y)`, `expr("floor", x)`, `expr("sin", x)`,
 `expr("cos", x)` and `expr("atan2", y, x)` support real-valued models in both
 backends. Angles use radians. Invalid domains and non-finite results fail the run.
+
+## Declarative processes
+
+For the installed guide and runnable examples, use
+`ep skills show edsl-simulations --reference references/processes.md`.
+
+A customer arrives, waits for a teller and either leaves when their patience
+runs out or finishes service. Describe that sequence once with `Process`.
+Each record in the population supplies one customer's times. A number in
+a time argument is a literal and a string names a column.
+
+```python
+from edsl.sharedstate import Process, Resource, Simulation
+
+customers = [
+    {"arrival_time": i, "patience": 3, "service_duration": 4}
+    for i in range(4)
+]
+
+
+def bank(service):
+    customer = (
+        Process("customer")
+        .wait_until("arrival_time")              # absolute time
+        .request("teller", timeout="patience")   # time allowed in the queue
+        .on_timeout("leave")                     # terminal outcome
+        .wait(service)                           # time holding the slot
+        .release("teller")
+        .finish()
+    )
+    return Simulation(
+        processes={"customers": customer},
+        resources={"teller": Resource(capacity=2)},
+        population=customers,
+        until=480,
+    )
+
+
+plan = bank("service_duration")
+saved = plan.to_json()
+restored = Simulation.from_json(saved)
+rows = restored.grid(tellers=[1, 2]).run().rows["runs"]
+assert [len(r["completed"]) for r in rows] == [2, 4]
+```
+
+With one teller, the customer who arrives at minute 1 reaches their
+deadline at minute 4. The first service ends at the same time. The
+deadline resolves before the next grant reaches that customer, so they
+leave. Inspect `rows[0]["abandoned"]` for the time and outcome of each exit.
+
+Each builder method returns a new definition. Constructing the simulation
+expands these steps into an event calendar, resource queues and a table
+of instructions inside a regular machine. Each request has its own ID so
+a late timeout cannot cancel the same customer's next visit. The saved
+plan contains data and runs without the Python builder or a SimPy runtime.
+
+### Running paired experiments
+
+For variable service times, pass `Process.randint(1, 6)` to `bank` to sample
+whole minutes from 1 through 6. The draw depends on the trial seed and the
+position of the step in the expanded population. Keep the population and
+steps in the same order to give each customer the same service demand
+across staffing levels, even if the order of service changes. Fixed
+durations give identical outcomes on every replication.
+
+```python
+sampled = bank(Process.randint(1, 6))
+design = sampled.grid(tellers=[1, 2, 3, 4]).replicate(1000)
+results = design.run(backend="rust", optimize=True)
+assert len(results.rows["runs"]) == 4000
+```
+
+The capacity parameter defaults to the resource name plus `s`. Use
+`Resource(capacity=2, parameter="staff")` to choose `.grid(staff=[1, 2])`.
+Replications use consecutive seeds starting at the plan seed for each
+grid cell. Use `optimize=True` on trusted plans with the Rust toolchain
+installed. The example in `examples/simpy_models/process_bank.py`
+uses 12 customers and writes the plan, trial rows and staffing summary.
+
+### Reading the event logs
+
+- Identify a member by `process` (the population key) and `job` (the
+  zero-based row number within that group). For several definitions, pass
+  a dictionary of populations keyed exactly like `processes`.
+- `arrivals` records each member's first scheduled action. `completed`
+  records successful finishes. Resource plans also record `requests`,
+  `starts`, `releases` and `abandoned`. A lower integer `priority` in
+  `request()` goes first among waiters. Equal priorities preserve FIFO order.
+- The horizon excludes events at `until`. Check `teller_users` and
+  `teller_waiting` for unfinished work. A pending deadline can advance
+  `last_time` after service ends. Use the completion log for finish times.
+  Process plans omit per-event snapshots unless you set `history=True`.
+
+Use this syntax for finite sequences ending in `finish()`. Pair every
+request with a release. A timeout ends that member's sequence, so release
+other resources before a timed request. For loops, preemption or custom
+recovery after a timeout, use explicit event handlers.
 
 ## Discrete events
 
@@ -219,10 +323,156 @@ customer. If a release and deadline occur at the same time, check the
 order of the callbacks as well as the final number served.
 
 For an installed example, run
-`ep skills show edsl-shared-state --reference references/discrete-events.md`.
+`ep skills show edsl-simulations --reference references/discrete-events.md`.
 It builds a single-server queue, compares two service durations and saves
 a plan. The [typed Rust instructions](#typed-rust-for-trusted-plans) apply
 to that same plan.
+
+### Interrupt and resume work
+
+A machine starts a ten-minute job. It runs for three minutes before it
+breaks, then returns to service at minute five. Seven minutes of work
+remain, so the job finishes at minute twelve.
+
+```python
+from edsl.sharedstate import (
+    Call, Event, EventCalendar, InterruptibleTimer, Machine, Simulation,
+    StateType, View, append, field, state_field, when,
+)
+
+job = InterruptibleTimer.payload("press")
+c = EventCalendar([
+    Event(0, "begin", job),
+    Event(3, "break", job),
+    Event(5, "repair", job),
+])
+work = InterruptibleTimer(c, "finish")
+dispatch = c.command(
+    effects=[when(work.fired, append("completed", c.now))],
+    schedule=[
+        work.start(work.key, 10, when=c.kind == "begin"),
+        work.pause(work.key, when=c.kind == "break"),
+        work.resume(work.key, when=c.kind == "repair"),
+        work.stop(work.key, when=work.fired),
+    ],
+)
+press = Machine(
+    name="Press",
+    constants=c.constants,
+    fields={
+        **c.fields, **work.fields,
+        "completed": state_field(StateType.sequence(), []),
+    },
+    commands={"dispatch": dispatch},
+    view={"completed": field("completed"), "done": c.finished()},
+)
+plan = Simulation(
+    {"press": press}, [Call("press", "dispatch")], max_rounds=5,
+    until=View("press", "done"), history=False,
+)
+assert plan.run().rows["runs"][0]["press.completed"] == [12.0]
+```
+
+The original completion at minute ten still consumes one round. The
+timer checks the key, due time and version, so only the replacement at
+minute twelve sets `work.fired`. Use that condition for completion effects.
+Testing the event kind alone would count stale events too.
+
+Use one text key per independent job. A pause saves the remaining time,
+a resume schedules it again, and a stop discards it. A new start replaces
+a previous interval for the key. Enable at most one action per key per
+dispatch. On completion, stop the timer or start the next interval.
+Use `work.running(key)`, `work.paused(key)` and `work.remaining(key)` in
+dispatch expressions. Keep the event value layout uniform with
+`InterruptibleTimer.payload(key)` for external events.
+
+### Combine resources, storage and event waits
+
+Two parcels arrive together. Only one fits in the buffer. Readers collect
+them at times 1 and 2, then share one packing station. Dispatch waits for
+a packed parcel and a signature, or a cutoff at time 5.
+
+```python
+from edsl.sharedstate import (
+    AllOf, AnyOf, Call, Event, EventCalendar, EventCondition, Machine,
+    Resource, Simulation, StateType, Store, View, append, field, state_field, when,
+)
+
+c = EventCalendar([
+    Event(0, "put", 11), Event(0, "put", 12),
+    Event(1, "get", 0), Event(2, "get", 1),
+    Event(3, "signed", 1), Event(5, "cutoff", -1),
+])
+box = Store(c, "box", capacity=1)
+desk = Resource(c, "desk", capacity=1)
+gate = EventCondition(c, "gate", AnyOf(AllOf("packed", "signed"), "cutoff"))
+dispatch = c.command(
+    effects=[
+        when(box.accepted, append("admitted", c.now)),
+        when(desk.granted, append("starts", c.now)),
+        when(gate.fired, append("dispatches", dict(time=c.now, events=gate.events))),
+    ],
+    schedule=[
+        box.handle(put="put", get="get"),
+        c.after(0, "request", box.item, when=box.received),
+        desk.handle(request="request", release="packed"),
+        c.after(2, "packed", c.value, when=desk.granted),
+        gate.handle(),
+    ],
+)
+logs = ("admitted", "starts", "dispatches")
+machine = Machine(
+    name="Packing",
+    constants=c.constants,
+    fields={
+        **c.fields, **box.fields, **desk.fields, **gate.fields,
+        **{k: state_field(StateType.sequence(), []) for k in logs},
+    },
+    commands={"dispatch": dispatch},
+    view={"done": c.finished(), **{k: field(k) for k in logs}},
+)
+plan = Simulation(
+    {"line": machine}, [Call("line", "dispatch")], max_rounds=40,
+    until=View("line", "done"), history=False,
+)
+row = plan.run().rows["runs"][0]
+assert row["line.admitted"] == [0, 1]
+assert row["line.starts"] == [1, 3]
+assert row["line.dispatches"] == [{"time": 3, "events": ["packed", "signed"]}]
+```
+
+Each helper expands into ordinary machine fields, effects and timeouts.
+Give each a unique name, merge its fields once and include its handler
+once per dispatch. Reserve names such as `box.received` and `gate.ready`
+for the generated callbacks. All actions read the pre-command snapshot.
+
+| Helper | Inputs and observations |
+|---|---|
+| `Resource` | Use a unique request ID as the event value. `users` and `waiting` list active and queued IDs. A release returns a slot. A cancellation withdraws a pending request. |
+| `Store` | A put carries an item. A get carries a reader ID. On `received`, `c.value` identifies the reader and `box.item` is the delivered item. Read `items`, `put_queue` and `get_queue` to check for unfinished work. |
+| `EventCondition` | Each leaf captures the first matching event. On `fired`, `events` lists matched labels in declaration order and `values` maps them to payloads. The result then freezes. |
+
+Pass `priority=` to the resource handler for lower-number-first service.
+Ties are FIFO. With `preemptive=True` on the resource, a higher-priority
+request can displace a user. On `desk.preempted`, pause that user's work
+and explicitly request service again if needed. A preemption does not
+cancel a separate timeout. Use an interruptible timer to invalidate it.
+Use `cancel=` on the handler to name a waiting-request cancellation event.
+
+A full store blocks further puts, and an empty store blocks reads.
+Optional `cancel_put=` and `cancel_get=` event kinds withdraw matching
+queued values. Use unique IDs for independent cancellation. A drained
+calendar can still have blocked callers, so check the queues before
+declaring a run successful.
+
+An event condition watches from the beginning of a run and fires once.
+Each nonempty `AnyOf` or `AllOf` group schedules its own zero-delay
+notification. Results include all matching leaves processed before the
+outer notification, even a partial match in another branch. To distinguish
+two occurrences of one event kind, supply predicates such as
+`matches={"first": (c.kind == "packed") & (c.value == 11)}` and use
+`"first"` as a leaf. The wait leaves other work scheduled. In a plan's
+`until` clause, `AnyOf` and `AllOf` still combine current view conditions.
 
 ## Grids and analysis
 
@@ -321,7 +571,7 @@ python -m edsl.examples.shared_state.axelrod_ask --backend rust --ollama qwen3.5
 A plan stores the question and model configuration. On Rust runs the native
 process pauses for a reply from the EDSL Python host at each `Ask`. Start these
 plans through `plan.run(backend="rust")` or `ep state run-plan`. Plans without
-model decisions can still run as standalone binaries.
+live `Ask` steps can still run as standalone binaries.
 
 Inspect model settings before running a saved plan. A hosted model can send
 observations to its provider and incur charges. Caching defaults to off.
@@ -338,6 +588,86 @@ falls back to a live call.
 ep state run-plan match.json --backend rust -o played.json
 ep state run-plan match.json --backend python --replay played.json -o replayed.json
 ```
+
+### Memory and reflection
+
+A resident can keep observations, reflect on them and reconsider an earlier
+plan. `MemoryStream` builds ordinary machine fields, effects and expressions.
+Each member of a population has a separate log. A model sees only the inputs
+you bind to its question.
+
+```python
+from edsl.sharedstate import MemoryStream, arg, field
+
+memory = MemoryStream()
+fields = {memory.name: memory.state()}
+observe = memory.remember(arg("text"), at=arg("time"), topic="work", importance=6)
+context = memory.recall("work", now=field("hour"), limit=4, half_life=8)
+ready = memory.pending_importance() >= 15
+reflect = memory.remember(
+    arg("thought"), at=field("hour"), topic="work",
+    importance=8, kind="reflection", evidence=context,
+)
+```
+
+Add the memory field to a machine with an `hour` field. Put `observe` in a
+command with `text` and `time` inputs. The `context` view ranks entries by
+adding one for an exact topic match, importance divided by ten, and a recency
+score starting at one and halving every eight hours since creation. Retrieval
+does not mutate the log. When `ready` is true, use `When` and `Ask` to pass
+the context to a free-text question. Bind its answer to a command with
+a `thought` input and the `reflect` effect. A reflection resets the accumulated
+importance and records the IDs of the entries supplied as evidence.
+
+The lantern walk example adapts the invitation experiment in Park et al.,
+[Generative Agents](https://arxiv.org/abs/2304.03442). Five people meet at
+scheduled times. Only the organizer begins with an invitation. Residents
+decide whether to share it, what to say and whether to change their plans.
+The simulation records intended attendance. Locations between meetings are
+illustrative. Run the offline version with scripted decisions first.
+
+```bash
+python -m edsl.examples.shared_state.generative_town --output artifacts/generative-town/scripted
+python -m edsl.examples.shared_state.town_explorer
+```
+
+Open `artifacts/generative-town/index.html` to step through the day and
+inspect each resident. Open **Code** to browse the complete source files.
+The step button jumps to the command that changed the resident's state.
+**Run commands** shows how to recreate the selected variant from the checkout.
+**Source ZIP** includes the example package and its own README. It requires
+the same EDSL features and Rust toolchain used by the original simulation.
+
+To add a local model run, supply `--ollama MODEL_TAG`
+to the first command and change its output directory to
+`artifacts/generative-town/reflection`. For a comparison use
+`--no-reflection` and `artifacts/generative-town/no-reflection`. Rebuild the
+explorer to include all saved runs.
+
+### Moving residents and local encounters
+
+In the larger town, 25 residents make daily plans, walk along streets in
+15-minute steps and talk at seven breaks over two days. Only people who
+reach the same venue can meet. The itinerary and the decision to attend
+belong to each resident. The clock supplies times and conversation windows.
+
+```bash
+python -m edsl.examples.shared_state.small_town --output artifacts/small-town/scripted
+python -m edsl.examples.shared_state.small_town_explorer
+```
+
+Open `artifacts/small-town/index.html`. **News paths** jumps to the dialogue
+where someone learned about the party or election. **Code** shows the model,
+including the resident commands and street network. For local inference add
+`--ollama MODEL_TAG` to the first command and write to `artifacts/small-town/live`.
+Use `--no-reflection` for the comparison in `artifacts/small-town/no-reflection`.
+Rebuild the explorer after saving each run.
+
+The town uses exact topic matches for retrieval and keywords for news
+transmission. A pair counts as a contact even if the residents stayed silent.
+Presence at the café at 19:00 includes incidental visitors. Check the RSVP
+and attendance fields separately. Repeat across seeds before drawing
+conclusions about reflection.
 
 ### From hypotheses to structural causal models
 
@@ -597,6 +927,578 @@ Open `artifacts/wage-study/index.html` to inspect the original experiment,
 the assigned requests and three exploratory changes to wording. The report
 compares wage responses and displays the questions with their realized inputs.
 
+### Inspect a saved simulation
+
+```python
+from pathlib import Path
+from edsl.sharedstate import Simulation, SimulationResults
+
+root = Path("artifacts/generative-town/scripted")
+plan = Simulation.from_json((root / "plan.json").read_text())
+result = SimulationResults.from_json((root / "result.json").read_text())
+frames = plan.replay_steps(result)
+print(frames[-1]["states"]["Ben"][0]["memories"])
+result.decision_report(root / "decisions.html")
+```
+
+`replay_steps` runs the plan in Python with the recorded model answers.
+It checks the scenarios and final outputs, with no new inference. Each frame
+includes run metadata, round, step, events, decisions and a copy of each
+machine's state indexed by member. Setup is round zero. Parallel updates
+produce a single frame after all pending changes commit. Snapshot storage
+grows with state size and step count. Use a small run for inspection.
+The HTML decision report includes model inputs and answers. The town
+explorer also includes private memories. Review both before sharing.
+
+## Discrete choice models
+
+An employer reviews applications after 48 hours. The process determines
+when to decide. A `MultinomialLogit` gives each available applicant and the
+option of hiring nobody a probability. Each decision samples one ID.
+Fitting and simulation both run locally without an LLM.
+
+### Fit or import preferences
+
+Each observation contains all the alternatives the decision maker
+considered and the ID of the one they chose. Use consistent feature units
+and unique, nonempty text IDs within each set. Use `id_column="worker_id"`
+for a different ID column. Supply the outside option once, separately
+from the applicants. Its fixed utility anchors the utility scale's location.
+
+```python
+from edsl.sharedstate import ChoiceModel, MultinomialLogit, Process, Simulation
+from edsl.examples.shared_state.hiring_choice import (
+    FEATURES, OUTSIDE, applicant, synthetic_history,
+)
+
+# Synthetic data for illustration, with one to five applicants per employer.
+pools, winners = synthetic_history(n=3000)
+fitted = MultinomialLogit.fit(
+    pools, winners, features=FEATURES, outside_option=OUTSIDE
+)
+policy = ChoiceModel.from_json(fitted.to_json())
+print(policy.coefficients)
+pool = [applicant("A", 20, 4.6), applicant("B", 30, 4.6)]
+print(policy.probabilities(pool))
+print(policy.sample(pool, seed=42))
+```
+
+Only fitting requires NumPy. To use coefficients from another estimator,
+construct the model directly. Each utility is the dot product of the
+record's features with the common coefficient vector. Here `hire` is one
+for every applicant. Its coefficient is the intercept relative to no hire.
+
+```python
+from edsl.sharedstate import MultinomialLogit
+
+imported = MultinomialLogit(
+    coefficients={"hire": 2.0, "hourly_rate": -0.08, "rating_above_four": 1.25},
+    outside_option={"id": "no_hire", "utility": 0.0},
+)
+assert imported.probabilities([]) == {"no_hire": 1.0}
+```
+
+The fitter maximizes the conditional log likelihood. Without an outside
+option, features constant within every set cancel out. Check for redundant
+features and separation if a fit fails. A positive `l2` adds a quadratic
+penalty to the summed loss. Check predicted shares on held-out decisions
+before using the model for counterfactuals. The model shares coefficients
+across decisions and assumes that the odds between two alternatives stay
+fixed when another option enters. For tastes that vary across people, see [mixed logit](#mixed-logit-for-repeated-choices).
+
+### Decide inside a process
+
+Continue with the fitted policy and example pool above.
+
+```python
+employer = (
+    Process("employer")
+    .wait(48)
+    .choose(alternatives="applications", model=policy, save_as="selected_worker")
+    .finish()
+)
+plan = Simulation(
+    processes={"employers": employer},
+    population=[{"applications": pool}, {"applications": []}],
+    until=72,
+).replicate(10)
+
+restored = Simulation.from_json(plan.to_json())
+rows = restored.run().rows["runs"]
+decisions = rows[0]["selected_worker"]
+assert decisions[0]["time"] == 48
+assert decisions[1]["choice"] == "no_hire"
+```
+
+Each population row supplies its own set at construction. The choice is
+drawn when the actor reaches that step. An earlier timeout leaves no
+choice entry. `save_as` names an event log containing `process`, `job`,
+`time` and `choice`. Use a distinct name for each decision in a process.
+To pair trials across scenarios, keep the process group, output name,
+population order and alternative order stable.
+
+For a changing set of applicants, use the expression
+`policy.choose(field("applications"))` inside a machine command. For
+example, `assign("worker", policy.choose(arg("available")))` stores the
+selected ID in state for later decisions. Bind a sequence of records,
+validate IDs and feature values at the input boundary with
+`policy.prepare(records)`, and supply an outside option if the set can
+be empty. By default a simulation supplies the trial seed and command key.
+Use distinct keys for several draws inside one command. Outside a simulation,
+supply an explicit seed and vary the key for repeated draws.
+
+The plan contains numeric inputs, coefficients and ordinary machine
+expressions. For trusted plans, run
+`restored.run(backend="rust", optimize=True)`. To reproduce the three-price
+experiment with 5,000 trials per price, run
+`python -m edsl.examples.shared_state.hiring_choice` with NumPy and Cargo
+installed. The fitted model, plans and summary go in `artifacts/hiring_choice/`.
+
+## Mixed logit for repeated choices
+
+An employer may consistently favor specialists, even when two employers
+face identical prices. `MixedLogit` draws a coefficient vector for each actor
+in a trial. Each decision gets its own logit draw conditional on that vector.
+
+### Inspect individual and population preferences
+
+```python
+from edsl.sharedstate import MixedLogit, ChoiceModel, Process, Simulation
+
+model = MixedLogit(
+    means={"hire": 0.5, "price_premium": -0.8, "specialist": 0.25},
+    stddevs={"specialist": 1.5},
+    outside_option={"id": "no_hire", "utility": 0.0},
+)
+pool = [
+    {"id": "generalist", "hire": 1, "price_premium": 0, "specialist": 0},
+    {"id": "specialist", "hire": 1, "price_premium": 0, "specialist": 1},
+]
+firm = model.for_actor("employers:0", seed=0)
+print(firm.coefficients)
+print(firm.probabilities(pool))    # this employer
+print(model.probabilities(pool))   # population average, requires NumPy
+```
+
+The specialist coefficient varies normally across employers. The other
+coefficients stay fixed. Each unit of `price_premium` represents 10 dollars per
+hour above a baseline of 30 dollars. These standard deviations describe differences between
+people. They are separate from uncertainty in the estimated means. A normal
+coefficient can take either sign, so leave price fixed if every employer
+should prefer a lower price with other attributes held equal.
+
+### Estimate from repeated decisions
+
+```python
+from edsl.examples.shared_state.mixed_hiring import FEATURES, OUTSIDE, history
+
+menus, winners, firms = history()  # 500 synthetic firms, 8 choices each
+fitted = MixedLogit.fit(
+    menus, winners,
+    actor_ids=firms,
+    features=FEATURES,
+    random_features=["specialist"],
+    outside_option=OUTSIDE,
+    order=25,
+)
+policy = ChoiceModel.from_json(fitted.to_json())
+print(policy.means, policy.stddevs)
+```
+
+Supply one observed choice, one set of considered alternatives and one
+stable actor ID per decision. Observations may be interleaved. For each
+actor, the fitter multiplies the conditional probabilities of their decisions
+before averaging over possible tastes. Assigning fresh IDs to repeated
+decisions loses the information about persistence. Use
+`policy.log_likelihood(menus, winners, actor_ids=firms, order=25)` to score
+a panel. For predictive evaluation, hold out whole employers.
+
+Fitting uses NumPy and SciPy. Population probabilities and panel likelihoods
+use NumPy. The fitted simulation itself needs neither library for choice
+evaluation. This implementation supports independent normal coefficients.
+It uses Gauss-Hermite quadrature with `order` points per random coefficient,
+from 2 to 100 per dimension and up to 4,096 combinations. Check sensitivity
+by refitting at a higher order. Optimizer convergence alone cannot establish
+that the data identify the spreads.
+
+### Run two decisions per employer
+
+```python
+employer = (
+    Process("employer")
+    .choose("applications", model=policy, save_as="first")
+    .wait(30)
+    .choose("applications", model=policy, save_as="second")
+    .finish()
+)
+plan = Simulation(
+    processes={"employers": employer},
+    population=[{"applications": pool}],
+).replicate(5000)
+rows = plan.run(backend="rust", optimize=True).rows["runs"]
+same = sum(r["first"][0]["choice"] == r["second"][0]["choice"] for r in rows)
+print(same / len(rows))
+```
+
+A process identifies each actor by group and row, such as `employers:0`.
+Keep group names and population order stable across scenarios. The trial
+seed and actor ID determine tastes. The step name distinguishes decisions.
+For a changing menu inside a machine command, use
+`policy.choose(field("applications"), actor=field("employer_id"))`.
+A scheduled command supplies its seed and decision key. Pass distinct
+`key` values for multiple choices within the same command. To reproduce a
+single numeric decision use `policy.sample(pool, actor="employers:0", seed=0,
+key="choose.employers.first:0")`.
+
+Run `python -m edsl.examples.shared_state.mixed_hiring` with NumPy, SciPy
+and Cargo to save the model, plan and summary under `artifacts/mixed_hiring/`.
+The report compares the simulated repeat rate to the joint model prediction
+and to independent decisions with identical marginal shares. All three
+count choosing no hire twice as a repeat.
+
+## Equilibrium and best responses
+
+A simulation answers what happens under a given set of policies and forecasts.
+An `Equilibrium` adds two checks. Do forecasts agree with simulated outcomes?
+Could an actor improve its mean payoff by changing its own policy? You can use
+either check separately or combine them.
+
+For example, a shop stocks a quantity before shoppers arrive. An expected
+shortage deters some shoppers. The seller earns two per sale and pays one per
+unit stocked. Start with the example's shop machine and schedule.
+
+```python
+from edsl.examples.shared_state.equilibrium import inventory
+from edsl.sharedstate import BestResponse, Equilibrium, FixedPoint, Regret
+
+study = Equilibrium(
+    inventory().simulation,
+    # Move the demand forecast 75% of the way toward simulated demand.
+    updates=(FixedPoint("forecast", "demand", rate=0.75),),
+    # Compare four stock levels while holding the forecast fixed.
+    strategies=(BestResponse("seller", "profit", {"stock": [4., 6., 8., 10.]}),),
+    convergence=Regret(tolerance=1e-6, residual_tolerance=1e-5),
+    report=("demand",),
+).grid(potential=[6., 8., 10.])
+
+fit = Equilibrium.from_json(study.to_json()).solve()
+assert all(r["converged"] for r in fit.rows["solutions"])
+assert [fit.fitted(i).parameters["stock"] for i in range(3)] == [6., 8., 10.]
+```
+
+Each grid cell starts from the initial profile. The solver first updates all
+fixed points together. The residual is the largest absolute difference between
+a parameter and its target before damping. When the residual is small enough,
+the solver tests each role's candidate policies at the same profile. It takes
+the single most profitable move, retaining the incumbent on ties. It repeats
+until no candidate gains more than the regret tolerance, a profile repeats,
+or the iteration budget runs out.
+
+- `FixedPoint` takes the mean of a numeric output across repetitions, element by
+  element for vectors. `EmpiricalCDF` learns a distribution at equally spaced
+  thresholds. Its optional group and integral fields support the job search
+  model in `examples/job_search_equilibrium/general.py`.
+- A `BestResponse` can vary several parameters together. For a population,
+  specify `member=i` to change only slot i of each policy vector and compare
+  slot i of the recorded payoff vector. Include the initial value in each
+  choice list. The plan defines who sees each parameter.
+- Choose the batch size with `simulation.replicate(n)`. The optimizer pairs
+  alternatives on the same seeds and repeats the checks on the next n seeds
+  without further learning. Deterministic models give identical outcomes.
+- `fit.solutions`, `fit.iterations` and `fit.responses` are EDSL datasets.
+  The solution includes held-out residual and regret, training diagnostics,
+  final parameters, and requested report columns in replicate order.
+  Check for `converged`, `cycle`, `max_iterations` or `validation_failed`.
+  A null regret means the solver skipped that search. A finite search only
+  rules out the tested deviations up to the chosen tolerance.
+
+The full solve runs in the compiled executable. By default, it requires typed
+Rust. Select `solve(optimize=False)` for the general Rust scheduler. Use a
+standalone plan without `Ask` steps.
+
+### Differentiated products and merger simulation
+
+The [PyBLP model description](https://pyblp.readthedocs.io/en/stable/background.html)
+motivates a second use of the same solver. Buyer types assign logit probabilities
+to products and the option of buying nothing. The product machines measure
+market shares and price derivatives, then update prices using each owner's
+profit gradient across its products.
+
+```python
+from edsl.examples.shared_state.product_market import example, experiment
+
+results = experiment(example(), merged_owners=(0, 0, 2))
+print(results["baseline"]["prices"])
+print(results["merger"]["prices"])
+```
+
+The experiment first solves prices with independent owners. It then hides
+product quality and costs. With the distribution of buyer tastes fixed,
+it adds the log ratio of observed to predicted shares to each product's
+utility intercept. A simultaneous update solves the pricing equations for
+marginal costs. Finally, it applies the recovered inputs to the new ownership
+structure. The first two products now share a profit objective.
+
+Run `python -m edsl.examples.shared_state.product_market` to save three
+serialized problems, traces and a summary under `artifacts/equilibrium/products/`.
+The example covers a single synthetic market, constant marginal costs and a
+finite distribution of tastes. It solves first-order conditions. The next
+example estimates price sensitivities across multiple markets.
+
+## Calibrating a simulation to observations
+
+Call `Simulation.fit` or `Equilibrium.fit` to connect data to the compiled GMM
+estimator. Both accept a CSV path, records, an EDSL Dataset, a ScenarioList or a
+pandas DataFrame. Supply bounds for float parameters. The model supplies the
+starting values and the predicted quantities.
+
+### Match statistics from a sample
+
+```python
+from edsl.examples.shared_state.moment_estimation import service_times
+from edsl.sharedstate import ObservedMoment
+
+observations = [{"duration": x} for x in [2., 3.5, 3.5, 3.5, 3.5, 5.]]
+fit = service_times().simulation.fit(
+    data=observations,
+    parameters={"setup": (0., 4.), "width": (0.1, 6.)},
+    moments=[
+        ObservedMoment("time", "duration"),
+        ObservedMoment("square", "duration", statistic="second_moment"),
+    ],
+)
+print(fit.estimates)
+```
+
+Without a population binding the estimator treats each observed statistic as
+a fixed target and averages the scalar simulated output over repetitions.
+Choose `mean`, `second_moment` or `variance` (divisor n). Only the observed side
+gets this transformation. For instance, the simulation records squared
+duration itself. Standard errors in this mode describe simulation uncertainty
+conditional on the targets.
+
+### Predict outcomes for individual people
+
+The [AER TravelMode data](https://vincentarelbundock.github.io/Rdatasets/doc/AER/TravelMode.html)
+cover 210 travelers choosing among four modes between Sydney and Melbourne.
+The example downloads the public CSV once, verifies its checksum, and combines
+the four alternatives into one record per person before splitting the sample.
+
+```python
+from edsl.examples.shared_state.travel_calibration import (
+    estimate, travelers, MODES,
+)
+
+data = travelers("artifacts/calibration/TravelMode.csv")
+fit = estimate(data)
+print(fit.choice_scores(MODES))
+fit.report("artifacts/calibration/choices.html", percentages=MODES, choices=MODES)
+```
+
+The example builds a reusable `CalibrationPlan` and calls its `fit` method with the following bindings.
+
+- `population="people"` creates a population member for each training record.
+  `inputs={"gcost": "gcost", "wait": "wait", "travel": "travel"}` maps each
+  member attribute to a column. Use a sample member to declare the expected
+  types. The fitter projects only the listed fields into members.
+- `moments={"air": "air_chosen", ...}` pairs predicted probabilities with
+  observed indicators in record order. Each pair contributes one mean error.
+  Additional `checks` compare predictions with outcomes excluded from fitting.
+  The car share is implied by the other three shares. In-vehicle time is a
+  separate check on the choices the model predicts.
+- `holdout=0.2, key="person", split_seed=42` reserves 42 travelers. A stable ID
+  makes split membership independent of row order. Alternatively supply a
+  second dataset as `holdout`. IDs must be unique across the two samples.
+  The fitted parameters stay fixed when scoring held-out inputs.
+- `group_by="party"` reports gaps for solo and group travel separately.
+  A positive gap means overprediction. In this split the model overpredicts
+  flying for group travelers and underpredicts it for solo travelers. These
+  are descriptive comparisons on small samples.
+
+Run `python -m edsl.examples.shared_state.travel_calibration` for the full
+report. The choice score sums squared probability errors across alternatives
+and averages across people. Its baseline uses the training shares for everyone.
+Use `fit.summary`, `fit.residuals` and `fit.sensitivity` as EDSL datasets.
+Sensitivity is a local derivative of the fitted moment, with the instrument
+included when supplied. Check `fit.estimation.rows["status"]` before reusing
+`fit.fitted()` or passing new input records to `fit.fitted(data)`.
+
+The JSON returned by `fit.to_json()` includes training inputs, targets and
+individual residuals. Keep it private when observations are sensitive.
+`CalibrationResults.from_json(text)` restores the fit without rerunning it.
+The HTML report includes aggregate results and subgroup labels. Review
+small groups before sharing. For paired data with multiple simulation
+repetitions, the report omits standard errors because labels are reused.
+
+## Comparing models on shared folds
+
+Use `CalibrationPlan` to save a fitting recipe independently of the sample.
+Give `CrossValidation` a dictionary of named recipes and one outcome to score.
+Each candidate sees exactly the same training and held-out rows in each fold.
+
+Suppose two models predict the share of visits lasting more than four minutes.
+One fits setup time and fixes the range of service times. The other estimates
+both parameters. Both reserve the long-visit share as a check. The following
+example uses 60 synthetic visits across 20 days.
+
+```python
+from dataclasses import replace
+from edsl.examples.shared_state.model_comparison import service_simulation, service_records
+from edsl.sharedstate import CalibrationPlan, CrossValidation, ObservedMoment
+
+data = service_records()
+# The example machine records time, squared time and a long-visit indicator.
+simulation = service_simulation()
+fixed = CalibrationPlan(
+    simulation,
+    parameters={"setup": (0.0, 4.0)},
+    moments={"time": "duration"},
+    checks={"late": "late"},
+)
+flexible = replace(
+    fixed,
+    parameters={**fixed.parameters, "width": (0.1, 6.0)},
+    moments=(*fixed.moments, ObservedMoment("square", "duration", "second_moment")),
+)
+design = CrossValidation(
+    {"Fixed range": fixed, "Estimated range": flexible},
+    key="visit", block_by="day", folds=3, seed=42, score="late",
+)
+print(design.split(data)[:3])  # inspect assignments before compiling
+result = CrossValidation.from_json(design.to_json()).run(data)
+print(result.rows["scores"])
+result.report("artifacts/calibration/comparison.html")
+```
+
+- `key` identifies unique observations. `block_by` keeps related records
+  together. The splitter places the largest blocks first, assigning each to
+  the smallest fold. It breaks ties between equal-sized blocks using the seed
+  and block ID. Reordering rows leaves membership unchanged. This split does
+  not enforce chronological order.
+- Each candidate can use different estimation moments. All must predict the
+  same scored outputs against the same columns and statistics. EDSL fits on
+  training rows only. Python coordinates the fits and Rust runs estimation
+  and prediction. A new sample can require another compilation. If any fit
+  fails to converge or is rank deficient, the comparison stops.
+- For individual predictions, `score` reports root mean squared error (RMSE)
+  across held-out rows. For aggregate predictions, each fold contributes
+  the squared error of its predicted statistic, weighted by its row count.
+  The baseline predicts the corresponding statistic from training rows.
+- For individual choices, replace `score` with `choices=("yes", "no")` or
+  another complete set of probability outputs. The Brier score averages
+  the sum of squared probability errors per row. The baseline predicts the
+  training shares. Use `group_by` to report subgroup performance separately
+  from how the folds are assigned.
+
+Inspect `result.scores`, `result.folds`, `result.predictions` and
+`result.assignments` as EDSL datasets. Fold indices start at zero in the
+data and one in the report. Review estimates at bounds and check for
+scores driven by one fold. Refit the selected recipe with
+`design.candidates[name].fit(data)`. Evaluate the selection on a separate
+test sample if you need a final estimate of predictive performance.
+
+Save a recipe with `design.to_json()` or the completed comparison with
+`result.to_json()`. The latter includes IDs and held-out observations.
+Use `CrossValidationResults.from_json(text)` to reopen the comparison
+without compiling. The HTML omits individual records but can reveal small
+groups. Run `python -m edsl.examples.shared_state.model_comparison` for
+both the service and individual travel-choice examples.
+
+## Estimating simulation parameters
+
+Use `GMM` to estimate parameters of a `Simulation` or an `Equilibrium`. The
+same compiled estimator supports simulated method of moments and one-step or
+two-step generalized method of moments (GMM). Each moment is a recorded output
+minus a target, optionally multiplied by an instrument. A simulated average
+service time and a demand error multiplied by a cost shifter are both examples.
+
+### Match summary statistics
+
+Suppose a service takes a fixed setup time plus a uniformly distributed extra
+duration. We observe an average duration of 3.5 and an average squared duration
+of 13. The service machine records both values on each trial.
+
+```python
+from edsl.examples.shared_state.moment_estimation import service_times
+from edsl.sharedstate import GMM, Moment
+
+study = GMM(
+    service_times(batch=2048).simulation,
+    bounds={"setup": (0., 4.), "width": (0.1, 6.)},
+    moments=(Moment("time", 3.5), Moment("square", 13.)),
+)
+fit = GMM.from_json(study.to_json()).fit()
+print(fit.rows["status"], fit.estimates)
+print(fit.rows["objective"], fit.rows["validation_objective"])
+if fit.rows["converged"]:
+    calibrated = fit.fitted()
+```
+
+The starting values come from the simulation parameters. The Rust executable
+uses the same seeds at each proposed parameter vector. It compares moves along
+each coordinate with a joint Gauss–Newton step, trying shorter steps when
+needed. The search radius is a fraction of each parameter's bound range.
+Convergence is local. Test different starting values when several solutions
+are plausible.
+
+The objective is the weighted sum of products of mean moment errors. The
+default identity matrix gives the sum of squared means. Use `weights=` for a
+symmetric positive definite matrix. Set `two_step=True` to run again with the
+inverse centered covariance of the first step's moment contributions.
+A singular covariance raises an error. Check for redundant moments before
+specifying a positive diagonal adjustment with `ridge=`.
+
+### Estimate demand with instruments
+
+The example constructs 66 synthetic markets by crossing eleven cost shocks
+with six demand shocks. Each market has two products, an outside good, and two
+equally weighted buyer types. Their price sensitivities are the mean plus or
+minus the spread. Prices depend on both shocks. The cost shock shifts prices
+and is excluded from buyer utility.
+
+```python
+from edsl.examples.shared_state.moment_estimation import (
+    demand_fit, market_data, pricing_experiment,
+)
+
+records = market_data()  # Two prices, two inside shares and a cost shifter
+study = demand_fit(records)
+fit = study.fit()
+assert fit.rows["converged"]
+counterfactual = pricing_experiment(fit)
+print(counterfactual["merger"]["prices"])
+```
+
+For every candidate mean and spread, the inner equilibrium inverts observed
+shares to recover product utility intercepts. A market's error is the average
+difference between those intercepts and measured qualities. The outer fit
+uses four moments, the error alone and the error multiplied by each of the
+first three powers of the cost shock. This illustrates a subset of the
+[PyBLP estimation workflow](https://pyblp.readthedocs.io/en/stable/background.html).
+The balanced design makes recovery nearly exact. The merger experiment
+transfers the estimated preferences to a new hypothetical market with specified
+costs and compares independent and joint ownership.
+
+### Check identification and uncertainty
+
+- A scalar output contributes one observation per repetition. A vector contributes
+  one per element. A vector target pairs with those elements within each run.
+  Use separate indexed moments such as `Moment("shares", 0.24, index=1)`
+  to match individual components. Align all observation rows across moments.
+- Check `fit.rows["stages"]`, `fit.iterations` and `fit.moments`. The optimizer
+  reports `converged`, `rank_deficient` or `max_iterations`. The validation
+  objective uses fresh seeds with the final weights. Deterministic input data
+  are unchanged by reseeding.
+- Standard errors use a numerical Jacobian and a sandwich covariance for smooth
+  moments with independent rows. Aggregate dependent observations to independent
+  units first. Fixed targets are treated as known. The service example therefore
+  measures simulation variability. Standard errors are omitted at a bound,
+  after a failed fit or when there are too few rows.
+- Use a standalone design without `Ask` or grid axes. Typed Rust is the default.
+  For the general Rust scheduler, call `fit(optimize=False)`. Run
+  `python -m edsl.examples.shared_state.moment_estimation` to reproduce the
+  examples and save JSON under `artifacts/equilibrium/estimation/`.
+
 ## Neural decision rules
 
 A resident can use a frozen feedforward network inside its decision command.
@@ -727,6 +1629,15 @@ immutable typed tables. A seed override changes the trial draws for that call.
 It leaves the initial population embedded in the plan unchanged. The opinions
 model is deterministic, so changing its seed only changes the metadata.
 
+To fit a decision rule iteratively, keep a compiled worker alive and pass
+`worker.run(parameters={"weight": 0.25})` on an ungridded `opinions()` plan.
+Both Rust schedulers accept non-grid signed integers, floats and nonempty
+float lists of the original length. Keep the original numeric types. Overrides
+last one request and appear in the `param.*` result columns. The standalone
+`--worker` protocol accepts the same optional `parameters` object alongside
+`seed`. The source example in `examples/job_search_equilibrium` updates
+worker beliefs about competing applicants without rebuilding the executable.
+
 The typed loop stores recorded values in native vectors. Both schedulers can
 export column-oriented JSON with `columns=True`. The returned
 `SimulationColumns` exposes `.runs`, `.rounds` and `.events` as EDSL datasets.
@@ -812,8 +1723,12 @@ assignments are cell IDs on a grid. Other filters keep their ordinary scans.
 
 ## Examples
 
-From the source checkout, compare the clocks, carwash, bank and gas station
-models against SimPy. The optional `--scale` flag adds a batch of 100 clock
+From the source checkout, compare the introductory clocks and adaptations
+of all seven models in the [SimPy example gallery](https://simpy.readthedocs.io/en/latest/examples/index.html).
+The machine shop preempts lower-priority work, the cinema cancels requests
+for a sold-out film, and the message models simulate delivery delays and
+independent FIFO inboxes. A separate parcel grid exercises a bounded
+store, priority service and a nested event condition together. The optional `--scale` flag adds a batch of 100 clock
 trials and a queue with 1,000 customers.
 
 ```bash

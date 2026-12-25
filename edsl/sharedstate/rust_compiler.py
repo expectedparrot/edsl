@@ -52,7 +52,7 @@ _EXPRESSIONS = (
     | set(
         """
     indexed_get ref record type reduce equals not_equals and or if not let fold iterate map_items
-    filter_items map_sequence concat minimum seeded_integer seeded_order splitmix_integer splitmix_shuffle within_radius decimal_units
+    filter_items sort_items map_sequence concat minimum seeded_integer seeded_order splitmix_integer splitmix_shuffle within_radius decimal_units
     round_ratio map_of neural_network
 """.split()
     )
@@ -211,6 +211,12 @@ class _Emitter:
                 let c = &c.bind({_quote(kw["name"])}, &bound);
                 {emit(kw["body"])}
             }}"""
+        if op == "sort_items":
+            reverse = "true" if kw.get("descending", False) else "false"
+            return f"""sort_items(c, {emit(args[0])}, {reverse}, |item| {{
+                let c = &c.bind({_quote(kw["item"])}, item);
+                Ok({emit(kw["key"])})
+            }})?"""
         if op in ("map_sequence", "filter_items", "map_items"):
             if op == "map_items":
                 return f"""{{

@@ -62,12 +62,13 @@ def _call(call):
         call = ask.then
     name = _quote(call.target)
     if isinstance(call, Pair):
+        by = "None" if call.by is None else f"Some({_quote(call.by)})"
         bindings = "\n".join(
             f"inputs[{_quote(k)}]=s.view({name},j,{_quote(v)})?;"
             for k, v in call.inputs.items()
         )
         return f"""
-        for (a,b) in s.pairs({name},{_quote(call.left)},{_quote(call.right)})? {{
+        for (a,b) in s.pairs({name},{_quote(call.left)},{_quote(call.right)},{by})? {{
             for (i,j) in [(a,b),(b,a)] {{
                 let mut inputs=json!({{}});
                 {bindings}
@@ -81,6 +82,9 @@ def _call(call):
     order = f"s.order({name})?" if mode == "random" else f"0..s.states[{name}].len()"
     shared = ["let mut inputs=json!({});"]
     members = []
+    guard = ""
+    if isinstance(call, Each) and call.where is not None:
+        guard = f"if !boolean(s.view({name},i,{_quote(call.where)})?)? {{ continue; }}"
     indices_by_key = {}
     answers = []
     bindings = [("inputs", key, value) for key, value in call.inputs.items()]
@@ -106,6 +110,10 @@ def _call(call):
             members.append(
                 f"{dest}[{_quote(key)}]=s.lookup({name},i,{match},{target},{field},&{index})?;"
             )
+        elif v.op == "own":
+            members.append(
+                f"{dest}[{_quote(key)}]=s.view({name},i,{_quote(v.args[0])})?;"
+            )
         elif v.op == "member":
             members.append(
                 f"{dest}[{_quote(key)}]=s.members[{name}][i][{_quote(v.args[0])}].clone();"
@@ -120,6 +128,7 @@ def _call(call):
     return f"""{{
         {init if staged else ''}
         for i in {order} {{
+            {guard}
             {'let mut inputs=inputs.clone();' if staged else init}
             {'let mut scenario=scenario.clone();' if staged and ask is not None else ''}
             {' '.join(members)}
@@ -204,7 +213,7 @@ fn record(s:&mut Trial,row:&mut V) -> R<()> {{ {record} Ok(()) }}
 
 
 class _Project(RustCompiler):
-    def __init__(self, plan, target, optimize):
+    def __init__(self, plan, target, optimize, *, equilibrium=None):
         super().__init__(
             SharedState(**{k: plan.machine(k) for k in plan.machines}), target=target
         )
@@ -217,9 +226,31 @@ class _Project(RustCompiler):
             from .typed_layout import columns
 
             self.plan_code += columns({})[0]
-            self.plan_code += "\nfn specialized(_:Options) -> Option<Tables> { None }\n"
+            self.plan_code += (
+                "\nfn specialized(_:&Options) -> Option<Tables> { None }\n"
+            )
         else:
             self.plan_code += (_ASSETS / "typed.rs").read_text(encoding="utf-8") + typed
+
+        self.plan_code += (
+            f"\nconst SOLVING: bool = {str(equilibrium is not None).lower()};\n"
+        )
+        if equilibrium is None:
+            self.plan_code += "\nfn main() -> R<()> { simulation_main() }\n"
+        else:
+            spec = _quote(json.dumps(equilibrium, allow_nan=False))
+            self.plan_code += f"\nconst SOLVER_SPEC: &str = {spec};\n"
+            self.plan_code += (
+                f"const SOLVER_TYPED: bool = {str(self.is_typed).lower()};\n"
+            )
+            self.plan_code += (_ASSETS / "equilibrium.rs").read_text(encoding="utf-8")
+            solver = "equilibrium"
+            if "estimation" in equilibrium:
+                solver = "moments"
+                self.plan_code += (_ASSETS / "moments.rs").read_text(encoding="utf-8")
+            self.plan_code += (
+                f"\nfn main() -> R<()> {{ {solver}::solve(solver_workers()?) }}\n"
+            )
 
     def write(self, directory, *, server=False):
         root = super().write(directory)
@@ -310,8 +341,7 @@ class _Worker:
         self._errors = errors
         self._workers = workers
         self._lock = Lock()
-        # Worker options have already been validated. Only the integer seed
-        # varies within each output mode.
+        # Keep seed-only requests on the existing fast path.
         self._requests = {
             columns: b'{"seed":%d,"workers":'
             + json.dumps(workers).encode()
@@ -321,8 +351,12 @@ class _Worker:
             for columns in (False, True)
         }
 
-    def run(self, *, seed=None, columns=False):
-        """Change the trial seed only. The compiled initial population stays fixed."""
+    def run(self, *, seed=None, columns=False, parameters=None):
+        """Override the seed or non-grid numeric parameters for one request.
+
+        Supply the original types (signed integers, floats or same-length
+        float lists). Omitted values always come from the compiled design.
+        """
         self._compiler._options(self._workers, columns)
         if seed is None:
             seed = self._compiler._seed
@@ -332,6 +366,23 @@ class _Worker:
         ):
             raise ValueError("Invalid seed range")
         request = self._requests[columns] % seed
+        if parameters is not None:
+            if not isinstance(parameters, dict) or not all(
+                isinstance(k, str) for k in parameters
+            ):
+                raise ValueError("Expected a map of parameter names to values")
+            request = (
+                json.dumps(
+                    dict(
+                        seed=seed,
+                        workers=self._workers,
+                        columns=columns,
+                        parameters=parameters,
+                    ),
+                    allow_nan=False,
+                ).encode()
+                + b"\n"
+            )
         with self._lock:
             if self._child.poll() is not None:
                 raise RuntimeError("Simulation worker is closed")

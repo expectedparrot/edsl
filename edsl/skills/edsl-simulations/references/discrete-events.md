@@ -87,3 +87,32 @@ Validate and run the saved design with `ep state plan queue.json` and
 `ep state run-plan queue.json --backend python -o tables.json`. Check the
 JSON envelopes for `status` and `warnings`. For the compiled path, read
 `ep skills show edsl-shared-state-rust --reference references/typed-plans.md`.
+
+## Interruptible work, shared signals and message delivery
+
+Use `InterruptibleTimer` from `edsl.sharedstate` when a job must preserve
+unfinished work. Create a timer with `work = InterruptibleTimer(c, "finish")`
+and merge `**work.fields` with `**c.fields`. Use
+`InterruptibleTimer.payload("press")` as the value for external events.
+In `c.command(schedule=...)`, use actions such as
+`work.start(work.key, 10, when=c.kind == "begin")`,
+`work.pause(work.key, when=c.kind == "break")` and
+`work.resume(work.key, when=c.kind == "repair")`. On `work.fired`, stop
+the timer or start a fresh interval. Enable at most one action per key
+per dispatch. Use `work.fired` for completion effects because old timeouts
+still consume rounds. Test a pause at 3 and resume at 5. A ten-unit task
+must finish once at 12.
+
+The source checkout includes these other patterns in `examples/simpy_models`.
+
+- `shop.py` keeps one FIFO repair queue and pauses background work while
+  repairs take priority. Use separate text keys for independent timers.
+- `cinema.py` removes all waiting requests for a sold-out title at once,
+  preserving the relative order of the others.
+- `messages.py` schedules delivery after a delay and gives each subscriber
+  an unbounded FIFO. Check undelivered messages at the horizon separately
+  from messages that reached a busy reader's inbox.
+
+For a reusable resource, bounded store or event wait, see
+[combining handlers](event-handlers.md). Use `EventCondition` for a
+one-shot event wait and `until` for stopping an entire simulation.

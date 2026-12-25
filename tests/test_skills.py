@@ -174,13 +174,54 @@ def test_skills_search_indexes_worked_example_references():
     assert shared_state["snippet"]["path"] == "references/examples.md"
 
 
+@pytest.mark.parametrize(
+    "query,expected",
+    [
+        ("process simulation", "edsl-simulations"),
+        ("GMM", "edsl-simulations"),
+        ("cross-validation", "edsl-simulations"),
+        ("generative agents", "edsl-simulations"),
+        ("structural causal models", "edsl-simulations"),
+        ("SimPy", "edsl-simulations"),
+        ("discrete events", "edsl-simulations"),
+        ("survey quotas", "edsl-shared-state"),
+        ("live poll results", "edsl-shared-state"),
+        ("compile simulation plans", "edsl-shared-state-rust"),
+    ],
+)
+def test_simulation_and_survey_skill_routing(query, expected):
+    result = CliRunner().invoke(skills_command, ["search", query, "--limit", "1"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["data"]["results"][0]["name"] == expected
+
+
+def test_process_guide_runs_from_installed_skill(tmp_path):
+    runner = CliRunner()
+    name = "edsl-simulations"
+    result = runner.invoke(
+        skills_command, ["install", "--skill", name, "--target", str(tmp_path)]
+    )
+    assert result.exit_code == 0, result.output
+    bundle = tmp_path / name
+    for path in ("SKILL.md", "references/processes.md"):
+        guide = (bundle / path).read_text(encoding="utf-8")
+        # The first example in each guide is self-contained and needs no Cargo.
+        code = guide.split("```python\n", 1)[1].split("```", 1)[0]
+        scope = {}
+        exec(compile(code, str(bundle / path), "exec"), scope)
+        one, two = scope["rows"]
+        assert one["rejections"] == two["rejections"] == 0
+        assert len(one["abandoned"]) > 0 and not two["abandoned"]
+        assert len(one["completed"]) + len(one["abandoned"]) == len(two["completed"])
+
+
 def test_simpy_search_and_installed_plan_guides(tmp_path):
     runner = CliRunner()
     result = runner.invoke(skills_command, ["search", "SimPy", "--snippets"])
     assert result.exit_code == 0, result.output
     hits = {row["name"] for row in json.loads(result.stdout)["data"]["results"]}
     for name, path in [
-        ("edsl-shared-state", "references/discrete-events.md"),
+        ("edsl-simulations", "references/discrete-events.md"),
         ("edsl-shared-state-rust", "references/typed-plans.md"),
     ]:
         assert name in hits

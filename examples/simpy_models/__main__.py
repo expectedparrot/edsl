@@ -14,12 +14,20 @@ from . import (
     Job,
     bank_jobs,
     bank_renege,
+    breakdowns,
     carwash,
     carwash_jobs,
     clocks,
+    event_latency,
     fuel_requests,
     gas_station,
+    machine_shop,
+    message_times,
+    movie_renege,
+    parcel_line,
+    process_communication,
     service_queue,
+    ticket_requests,
 )
 
 
@@ -37,6 +45,27 @@ def cases():
     ]
     yield "station", gas_station().grid(capacity=caps), lambda: [
         reference.gas_station(fuel, capacity=n) for n in caps
+    ]
+
+    delays = [0.0, 5.0, 10.0]
+    yield "latency", event_latency().grid(latency=delays), lambda: [
+        reference.message_pipe(range(5, 100, 5), latency=d) for d in delays
+    ]
+    times = message_times()
+    yield "communication", process_communication(), lambda: [
+        reference.message_pipe(times, service=(4, 9))
+    ]
+    repairs = [2.0, 4.0, 6.0]
+    failures = breakdowns()
+    yield "shop", machine_shop(failures).grid(repair=repairs), lambda: [
+        reference.machine_shop(failures, repair=t) for t in repairs
+    ]
+    requests = ticket_requests()
+    yield "cinema", movie_renege(requests), lambda: [reference.movie_renege(requests)]
+
+    sizes = [1, 2]
+    yield "parcels", parcel_line().grid(servers=sizes, slots=sizes), lambda: [
+        reference.parcel_line(servers=n, slots=m) for n in sizes for m in sizes
     ]
 
 

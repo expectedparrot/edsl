@@ -21,7 +21,10 @@ Common tasks map directly to a skill:
 | Audit a saved `.ep` questionnaire and select edits | `ep surveys audit SURVEY`, then `edsl-surveys` |
 | Ask a model or run a saved job | `edsl-run` |
 | Import a respondent CSV | `edsl-agent-lists` |
+| Share quotas, assignments or live results across survey respondents | `edsl-shared-state` |
 | Build a causal experiment step by step from a hypothesis | `ep skills show edsl-simulations --reference references/causal-cli.md` |
+| Model queues, timed processes or interacting agents in a standalone experiment | `edsl-simulations` |
+| Compile machines or benchmark a Rust simulation | `edsl-shared-state-rust` |
 | Create a human survey link | `edsl-human-survey` |
 | Email survey respondents, or get response alerts, transcripts or AI summaries | `edsl-human-survey-notifications` |
 | Print a survey or collect scanned responses | `edsl-human-survey-paper` |

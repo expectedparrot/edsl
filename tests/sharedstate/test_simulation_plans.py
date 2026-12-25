@@ -111,6 +111,21 @@ def test_parallel_conditions_rejections():
     assert initial.rows["runs"][0]["stop_reason"] == "until"
 
 
+def test_step_replay_takes_one_snapshot_per_parallel_group():
+    plan = switches()
+    result = plan.run()
+    frames = plan.replay_steps(result)
+    assert len(frames) == 10
+    assert [e for f in frames for e in f["events"]] == result.rows["events"]
+    assert frames[0]["round"] == 0 and frames[0]["states"]["b"][0]["x"] == 0
+    assert len(frames[1]["events"]) == 2
+    assert frames[1]["states"] == {"a": [{"x": 1}], "b": [{"x": 1}]}
+    assert frames[2]["events"][0]["status"] == "rejected"
+    assert frames[2]["states"] == frames[1]["states"]
+    frames[2]["states"]["a"][0]["x"] = 99
+    assert frames[1]["states"]["a"][0]["x"] == 1
+
+
 def test_same_plan_different_information_sets():
     simultaneous = opinions().run(max_rounds=1, trace=True)
     sequential = opinions("sequential").run(max_rounds=1, trace=True)

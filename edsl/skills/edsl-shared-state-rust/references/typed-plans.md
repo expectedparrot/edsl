@@ -2,7 +2,7 @@
 
 Use a small trusted design with a Python reference. To create `queue.json`
 from an installed package, follow the example from
-`ep skills show edsl-shared-state --reference references/discrete-events.md`.
+`ep skills show edsl-simulations --reference references/discrete-events.md`.
 The Rust build needs Cargo. SimPy is only needed for independent comparisons.
 
 ## Check both the executable and the worker

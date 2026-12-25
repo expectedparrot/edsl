@@ -1,25 +1,24 @@
 ---
 name: edsl-shared-state
-description: Design, validate, run and inspect EDSL shared-state machines for interviews and simulations. Model discrete events, SimPy queues and timeouts with EventCalendar. Use for quotas, balanced assignment, live results such as poll tallies and averages, adaptive mechanisms, and retrieving a human survey's state.
-tags: [edsl, shared-state, state-machine, simulation, discrete-event, simpy]
+description: Share state across EDSL survey respondents and interviews. Use for survey quotas, balanced assignments, group decisions, live poll results, stateful survey questions, concurrent submissions and retrieving a human survey's state.
+tags: [edsl, shared-state, state-machine, survey]
 ---
 
-# State machines for interviews and simulations
+# Shared state in surveys
 
-`Machine` defines typed fields, commands, requirements, views and completion. `SharedState` groups named machines. `SharedStateMap` selects a state space by scope key. The execution backend persists it. Machine definitions are serializable data and exclude Python callbacks and model calls.
+Start with who should see each update. For example, all respondents in a study can share one quota, while each discussion group has its own poll. Pick a stable scope key for that group and a stable respondent ID for each person.
 
-Attach state reads, questions and writes in execution order. Pass a typed answer reference such as `question.answer`. Reuse the scope key and serialized state map on resume. `ep state simulate` dry-runs transitions locally. Use `ep state explore survey.ep` for a local browser walkthrough or `ep state explore results.ep` for read-only replay. Add `--output replay.html` for offline sharing. Use `ep state stress-test` to check randomized interview schedules locally and `ep state check` to verify an invariant or completion across reachable states (see `references/cli.md`). `ep state playground` tries commands on a standalone Machine.
+## Connect the survey
 
-For interactions among machines without a survey, use `Simulation`, `Population` and a schedule of `Each` and `Call` steps. Use `ep state plan --example opinions --grid '{"weight":[0,0.5,1]}' -o plan.json` to build a design, `ep state plan plan.json` to check it, and `ep state run-plan plan.json --backend python -o tables.json` to save runs, rounds and optional events. Other examples include `market`, `epidemic` and `schelling`. Inspect stop reasons and rejections before interpreting results.
+1. Define the fields, atomic commands and public views on a `Machine`. Group machines in `SharedState` and select the scope with `SharedStateMap`. See [machine definitions and scopes](references/machines-and-scopes.md).
+2. Put reads, questions and writes in the order respondents should encounter them. Pass typed references such as `question.answer` into commands. Read again to display an updated value. See [worked examples](references/examples.md).
+3. Check eligibility and reserve the last place in the same command. Two people can see the same availability before either submits. Decide what a rejected or repeated submission should do. See [quotas and live results](references/quotas-and-live-results.md).
 
-For a discrete-event simulation or a SimPy port, use `EventCalendar` to process one event per round. The [single-server queue](references/discrete-events.md) shows how to translate a timeout, preserve FIFO ties, compare service times and save the plan. Keep resource ownership and cancellation rules in the machine.
+## Rehearse and run
 
-For compilation, simulation benchmarks or game self-play, see `edsl:edsl-shared-state-rust`.
+- Use `ep state explore survey.ep` to walk through interviews, `ep state stress-test` to interleave submissions and `ep state check` to test invariants over reachable states. For individual transitions, use `ep state simulate` or `ep state playground`. See [CLI inspection and testing](references/cli.md).
+- For model interviews, use `ep run jobs.ep --local --output results.ep` or `job.run(offload_execution=False)`. Remote job execution refuses shared state. Local execution still needs access to any providers used. Reuse the scope key and serialized state map on resume. See [execution and provenance](references/survey-execution.md).
+- For [human surveys](references/human-surveys.md), check compatible question types and settings before publishing with `ep humanize create`. Inspect deployed state with `ep humanize state current UUID` or `ep humanize state events UUID`.
+- Review saved state with `ep results state --file results.ep` or `ep state explore results.ep` for a read-only replay. Add `--output replay.html` to the explorer for offline review. Exports can contain private state and answers.
 
-For a frozen decision rule, import `Dense` and `NeuralNetwork` from `edsl.sharedstate`. Use `policy.forward(...)` for a numeric check and `policy.predict(...)` to build the machine expression. Import fitted dense models with `NeuralNetwork.from_sklearn(model, inputs=[...])` or `from_torch`. Check feature order, preprocessing, output labels and score agreement before deploying. All coefficients travel with the machine. See the neural policy example in the simulation plans guide.
-
-For model interviews, run locally with `ep run jobs.ep --local --output results.ep` or `job.run(offload_execution=False)`. Remote job execution refuses shared state. Local execution still needs access to any model providers used.
-
-For human respondents, publish the survey with `ep humanize create` and read its state with `ep humanize state current UUID` or `ep humanize state events UUID`. Some question types and settings can't be combined with shared state. See [human surveys](references/human-surveys.md) first. For worked examples, see [screening against quotas and showing live results](references/quotas-and-live-results.md).
-
-[Machine definitions and scopes](references/machines-and-scopes.md) · [Survey execution and provenance](references/survey-execution.md) · [Human surveys](references/human-surveys.md) · [Worked examples](references/examples.md) · [CLI validation and simulation](references/cli.md). For respondent-level branching and recovery see `edsl:edsl-orchestration`.
+For respondent-level branching and recovery, see `edsl:edsl-orchestration`. For standalone models driven by a schedule or event clock, see `edsl:edsl-simulations`. For machine compilation, see `edsl:edsl-shared-state-rust`.

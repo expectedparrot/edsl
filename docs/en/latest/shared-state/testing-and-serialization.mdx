@@ -606,8 +606,9 @@ The compiler checks versioned capabilities before generating source. It supports
 the 19 bundled primitive machine examples. Supported reducers are `count_by`,
 `count_equal`, `latest_by`, `max`, `ranked_ballot_results`, `sort_records`, and
 `sum`. Use distinct text candidates and complete rankings for ballot results.
-Registered Python algorithms, algorithm views, matrix decoding, `sort_items`
-(including `sorted_by`), and other reducers fail at compilation.
+The Rust runtime supports stable `sort_items` and `sorted_by` expressions with
+computed numeric, text or composite keys. Registered Python algorithms,
+algorithm views, matrix decoding and other reducers fail at compilation.
 
 Use signed 64-bit integers, finite floats, string map keys, numeric multiplication,
 and sequence operands for indexing and slicing. The generated code checks

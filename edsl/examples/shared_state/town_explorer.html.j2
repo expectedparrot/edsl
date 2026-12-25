@@ -1,0 +1,2050 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Lantern Walk • EDSL Town Explorer</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --ink: #11162a;
+        --panel: #212942;
+        --line: #414b69;
+        --sun: #ffd47a;
+        --sub: #b4c1dd;
+        --green: #8be4b9;
+        --white: #faf5e5;
+        --mono: ui-monospace, Menlo, Consolas, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background:
+          radial-gradient(#283047 1px, transparent 1px) 0 0/16px 16px,
+          #141a2d;
+        color: var(--white);
+        font:
+          15px/1.45 system-ui,
+          sans-serif;
+      }
+      main {
+        max-width: 1380px;
+        margin: auto;
+        padding: 0 3vw 28px;
+      }
+      header,
+      nav,
+      .row,
+      .identity,
+      .controls,
+      .inline,
+      .heading {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      header {
+        justify-content: space-between;
+        min-height: 86px;
+        gap: 14px;
+        flex-wrap: wrap;
+        padding: 14px 0;
+      }
+      canvas {
+        image-rendering: pixelated;
+        display: block;
+      }
+      #logo {
+        width: 34px;
+        height: 46px;
+      }
+      #title {
+        height: 26px;
+      }
+      h1 {
+        margin: 0;
+        line-height: 1;
+      }
+      .kicker,
+      small,
+      .badge,
+      .tabs button,
+      .chapter,
+      .pill,
+      .name,
+      .tag {
+        font: 700 11px/1.4 var(--mono);
+        letter-spacing: 1.2px;
+        text-transform: uppercase;
+      }
+      .kicker {
+        margin-top: 6px;
+        color: var(--sub);
+        letter-spacing: 2.4px;
+      }
+      button,
+      select {
+        font: 600 13px var(--mono);
+        color: inherit;
+        background: #2e3957;
+        cursor: pointer;
+        border: 1px solid #50607e;
+        border-radius: 6px;
+        padding: 9px 12px;
+        box-shadow: 0 3px #101529;
+        min-height: 35px;
+      }
+      button:hover,
+      select:hover {
+        background: #404f70;
+      }
+      button:active {
+        transform: translateY(2px);
+        box-shadow: none;
+      }
+      button:focus-visible,
+      select:focus-visible,
+      input:focus-visible,
+      summary:focus-visible {
+        outline: 3px solid var(--sun);
+        outline-offset: 2px;
+      }
+      button:disabled {
+        opacity: 0.45;
+        cursor: default;
+      }
+      #variant {
+        max-width: 75vw;
+      }
+      .layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) clamp(315px, 27vw, 374px);
+        gap: 18px;
+      }
+      .slab {
+        background: var(--panel);
+        border: 2px solid var(--line);
+        box-shadow:
+          0 0 0 3px #0b1021,
+          0 5px #0b1021,
+          inset 0 2px #313b58;
+        border-radius: 9px;
+        overflow: hidden;
+      }
+      .stage {
+        min-width: 0;
+      }
+      .map {
+        position: relative;
+        isolation: isolate;
+        background: #89c697;
+        border: 3px solid #536883;
+      }
+      #world {
+        width: 100%;
+        height: auto;
+      }
+      .hud {
+        position: absolute;
+        top: 10px;
+        left: 10px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        color: #fff3ce;
+        background: #161c32ed;
+        padding: 6px 10px;
+        box-shadow: 0 2px #090e1d;
+        border: 1px solid #ffffff54;
+        border-radius: 4px;
+        font: 700 13px var(--mono);
+      }
+      #clock {
+        color: var(--sun);
+      }
+      .hud .sun {
+        width: 11px;
+        height: 11px;
+        background: #ffdc6b;
+        box-shadow:
+          0 -3px #f99052,
+          0 3px #f99052,
+          3px 0 #f99052,
+          -3px 0 #f99052;
+        margin: 0 3px;
+      }
+      #place {
+        padding-left: 10px;
+        border-left: 1px solid #667089;
+      }
+      .map .avatar {
+        position: absolute;
+        background: none;
+        box-shadow: none;
+        border: 0;
+        transform: translate(-50%, -100%);
+        width: 8%;
+        height: 19%;
+        min-height: 0;
+        padding: 0;
+      }
+      .avatar span {
+        position: absolute;
+        top: 98%;
+        left: 50%;
+        transform: translateX(-50%);
+        font: 700 clamp(10px, 1vw, 14px) var(--mono);
+        background: #171d32ed;
+        padding: 2px 6px;
+        border: 1px solid #fff8;
+        border-radius: 4px;
+        box-shadow: 0 2px #16182755;
+      }
+      .avatar.selected span,
+      .avatar:hover span {
+        background: var(--sun);
+        border-color: #fff3be;
+        color: #292032;
+      }
+      #bubble {
+        position: absolute;
+        transform: translate(-50%, -100%);
+        pointer-events: none;
+        padding: 3px 8px;
+        background: #fffae2;
+        color: #28263a;
+        border: 2px solid #252338;
+        border-radius: 5px;
+        font: 800 clamp(10px, 1.1vw, 15px) var(--mono);
+        box-shadow: 0 2px #24182c55;
+      }
+      #bubble:after {
+        content: "";
+        position: absolute;
+        left: 45%;
+        bottom: -6px;
+        border: 4px solid transparent;
+        border-top: 5px solid #fffae2;
+        border-bottom: 0;
+      }
+      .dialogue {
+        display: flex;
+        gap: 16px;
+        align-items: center;
+        padding: 14px 18px;
+        margin: 14px 0;
+        min-height: 120px;
+        background: linear-gradient(120deg, #303953, #232941);
+        border-color: #716483;
+      }
+      .portrait {
+        width: 74px;
+        height: 74px;
+        flex: none;
+        border-radius: 6px;
+        box-shadow:
+          0 0 0 2px var(--ink),
+          inset 0 0 0 2px #ffffff45;
+        background: #665878;
+      }
+      .dialogue .heading {
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-bottom: 5px;
+      }
+      #speaker {
+        font: 800 15px var(--mono);
+        color: var(--sun);
+      }
+      #action,
+      .tag {
+        color: var(--sub);
+        font: 700 11px/1.3 var(--mono);
+        letter-spacing: 1px;
+        text-transform: uppercase;
+      }
+      #speech {
+        font-size: 16px;
+        line-height: 1.45;
+        overflow-wrap: anywhere;
+      }
+      .player {
+        padding: 14px 18px 12px;
+      }
+      .row {
+        justify-content: space-between;
+      }
+      .controls {
+        gap: 7px;
+      }
+      .controls button {
+        font-size: 16px;
+        min-width: 38px;
+        padding: 6px;
+      }
+      #play {
+        background: var(--sun);
+        color: #251e30;
+        min-width: 90px;
+        border-color: #fff1a4;
+        font-size: 14px;
+      }
+      #count {
+        color: var(--sub);
+        font: 600 12px var(--mono);
+        letter-spacing: 1px;
+      }
+      #timeline {
+        width: 100%;
+        margin: 13px 0 6px;
+        accent-color: var(--sun);
+        cursor: pointer;
+      }
+      .chapters {
+        display: flex;
+        justify-content: space-between;
+        gap: 3px;
+      }
+      .chapter,
+      .tabs button,
+      #follow {
+        border: none;
+        background: transparent;
+        box-shadow: none;
+        color: var(--sub);
+        padding: 4px 0;
+        min-height: 26px;
+      }
+      .chapter {
+        letter-spacing: 0.2px;
+        font-size: 11px;
+      }
+      .chapter:hover,
+      .chapter.on,
+      #follow.on {
+        color: var(--sun);
+      }
+      aside {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        padding: 16px 16px 0;
+        position: relative;
+      }
+      aside .row small {
+        color: var(--sub);
+      }
+      #follow {
+        font: 600 12px var(--mono);
+      }
+      #roster {
+        display: grid;
+        grid-template-columns: repeat(5, 1fr);
+        gap: 7px;
+        margin: 10px 0 18px;
+      }
+      #roster button {
+        display: grid;
+        justify-items: center;
+        min-width: 0;
+        padding: 4px 0;
+        background: #161d34;
+        font-size: 11px;
+        color: var(--sub);
+      }
+      #roster canvas {
+        width: 42px;
+        max-width: 100%;
+      }
+      #roster button.selected {
+        background: #474059;
+        border-color: var(--sun);
+        box-shadow: 0 0 0 1px var(--sun);
+        color: var(--sun);
+      }
+      #roster button:hover {
+        background: #374366;
+      }
+      h2 {
+        margin: 0;
+        font: bold 24px var(--mono);
+      }
+      #status {
+        font: 600 12px var(--mono);
+        color: var(--green);
+      }
+      #bio {
+        color: #cdd6ec;
+        min-height: 42px;
+        margin: 8px 0 14px;
+        font-size: 14px;
+      }
+      .summary {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        background: #161d32;
+        padding: 9px 12px;
+        gap: 12px;
+        border-radius: 5px;
+      }
+      .summary small {
+        display: block;
+        color: var(--sub);
+        letter-spacing: 0.4px;
+      }
+      .summary b {
+        display: block;
+        font: 700 15px var(--mono);
+        margin-top: 4px;
+        color: var(--white);
+      }
+      .tabs {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 2px;
+        margin: 14px 0 0;
+        border-bottom: 2px solid #3a4360;
+      }
+      .tabs button {
+        font-size: 12px;
+        letter-spacing: 0.4px;
+        padding: 10px 0;
+        border-radius: 0;
+      }
+      .tabs .on {
+        color: var(--sun);
+        box-shadow: 0 2px var(--sun);
+      }
+      #scroll {
+        flex: 1;
+        position: relative;
+        min-height: 200px;
+      }
+      #panel {
+        position: absolute;
+        inset: 0 -6px 0 0;
+        overflow: auto;
+        padding: 0 6px 12px 0;
+        scrollbar-width: thin;
+        scrollbar-color: #586685 transparent;
+      }
+      article {
+        border-bottom: 1px solid #424a64;
+        padding: 14px 1px;
+        overflow-wrap: anywhere;
+        font-size: 14px;
+      }
+      article .heading {
+        margin-bottom: 7px;
+        gap: 6px;
+        justify-content: space-between;
+      }
+      .tag {
+        font-size: 11px;
+        color: var(--green);
+      }
+      .tag.reflection {
+        color: #dfb5ff;
+      }
+      .tag.speech,
+      .tag.decision {
+        color: var(--sun);
+      }
+      article small {
+        font-size: 10px;
+        color: var(--sub);
+        letter-spacing: 0.1px;
+      }
+      article p {
+        margin: 6px 0 0;
+      }
+      pre {
+        font: 13px/1.5 var(--mono);
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        color: #d1e2ff;
+      }
+      footer {
+        display: flex;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+        color: var(--sub);
+        margin: 22px 0 0;
+        font: 12px/1.5 var(--mono);
+      }
+      dialog {
+        color: var(--white);
+        padding: 26px;
+        max-width: min(92vw, 530px);
+        max-height: 90vh;
+        overflow: auto;
+      }
+      dialog::backdrop {
+        background: #080d21c9;
+      }
+      dialog p {
+        color: #dae1f5;
+      }
+      @media (max-width: 960px) {
+        main {
+          padding: 0 14px 24px;
+        }
+        .layout {
+          grid-template-columns: 1fr;
+        }
+        aside {
+          min-height: 640px;
+        }
+        #roster canvas {
+          width: 48px;
+        }
+        #bio {
+          min-height: 0;
+        }
+        .dialogue {
+          min-height: 106px;
+        }
+        header {
+          gap: 10px;
+        }
+      }
+      @media (max-width: 580px) {
+        #title {
+          height: 21px;
+        }
+        .kicker {
+          font-size: 9px;
+        }
+        .row {
+          gap: 5px;
+        }
+        .controls {
+          gap: 4px;
+        }
+        .player {
+          padding: 10px;
+        }
+        #play {
+          min-width: 66px;
+        }
+        .controls button {
+          min-width: 29px;
+        }
+        .controls select {
+          padding: 6px;
+        }
+        .chapter {
+          font-size: 9px;
+        }
+        .dialogue {
+          gap: 12px;
+          padding: 12px;
+          align-items: flex-start;
+        }
+        #speech {
+          font-size: 14px;
+        }
+        .portrait {
+          width: 48px;
+          height: 48px;
+        }
+        .hud {
+          font-size: 10px;
+          top: 4px;
+          left: 4px;
+          padding: 4px 5px;
+          gap: 4px;
+        }
+        .avatar span {
+          font-size: 9px;
+          padding: 0 3px;
+        }
+        #variant {
+          font-size: 11px;
+        }
+        #count {
+          font-size: 10px;
+          letter-spacing: 0;
+        }
+      }
+      .logRow {
+        display: block;
+        width: 100%;
+        margin: 10px 0;
+        text-align: left;
+        line-height: 1.45;
+        font: 14px/1.45 system-ui;
+        overflow-wrap: anywhere;
+      }
+      .logRow small {
+        display: block;
+        color: var(--sun);
+        margin-bottom: 5px;
+        font-size: 10px;
+      }
+      @media (max-width: 360px) {
+        nav {
+          gap: 6px;
+          max-width: 100%;
+        }
+        #variant {
+          width: 210px;
+          max-width: 68vw;
+          padding: 7px;
+        }
+        #guide {
+          padding: 7px;
+        }
+        .controls select {
+          max-width: 50px;
+        }
+        .tabs button {
+          font-size: 10px;
+        }
+        #roster canvas {
+          width: 34px;
+        }
+      }
+      #showCode {
+        color: var(--sun);
+        border-color: #917857;
+      }
+      #codePanel {
+        width: min(1160px, 96vw);
+        max-width: none;
+        height: min(880px, 92dvh);
+        max-height: none;
+        padding: 0;
+        overflow: hidden;
+      }
+      #codePanel[open] {
+        display: grid;
+        grid-template-rows: auto minmax(0, 1fr);
+      }
+      .codeHead {
+        padding: 16px 20px;
+        border-bottom: 1px solid var(--line);
+        gap: 10px;
+      }
+      .codeHead h2 {
+        font-size: 20px;
+      }
+      #zip {
+        color: var(--sun);
+        font: 600 13px var(--mono);
+        text-decoration: none;
+        margin-left: auto;
+        padding: 8px;
+      }
+      #zip:hover {
+        text-decoration: underline;
+      }
+      .codeBody {
+        display: grid;
+        grid-template-columns: 226px minmax(0, 1fr);
+        min-height: 0;
+      }
+      #files {
+        padding: 16px 12px;
+        overflow: auto;
+      }
+      #files small {
+        display: block;
+        color: var(--sub);
+        margin: 20px 10px 5px;
+      }
+      #files button {
+        display: block;
+        text-align: left;
+        width: 100%;
+        border: 0;
+        background: none;
+        box-shadow: none;
+        line-height: 1.35;
+        color: #d4ddf1;
+      }
+      #files button:hover {
+        background: #313d59;
+      }
+      #files button.active {
+        background: #46405a;
+        color: var(--sun);
+      }
+      #files #thisStep {
+        color: var(--green);
+        background: #162138;
+        border: 1px solid #456767;
+      }
+      .codeContent {
+        display: grid;
+        min-width: 0;
+        min-height: 0;
+        grid-template-rows: auto minmax(0, 1fr);
+        background: #11182b;
+        border-left: 1px solid var(--line);
+      }
+      .codeToolbar {
+        background: #192139;
+        border-bottom: 1px solid var(--line);
+        padding: 12px 16px;
+      }
+      #fileName {
+        font: 700 14px var(--mono);
+        overflow-wrap: anywhere;
+      }
+      #codeNote {
+        font-size: 13px;
+        margin: 6px 0 0;
+        color: var(--sub);
+      }
+      #copyCode {
+        white-space: nowrap;
+      }
+      #sourceView {
+        margin: 0;
+        padding: 12px 0 50px;
+        overflow: auto;
+        white-space: pre;
+        overflow-wrap: normal;
+        tab-size: 4;
+        line-height: 1.65;
+        color: #e4e9f8;
+      }
+      #sourceView:focus-visible {
+        outline: 2px solid var(--sun);
+        outline-offset: -2px;
+      }
+      .sourceLine {
+        display: block;
+        min-width: 100%;
+        width: fit-content;
+        padding: 0 18px 0 0;
+      }
+      .sourceLine::before {
+        content: attr(data-line);
+        display: inline-block;
+        user-select: none;
+        text-align: right;
+        padding-right: 18px;
+        width: 4em;
+        color: #7888a9;
+      }
+      .sourceLine.target {
+        background: #423947;
+        box-shadow: inset 3px 0 var(--sun);
+      }
+      .sourceLine.target::before {
+        color: var(--sun);
+      }
+      .str {
+        color: #a9e5bb;
+      }
+      .word {
+        color: #d4b6ff;
+      }
+      .comment {
+        color: #96a8c8;
+        font-style: italic;
+      }
+      .call {
+        color: #ffda8f;
+      }
+      #sourceMenu {
+        display: none;
+      }
+      @media (max-width: 760px) {
+        #files {
+          display: none;
+        }
+        .codeBody {
+          grid-template-columns: 1fr;
+          grid-template-rows: auto minmax(0, 1fr);
+        }
+        #sourceMenu {
+          display: block;
+          margin: 10px;
+          max-width: calc(100% - 20px);
+        }
+        .codeHead {
+          padding: 10px;
+          flex-wrap: wrap;
+        }
+        .codeHead h2 {
+          font-size: 16px;
+        }
+        #zip {
+          font-size: 12px;
+          padding: 3px;
+        }
+        .codeToolbar {
+          padding: 10px;
+        }
+        #sourceView {
+          white-space: pre-wrap;
+          overflow-wrap: anywhere;
+          font-size: 12px;
+        }
+        .sourceLine {
+          width: 100%;
+          padding: 0 10px 0 3.4em;
+          text-indent: -3.4em;
+        }
+        .sourceLine::before {
+          width: 3.4em;
+          text-indent: 0;
+          padding-right: 10px;
+        }
+      }
+      @media (max-width: 520px) {
+        header nav {
+          width: 100%;
+          gap: 6px;
+        }
+        #variant {
+          flex: 1;
+          min-width: 0;
+        }
+        header nav button {
+          padding: 8px;
+          font-size: 12px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="identity">
+          <canvas id="logo" width="17" height="23"></canvas>
+          <div>
+            <h1 aria-label="Lantern Walk"><canvas id="title"></canvas></h1>
+            <div class="kicker">EDSL town explorer</div>
+          </div>
+        </div>
+        <nav>
+          <select id="variant" aria-label="Simulation run"></select
+          ><button id="showCode" aria-haspopup="dialog">Code</button
+          ><button id="guide">Guide</button>
+        </nav>
+      </header>
+      <div class="layout">
+        <section class="stage">
+          <div class="map slab">
+            <canvas
+              id="world"
+              width="384"
+              height="208"
+              aria-label="Pixel art town with five clickable residents"
+            ></canvas>
+            <div class="hud">
+              <span class="sun"></span><span id="clock"></span
+              ><span id="place"></span>
+            </div>
+            <div id="actors"></div>
+            <div id="bubble"></div>
+          </div>
+          <div class="slab dialogue" aria-live="polite">
+            <canvas id="face" class="portrait" width="32" height="32"></canvas>
+            <div>
+              <div class="heading">
+                <span id="speaker"></span><span id="action"></span>
+              </div>
+              <div id="speech"></div>
+            </div>
+          </div>
+          <div class="slab player">
+            <div class="row">
+              <div class="controls">
+                <button id="back" aria-label="Previous step">◀</button
+                ><button id="play">▶ Play</button
+                ><button id="next" aria-label="Next step">▶</button
+                ><select id="speed" aria-label="Playback speed">
+                  <option>0.5×</option>
+                  <option selected>1×</option>
+                  <option>2×</option>
+                  <option>4×</option>
+                </select>
+              </div>
+              <span id="count"></span>
+            </div>
+            <input
+              id="timeline"
+              aria-label="Simulation step"
+              type="range"
+              min="0"
+              step="1"
+            />
+            <div class="chapters" id="chapters"></div>
+          </div>
+        </section>
+        <aside class="slab">
+          <div class="row">
+            <small>Residents</small
+            ><button id="follow" aria-pressed="true" class="on">
+              ● Follow action
+            </button>
+          </div>
+          <div id="roster"></div>
+          <div class="row">
+            <h2 id="who"></h2>
+            <span id="status"></span>
+          </div>
+          <div id="bio"></div>
+          <div class="summary">
+            <div><small>Heard from</small><b id="source"></b></div>
+            <div><small>Evening plan</small><b id="plan"></b></div>
+          </div>
+          <div class="tabs">
+            <button class="on" data-tab="memory">Memory</button
+            ><button data-tab="state">State</button
+            ><button data-tab="inputs">Model</button
+            ><button data-tab="log">Log</button>
+          </div>
+          <div id="scroll"><div id="panel"></div></div>
+        </aside>
+      </div>
+      <footer>
+        <span id="totals"></span
+        ><span>← → Step &nbsp; Space Play &nbsp; 1–5 Inspect</span>
+      </footer>
+    </main>
+    <dialog class="slab" id="codePanel" aria-labelledby="codeTitle">
+      <div class="row codeHead">
+        <h2 id="codeTitle">Town code</h2>
+        <a id="zip" download="lantern-walk.zip">↓ Source ZIP</a>
+        <button id="closeCode" autofocus>Close</button>
+      </div>
+      <div class="codeBody">
+        <div id="files"></div>
+        <select id="sourceMenu" aria-label="Source section"></select>
+        <div class="codeContent">
+          <div class="codeToolbar">
+            <div class="row">
+              <span id="fileName"></span>
+              <button id="copyCode" aria-live="polite">Copy file</button>
+            </div>
+            <p id="codeNote"></p>
+          </div>
+          <pre id="sourceView" tabindex="0" aria-label="Source code"></pre>
+        </div>
+      </div>
+    </dialog>
+    <dialog class="slab" id="help">
+      <div class="row">
+        <h2>Field guide</h2>
+        <button id="close">Close</button>
+      </div>
+      <p>
+        Only Ada knows about the lantern walk at the pier at 19:00. Five
+        scheduled encounters give people a chance to spread the word. An
+        invitation can change a resident’s plan.
+      </p>
+      <p>
+        Click a resident to pin their inspector. Turn Follow action back on to
+        follow the speaker. Memory shows the entries so far. State shows the
+        machine fields. Model shows the most recent question inputs and answer
+        for that resident. Log lists all recorded decisions so far. Click an
+        entry to return to it.
+      </p>
+      <p>
+        Use the timeline or jump between places. Switch runs to compare local
+        Qwen with and without reflection, or follow a scripted cascade if
+        available. Counts show intentions. The simulation ends before the walk.
+      </p>
+      <p>
+        Town positions illustrate encounters. Movement between locations is
+        visual. Only recorded speech appears as dialogue. Reflections are
+        private generated notes. Their source numbers identify memories supplied
+        to the model.
+      </p>
+    </dialog>
+    <script>
+      const data = __TOWN_DATA__;
+      const $ = (id) => document.getElementById(id),
+        names = Object.keys(data.people);
+      const world = $("world"),
+        ctx = world.getContext("2d");
+      let c = ctx;
+      function rect(x, y, w, h, col) {
+        c.fillStyle = col;
+        c.fillRect(Math.round(x), Math.round(y), w, h);
+      }
+      const glyphs = {
+        A: "75755",
+        B: "65656",
+        C: "74447",
+        D: "65556",
+        E: "74747",
+        F: "74744",
+        G: "74557",
+        H: "55755",
+        I: "72227",
+        J: "11157",
+        K: "55655",
+        L: "44447",
+        M: "57755",
+        N: "57775",
+        O: "75557",
+        P: "75744",
+        Q: "75573",
+        R: "75655",
+        S: "74617",
+        T: "72222",
+        U: "55557",
+        V: "55552",
+        W: "55775",
+        X: "55255",
+        Y: "55222",
+        Z: "71247",
+        " ": "00000",
+      };
+      function letters(x, y, s, col, scale = 1) {
+        for (const ch of s) {
+          [...glyphs[ch]].forEach((bits, j) => {
+            for (let i = 0; i < 3; i++)
+              if (+bits & (4 >> i))
+                rect(x + i * scale, y + j * scale, scale, scale, col);
+          });
+          x += 4 * scale;
+        }
+      }
+      const logo = $("logo"),
+        title = $("title");
+      title.width = 47;
+      title.height = 6;
+      c = title.getContext("2d");
+      letters(0, 1, "LANTERN WALK", "#bc654e");
+      letters(0, 0, "LANTERN WALK", "#ffdc87");
+      c = logo.getContext("2d");
+      rect(5, 0, 7, 6, "#ffe098");
+      rect(6, 1, 5, 5, "#282237");
+      rect(2, 5, 13, 14, "#793e4d");
+      rect(1, 7, 15, 9, "#e86543");
+      rect(3, 6, 11, 11, "#ffa247");
+      rect(5, 6, 7, 11, "#ffe477");
+      rect(7, 6, 3, 11, "#fff6bc");
+      for (let y of [4, 17]) rect(3, y, 11, 2, "#914149");
+      rect(8, 19, 1, 4, "#f48643");
+      rect(7, 21, 3, 2, "#eb5d48");
+      c = ctx;
+      let seed = 713;
+      function rnd(n) {
+        seed = (seed * 16807) % 2147483647;
+        return Math.floor((seed / 2147483647) * n);
+      }
+      const pick = (a) => a[rnd(a.length)];
+      function oval(x, y, w, h, col) {
+        for (let i = -h; i <= h; i++) {
+          const b = Math.round(w * Math.sqrt(1 - (i * i) / (h * h)));
+          rect(x - b, y + i, b * 2 + 1, 1, col);
+        }
+      }
+      const outline = "#38334b",
+        wood = "#89514c",
+        shine = "#ffebad";
+      function tree(x, y, size = 1) {
+        oval(x + 3, y, 12, 4, "#579555");
+        rect(x - 3, y - 20, 7, 21, outline);
+        rect(x - 2, y - 21, 4, 20, "#965841");
+        rect(x - 2, y - 12, 2, 9, "#c77c45");
+        const colors = pick([
+          ["#265b53", "#318159", "#61ad58", "#9ccc56"],
+          ["#24584c", "#407c49", "#79b34d", "#bbd957"],
+          ["#255a54", "#297859", "#4ca463", "#85cb63"],
+        ]);
+        for (const [dx, dy, r] of [
+          [0, -20, 12],
+          [-7, -14, 7],
+          [7, -14, 7],
+          [0, -26, 8],
+        ]) {
+          const b = y + dy + (size === 1 ? 0 : 5);
+          oval(x + dx, b, r + 1, r, colors[0]);
+          oval(x + dx - 1, b - 1, r, r - 1, colors[1]);
+          oval(x + dx - 2, b - 3, r - 2, r - 3, colors[2]);
+          oval(x + dx - 3, b - 5, r - 4, r - 5, colors[3]);
+          for (let i = 0; i < 8; i++)
+            rect(
+              x + dx - 5 + rnd(11),
+              b - 4 + rnd(8),
+              2,
+              2,
+              pick(colors.slice(1)),
+            );
+        }
+      }
+      function flower(x, y) {
+        rect(x, y, 1, 4, "#438053");
+        rect(x - 1, y + 2, 3, 1, "#61a653");
+        rect(
+          x - 1,
+          y - 1,
+          3,
+          2,
+          pick(["#fff3bf", "#ffd35c", "#ff877d", "#fffdf0"]),
+        );
+        rect(x, y, 1, 1, "#f47749");
+      }
+      function fence(x, y, n) {
+        rect(x, y - 5, n * 6, 4, "#925b47");
+        rect(x, y - 5, n * 6, 2, "#ffd58e");
+        for (let i = 0; i <= n; i++) {
+          let a = x + i * 6;
+          rect(a - 1, y - 8, 4, 10, "#905947");
+          rect(a - 1, y - 8, 3, 9, "#f5bb77");
+          rect(a - 1, y - 8, 2, 8, shine);
+        }
+      }
+      function sign(x, y, label) {
+        const w = label.length * 4 + 6;
+        rect(x - w / 2 - 1, y - 1, w + 2, 11, outline);
+        rect(x - w / 2, y, w, 9, "#b56947");
+        rect(x - w / 2, y, w, 8, "#ffe8aa");
+        letters(x - w / 2 + 3, y + 2, label, "#63404a");
+      }
+      function path(x, y, w, h) {
+        rect(x - 2, y - 2, w + 4, h + 4, "#9fc561");
+        rect(x - 1, y - 1, w + 2, h + 2, "#d9b372");
+        rect(x, y, w, h, "#f6d697");
+        for (let i = 0; i < (w * h) / 26; i++)
+          rect(
+            x + rnd(w),
+            y + rnd(h),
+            rnd(3) + 1,
+            1,
+            pick(["#ffeab2", "#e9c384", "#edc985"]),
+          );
+      }
+      function windowPane(x, y) {
+        rect(x - 2, y - 2, 14, 14, wood);
+        rect(x - 1, y - 1, 12, 12, "#fff0be");
+        rect(x, y, 10, 10, "#477590");
+        rect(x, y + 2, 10, 7, "#82c7d0");
+        rect(x + 1, y + 2, 3, 1, "#c9eece");
+        rect(x + 4, y, 1, 10, shine);
+        rect(x, y + 5, 10, 1, shine);
+        rect(x - 2, y + 11, 14, 2, "#a76643");
+      }
+      function house(x, y, label, pal) {
+        const [dark, base, hi] = pal;
+        rect(x - 31, y - 5, 67, 9, "#729950");
+        rect(x - 29, y - 34, 59, 35, outline);
+        rect(x - 27, y - 31, 55, 30, "#efb777");
+        rect(x - 26, y - 28, 52, 24, "#ffe9b3");
+        for (let j = -26; j < -2; j += 5) rect(x - 26, y + j, 52, 1, "#f9d597");
+        rect(x - 28, y - 4, 57, 4, wood);
+        rect(x - 23, y - 51, 9, 20, outline);
+        rect(x - 22, y - 51, 7, 18, "#c87159");
+        rect(x - 24, y - 52, 11, 3, wood);
+        for (let i = 0; i < 21; i++) {
+          const w = 23 + Math.floor(i / 2);
+          rect(x - w - 2, y - 48 + i, w * 2 + 5, 3, outline);
+          rect(x - w, y - 48 + i, w * 2 + 1, 1, i % 5 === 0 ? dark : base);
+          if (i % 5 !== 0)
+            for (let a = -w + 1; a < w; a += 7)
+              rect(x + a, y - 48 + i, 1, 1, i % 5 === 1 ? hi : dark);
+        }
+        rect(x - 25, y - 49, 51, 2, hi);
+        rect(x - 33, y - 28, 67, 2, dark);
+        rect(x - 28, y - 25, 57, 4, "#c98a59");
+        for (const dx of [-19, 19]) {
+          windowPane(x + dx - 5, y - 18);
+          rect(x + dx - 7, y - 7, 14, 4, "#ad5d44");
+          for (let j = -5; j < 6; j += 3) flower(x + dx + j, y - 9);
+        }
+        rect(x - 7, y - 19, 15, 20, wood);
+        rect(x - 5, y - 17, 11, 17, "#6c4853");
+        rect(x - 4, y - 16, 9, 7, "#92c0be");
+        rect(x + 3, y - 7, 2, 2, "#ffda70");
+        rect(x - 9, y, 19, 2, "#c18556");
+        rect(x - 10, y + 2, 21, 2, shine);
+        for (let a = -28; a < 28; a += 4) {
+          rect(x + a, y - 25, 4, 5, a % 8 ? "#fff0c6" : base);
+          rect(x + a, y - 20, 4, 1, a % 8 ? "#eebb8f" : dark);
+        }
+        sign(x, y - 38, label);
+      }
+      function bench(x, y) {
+        rect(x - 9, y - 7, 18, 5, wood);
+        rect(x - 9, y - 6, 18, 2, "#dc9563");
+        rect(x - 8, y - 2, 2, 6, outline);
+        rect(x + 6, y - 2, 2, 6, outline);
+        rect(x - 10, y - 2, 20, 3, "#935043");
+        rect(x - 10, y - 2, 20, 1, "#ffc378");
+      }
+      function lamp(x, y) {
+        rect(x - 2, y, 5, 2, "#4c4848");
+        rect(x, y - 15, 2, 16, outline);
+        rect(x - 3, y - 18, 8, 7, outline);
+        rect(x - 2, y - 17, 6, 5, "#ff8b44");
+        rect(x - 1, y - 17, 4, 5, "#ffdf70");
+        rect(x - 3, y - 19, 8, 2, wood);
+        rect(x - 1, y - 21, 4, 2, outline);
+      }
+      const scenery = document.createElement("canvas");
+      scenery.width = 384;
+      scenery.height = 208;
+      c = scenery.getContext("2d");
+      rect(0, 0, 384, 208, "#3998bc");
+      for (let i = 0; i < 2300; i++)
+        rect(
+          rnd(384),
+          rnd(208),
+          rnd(10) + 2,
+          1,
+          pick(["#54b5c6", "#3892b4", "#74c8ce", "#399ebf"]),
+        );
+      for (let x = 0; x < 342; x++) {
+        let k = Math.floor(x / 5),
+          h = 174 + Math.floor(4 * Math.sin(k * 0.48) + 2 * Math.sin(k * 1.5));
+        if (x > 312) h -= Math.floor((x - 312) / 4) * 4;
+        if (x > 330) h = 122 - Math.floor((x - 330) / 4) * 43;
+        for (const [dy, col] of [
+          [11, "#89dbd4"],
+          [9, "#ffe6a9"],
+          [7, "#875c51"],
+          [5, "#c58b54"],
+          [1, "#e2af68"],
+          [-1, "#67964e"],
+          [-3, "#91c65e"],
+        ])
+          rect(x, 0, 1, Math.max(0, h + dy), col);
+      }
+      for (let i = 0; i < 1590; i++) {
+        let x = rnd(328),
+          y = rnd(165);
+        rect(
+          x,
+          y,
+          rnd(3) + 1,
+          1,
+          pick(["#a2cf66", "#81b85b", "#add76a", "#78ad54"]),
+        );
+      }
+      for (let i = 0; i < 170; i++) flower(rnd(313), rnd(163));
+      path(-2, 78, 335, 16);
+      path(54, 64, 22, 28);
+      path(178, 49, 22, 35);
+      path(264, 62, 22, 25);
+      path(142, 90, 16, 70);
+      path(74, 147, 217, 12);
+      path(237, 88, 16, 70);
+      path(303, 85, 13, 87);
+      for (let x = -3; x < 348; x += 18) tree(x, 21 + rnd(7));
+      for (const x of [2, 21, 104, 121, 136, 224, 237, 309, 328])
+        tree(x, 54 + rnd(13));
+      fence(131, 68, 7);
+      fence(201, 68, 5);
+      fence(141, 35, 15);
+      for (let i = 0; i < 4; i++) {
+        let x = 146 + i * 20;
+        rect(x, 40, 14, 17, "#905d48");
+        rect(x + 1, 41, 12, 14, "#bf8050");
+        for (let a = 0; a < 3; a++)
+          for (let b = 0; b < 3; b++) flower(x + 3 + a * 4, 41 + b * 5);
+      }
+      sign(188, 29, "GARDEN");
+      house(64, 69, "BAKERY", ["#9d4245", "#dc5a45", "#ffab63"]);
+      house(275, 69, "BOOKS", ["#4c437b", "#7862a4", "#bc94cf"]);
+      for (const [x, y] of [
+        [9, 75],
+        [28, 70],
+        [128, 74],
+        [223, 74],
+        [329, 76],
+        [137, 151],
+        [295, 152],
+      ])
+        lamp(x, y);
+      for (let x of [3, 22, 41, 122, 183, 201, 217, 276, 293, 327])
+        tree(x, 127 + rnd(10));
+      house(83, 140, "CAFE", ["#29636c", "#38948b", "#8dd89b"]);
+      fence(10, 145, 6);
+      fence(169, 144, 7);
+      bench(223, 137);
+      bench(268, 137);
+      sign(245, 122, "PARK");
+      for (const [x, y] of [
+        [4, 166],
+        [29, 166],
+        [53, 162],
+        [174, 169],
+        [277, 170],
+        [330, 154],
+      ])
+        tree(x, y, 2);
+      for (let i = 0; i < 9; i++) {
+        rect(300, 166 + 4 * i, 21, 4, wood);
+        rect(300, 166 + 4 * i, 21, 3, "#e3a966");
+        rect(302, 166 + 4 * i, 12, 1, "#ffd484");
+      }
+      for (const x of [299, 320])
+        for (const y of [168, 182, 198]) {
+          rect(x - 1, y - 3, 4, 7, "#773f36");
+          rect(x - 1, y - 4, 4, 3, "#efb466");
+        }
+      for (const x of [299, 320]) lamp(x, 185);
+      sign(310, 160, "PIER");
+      for (let i = 0; i < 3; i++) {
+        let x = 359,
+          y = 70 + i * 49;
+        rect(x - 8, y, 16, 4, wood);
+        rect(x - 6, y + 4, 12, 2, outline);
+        rect(x, y - 14, 1, 14, outline);
+        for (let j = 0; j < 11; j++)
+          rect(
+            x + 1,
+            y - 13 + j,
+            1 + Math.floor(j * 0.65),
+            1,
+            i === 1 ? "#ff9971" : "#ffeec5",
+          );
+      }
+      c = ctx;
+      const colors = {
+        Ada: ["#5a323c", "#923f3c", "#ffca92", "#ed625a", "#ffae67"],
+        Ben: ["#66393d", "#b16637", "#e9a574", "#498dcc", "#89cafa"],
+        Cleo: ["#2c243b", "#49334a", "#ac6955", "#318987", "#89e2ca"],
+        Dev: ["#26223c", "#433957", "#cf8b5a", "#9360bb", "#cea0ef"],
+        Elle: ["#9b513a", "#ed9648", "#ffcd9a", "#df8b32", "#ffe171"],
+      };
+      function person(name, x, y, walk = 0) {
+        const [dark, hair, skin, shirt, light] = colors[name];
+        const r = (a, b, w, h, k) => rect(x + a, y + b, w, h, k);
+        const ink = "#261f37";
+        r(-6, -9, 12, 7, ink);
+        r(-5, -10, 10, 6, shirt);
+        r(-7, -8, 2, 5, ink);
+        r(5, -8, 2, 5, ink);
+        r(-6, -7, 2, 3, skin);
+        r(4, -7, 2, 3, skin);
+        r(-3, -8, 6, 2, light);
+        r(-5, -3, 4, 3 - walk, ink);
+        r(1, -3, 4, 3 + walk, ink);
+        r(-4, -2, 2, 1, light);
+        r(2, -2, 2, 1, light);
+        r(-6, -20, 12, 10, ink);
+        r(-4, -22, 8, 2, ink);
+        r(-7, -18, 14, 6, ink);
+        r(-5, -21, 10, 5, dark);
+        r(-6, -18, 12, 6, dark);
+        r(-5, -17, 10, 6, skin);
+        r(-4, -12, 8, 3, skin);
+        r(-6, -15, 12, 2, skin);
+        for (let j of [-3, 2]) {
+          r(j, -15, 2, 3, ink);
+          r(j, -15, 1, 1, "#fff5de");
+        }
+        r(-1, -11, 2, 1, "#ac5550");
+        r(-5, -13, 2, 1, "#eb856c");
+        r(4, -13, 2, 1, "#eb856c");
+        r(-5, -19, 10, 3, hair);
+        r(-6, -18, 2, 4, dark);
+        r(-4, -17, 3, 2, dark);
+        r(4, -18, 2, 4, dark);
+        if (name === "Ada") {
+          r(-8, -21, 5, 5, ink);
+          r(-8, -20, 4, 3, hair);
+          r(-6, -21, 3, 3, "#ffc857");
+          r(2, -18, 3, 3, hair);
+          r(-3, -9, 7, 2, "#ffde72");
+          r(-3, -7, 2, 3, "#ffb444");
+        } else if (name === "Ben") {
+          r(-7, -23, 14, 5, ink);
+          r(-5, -25, 9, 4, ink);
+          r(-6, -22, 12, 4, "#fff3cb");
+          r(-4, -24, 7, 4, "#fffae3");
+          r(-5, -19, 10, 1, "#d4b991");
+          r(-3, -7, 6, 3, shine);
+        } else if (name === "Cleo") {
+          for (let j of [-6, -3, 0, 3]) r(j, -22, 4, 4, dark);
+          r(-5, -22, 10, 5, "#fff6da");
+          r(-1, -22, 2, 5, "#db5350");
+          r(-3, -20, 6, 1, "#db5350");
+          r(2, -7, 2, 2, shine);
+        } else if (name === "Dev") {
+          r(-6, -22, 11, 4, hair);
+          r(-4, -23, 4, 3, dark);
+          r(-5, -16, 10, 1, ink);
+          r(-4, -13, 3, 1, ink);
+          r(1, -13, 3, 1, ink);
+          r(-3, -8, 7, 5, ink);
+          r(-1, -7, 3, 3, "#6cb5cd");
+          r(0, -6, 1, 1, ink);
+        } else {
+          r(-7, -18, 2, 9, hair);
+          r(5, -18, 2, 9, hair);
+          r(-7, -20, 14, 2, "#de685b");
+          r(-5, -22, 10, 2, "#fb8170");
+          r(2, -24, 3, 3, shine);
+          r(-2, -9, 5, 2, "#feec9e");
+        }
+      }
+      function portrait(canvas, name) {
+        c = canvas.getContext("2d");
+        c.clearRect(0, 0, 32, 32);
+        person(name, 16, 29);
+        c = ctx;
+      }
+      let run = 0,
+        index = 1,
+        selected = "Ada",
+        follow = true,
+        tab = "memory",
+        timer = null;
+      const frames = () => data.runs[run].frames,
+        frame = () => frames()[index];
+      // BEGIN SCENE PLAYER
+      const points = {
+        Bakery: [64, 87],
+        Garden: [188, 87],
+        Cafe: [90, 155],
+        Bookshop: [275, 87],
+        Park: [243, 155],
+        Pier: [310, 193],
+      };
+      const homes = {
+        Ada: [310, 193],
+        Ben: [64, 87],
+        Cleo: [188, 87],
+        Dev: [90, 155],
+        Elle: [275, 87],
+      };
+      const mapButtons = {},
+        rosterButtons = {};
+      function element(tag, text, cls) {
+        const e = document.createElement(tag);
+        if (text != null) e.textContent = text;
+        if (cls) e.className = cls;
+        return e;
+      }
+      for (const name of names) {
+        const b = element("button", null, "avatar");
+        b.append(element("span", name));
+        b.onclick = () => pin(name);
+        $("actors").append(b);
+        mapButtons[name] = b;
+        const p = element("button"),
+          icon = element("canvas");
+        icon.width = icon.height = 32;
+        portrait(icon, name);
+        p.append(icon, name);
+        p.onclick = () => pin(name);
+        $("roster").append(p);
+        rosterButtons[name] = p;
+      }
+      for (const [i, r] of data.runs.entries())
+        $("variant").add(new Option(r.label, i));
+      let dest = {},
+        walkStart = 0,
+        previous = {},
+        lastDraw = 0;
+      function pathPoint(ox, oy, x, y, t) {
+        const fromPier = oy > 170,
+          toPier = y > 170;
+        const top = oy < 120,
+          goTop = y < 120;
+        const road = fromPier || toPier ? 310 : (ox + x) / 2 > 200 ? 245 : 150;
+        const waypoints = [[ox, oy]];
+        if (top !== goTop || fromPier || toPier)
+          waypoints.push([road, oy], [road, y]);
+        waypoints.push([x, y]);
+        const distances = waypoints
+          .slice(1)
+          .map(([a, b], i) =>
+            Math.hypot(a - waypoints[i][0], b - waypoints[i][1]),
+          );
+        let progress = t * distances.reduce((a, b) => a + b, 0);
+        for (let i = 0; i < distances.length; i++) {
+          const len = distances[i];
+          if (progress < len)
+            return waypoints[i].map((v, k) =>
+              Math.round(v + ((waypoints[i + 1][k] - v) * progress) / len),
+            );
+          progress -= len;
+        }
+        return [x, y];
+      }
+      function move(animate) {
+        previous = { ...dest };
+        dest = { ...homes };
+        for (const scene of frames().slice(1, index + 1)) {
+          const [x, y] = points[scene.place];
+          dest[scene.a] = [x - 16, y];
+          dest[scene.b] = [x + 16, y];
+        }
+        walkStart =
+          animate && !matchMedia("(prefers-reduced-motion: reduce)").matches
+            ? performance.now()
+            : -2000;
+        lastDraw = 0;
+        draw(performance.now());
+      }
+      function draw(t) {
+        if (t - lastDraw < 70 && lastDraw) return;
+        lastDraw = t;
+        const f = frame(),
+          phase = Math.floor(t / 360),
+          pct = Math.min(1, (t - walkStart) / 680);
+        ctx.drawImage(scenery, 0, 0);
+        for (let i = 0; i < 22; i++) {
+          const x = 336 + ((i * 17 + phase) % 48),
+            y = (i * 27 + 13) % 195;
+          rect(x, y, 3 + (i % 5), 1, "#a4e2d9");
+        }
+        for (let x of [42, 253])
+          for (let j = 0; j < 3; j++) {
+            let h = (j * 6 + phase) % 19;
+            rect(x + Math.sin(h * 0.28) * 2, 14 - h, 3 + j, 3, "#fff8dd9e");
+          }
+        if (f.hour >= 17) rect(0, 0, 384, 208, "#c35a5936");
+        if (f.hour === 0) rect(0, 0, 384, 208, "#26276055");
+        for (const [name, [x, y]] of Object.entries(dest)) {
+          let [ox, oy] = previous[name] || [x, y],
+            dx = x - ox,
+            dy = y - oy;
+          const p = pct * pct * (3 - 2 * pct);
+          const [mx, my] = pathPoint(ox, oy, x, y, p);
+
+          const b = mapButtons[name];
+          b.style.left = (mx / 384) * 100 + "%";
+          b.style.top = (my / 208) * 100 + "%";
+          oval(mx, my - 1, 9, 2, "#43334961");
+          if (selected === name) {
+            oval(mx, my - 1, 10, 2, "#ffe36e");
+            oval(mx, my - 1, 8, 1, "#956d57");
+          }
+          const moving = pct < 1 && (dx || dy);
+          person(
+            name,
+            mx,
+            my + (moving ? Math.round(Math.sin(t / 40)) : 0),
+            moving ? Math.round(Math.sin(t / 53)) : 0,
+          );
+          if (f.states[name].heard_from) {
+            rect(mx + 7, my - 22, 5, 6, outline);
+            rect(mx + 8, my - 21, 3, 4, "#ffb347");
+            rect(mx + 9, my - 21, 1, 4, "#fff59a");
+          }
+          if (name === f.focus) {
+            $("bubble").style.left = (mx / 384) * 100 + "%";
+            $("bubble").style.top = ((my - 28) / 208) * 100 + "%";
+          }
+        }
+      }
+      function loop(t) {
+        draw(t);
+        requestAnimationFrame(loop);
+      }
+      const clock = (h) => (h ? String(h).padStart(2, "0") + ":00" : "SETUP");
+      function set(id, v) {
+        $(id).textContent = v;
+      }
+      function pin(name) {
+        selected = name;
+        follow = false;
+        inspect();
+        lastDraw = 0;
+      }
+      function inspect() {
+        const f = frame(),
+          person = f.states[selected],
+          panel = $("panel");
+        for (const name of names)
+          for (const b of [mapButtons[name], rosterButtons[name]]) {
+            b.classList.toggle("selected", name === selected);
+            b.setAttribute("aria-pressed", name === selected);
+          }
+        $("follow").classList.toggle("on", follow);
+        $("follow").setAttribute("aria-pressed", follow);
+        set("follow", follow ? "● Follow action" : "○ Follow action");
+        set("who", selected);
+        set("bio", data.people[selected][0]);
+        set("status", person.heard_from ? "◆ Informed" : "◇ Unaware");
+        set(
+          "source",
+          person.heard_from === "self" ? "Organizer" : person.heard_from || "—",
+        );
+        set(
+          "plan",
+          person.attending
+            ? "Lantern walk"
+            : person.memories.some((m) => m.kind === "plan" && m.time > 0)
+              ? "Kept plans"
+              : "Original",
+        );
+        document.querySelectorAll("[data-tab]").forEach((b) => {
+          b.classList.toggle("on", tab === b.dataset.tab);
+          b.setAttribute("aria-pressed", tab === b.dataset.tab);
+        });
+        panel.replaceChildren();
+        panel.scrollTop = 0;
+        if (tab === "memory") {
+          for (const m of [...person.memories].reverse()) {
+            const card = element("article"),
+              label = element("div", null, "heading");
+            label.append(
+              element("span", m.kind, "tag " + m.kind),
+              element(
+                "small",
+                "#" +
+                  m.id +
+                  " · " +
+                  clock(m.time) +
+                  " · " +
+                  m.importance +
+                  "/10",
+              ),
+            );
+            card.append(label, element("p", m.text));
+            if (m.sources.length)
+              card.append(
+                element(
+                  "small",
+                  "Sources " + m.sources.map((x) => "#" + x).join("  "),
+                ),
+              );
+            panel.append(card);
+          }
+        } else if (tab === "log") {
+          for (let i = index; i >= 0; i--) {
+            const r = frames()[i],
+              d = r.decision;
+            if (!d) continue;
+            const entry = element("button", null, "logRow");
+            entry.append(
+              element(
+                "small",
+                clock(r.hour) + " · " + r.focus + " · " + r.command,
+              ),
+              d.answer,
+            );
+            entry.onclick = () => {
+              follow = true;
+              seek(i, false);
+            };
+            panel.append(entry);
+          }
+          if (!panel.children.length)
+            panel.append(
+              element("p", "No decisions yet. Advance to the next step."),
+            );
+        } else if (tab === "state") {
+          panel.append(element("pre", JSON.stringify(person, null, 2)));
+        } else {
+          const d = frames()
+            .slice(0, index + 1)
+            .reverse()
+            .find((r) => r.decision && r.focus === selected)?.decision;
+          if (!d) {
+            panel.append(
+              element("p", "No model call for " + selected + " yet."),
+            );
+            return;
+          }
+          const card = element("article");
+          card.append(
+            element("small", clock(d.scenario.hour) + " · " + d.model),
+            element("h3", d.question + " → " + d.answer),
+            element("span", "Scenario supplied to the model", "tag"),
+            element("pre", JSON.stringify(d.scenario, null, 2)),
+          );
+          panel.append(card);
+        }
+      }
+      function render(animate = true) {
+        const f = frame(),
+          a = f.a,
+          b = f.b,
+          ans = f.decision?.answer;
+        if (follow) selected = f.focus;
+        const msg = {
+          organize: [
+            "Organizer",
+            "Ada is hosting an open lantern walk at the pier at 19:00. Only she knows about it so far.",
+            "★",
+          ],
+          meet: [
+            "Encounter",
+            a +
+              " meets " +
+              b +
+              " at the " +
+              f.place +
+              ". " +
+              (!f.states[a].heard_from
+                ? a + " has no invitation to pass on."
+                : f.states[b]?.heard_from
+                  ? b + " already knows about the walk."
+                  : a + " can choose whether to share the invitation."),
+            "···",
+          ],
+          offer: [
+            "Decision",
+            ans === "Invite"
+              ? a + " decides to invite " + b + " to the walk."
+              : a + " lets the encounter pass without inviting " + b + ".",
+            ans,
+          ],
+          speak: ["Dialogue → " + b, "“" + ans + "”", "!"],
+          hear: [
+            "Received",
+            b +
+              " receives the invitation from " +
+              a +
+              ". The walk is at 19:00 at the pier.",
+            "!",
+          ],
+          reflect: ["Private reflection", ans, "?"],
+          revise: [
+            "Decision",
+            b +
+              (ans === "Attend"
+                ? " plans to join the lantern walk."
+                : " keeps the original plan. " + data.people[b]?.[1]),
+            ans === "Attend" ? "Yes" : "No",
+          ],
+        }[f.command];
+        set("clock", clock(f.hour));
+        set("place", f.place);
+        set("action", msg[0]);
+        set("speech", msg[1]);
+        set("speaker", f.focus);
+        set("bubble", msg[2]);
+        portrait($("face"), f.focus);
+        $("face").style.background = colors[f.focus][1];
+        const count = frames().length;
+        $("timeline").max = count - 1;
+        $("timeline").value = index;
+        set("count", "STEP " + (index + 1) + " / " + count);
+        $("back").disabled = index === 0;
+        $("next").disabled = index === count - 1;
+        const people = Object.values(f.states);
+        set(
+          "totals",
+          people.filter((p) => p.heard_from).length +
+            " / 5 informed  ·  " +
+            people.filter((p) => p.attending).length +
+            " / 5 plan to attend  ·  " +
+            frames()
+              .slice(0, index + 1)
+              .filter((r) => r.decision).length +
+            " model calls",
+        );
+        $("chapters").replaceChildren();
+        frames().forEach((r, i) => {
+          if (i === 0 || r.command === "meet") {
+            const e = element(
+              "button",
+              i ? r.place : "Start",
+              "chapter" + (f.hour === r.hour ? " on" : ""),
+            );
+            e.onclick = () => seek(i);
+            $("chapters").append(e);
+          }
+        });
+        inspect();
+        move(animate);
+      }
+      function stop() {
+        clearTimeout(timer);
+        timer = null;
+        set("play", index === frames().length - 1 ? "↻ Replay" : "▶ Play");
+      }
+      function seek(i, animate = true) {
+        index = Math.max(0, Math.min(i, frames().length - 1));
+        stop();
+        render(animate);
+      }
+      function schedule() {
+        clearTimeout(timer);
+        set("play", "Ⅱ Pause");
+        timer = setTimeout(
+          () => {
+            index++;
+            render();
+            if (index >= frames().length - 1) stop();
+            else schedule();
+          },
+          (frame().command === "speak" || frame().command === "reflect"
+            ? 5400
+            : 2500) / parseFloat($("speed").value),
+        );
+      }
+      function toggle() {
+        if (timer) {
+          stop();
+          return;
+        }
+        if (index === frames().length - 1) seek(0);
+        schedule();
+      }
+      $("play").onclick = toggle;
+      $("back").onclick = () => seek(index - 1);
+      $("next").onclick = () => seek(index + 1);
+      $("speed").onchange = () => {
+        if (timer) schedule();
+      };
+      $("timeline").oninput = (e) => seek(+e.target.value, false);
+      $("variant").onchange = (e) => {
+        const old = frame();
+        run = +e.target.value;
+        const exact = frames().findIndex(
+          (f) => f.hour === old.hour && f.command === old.command,
+        );
+        const prior = frames().findIndex(
+          (f) => f.hour === old.hour && f.command === "hear",
+        );
+        seek(
+          exact >= 0
+            ? exact
+            : prior >= 0
+              ? prior
+              : frames().findIndex((f) => f.hour === old.hour),
+          false,
+        );
+      };
+      $("follow").onclick = () => {
+        follow = !follow;
+        if (follow) selected = frame().focus;
+        inspect();
+      };
+      document.querySelectorAll("[data-tab]").forEach(
+        (b) =>
+          (b.onclick = () => {
+            tab = b.dataset.tab;
+            inspect();
+          }),
+      );
+      const townSource = "generative_town.py";
+      // Index the original files by stable declarations. No separate snippets to maintain.
+      function sourceSections() {
+        const scene = frame(),
+          variant = data.runs[run];
+        const label =
+          "Step " + (index + 1) + " · " + scene.focus + " · " + scene.command;
+        return [
+          [
+            label,
+            townSource,
+            '"' + scene.command + '": Command(',
+            "This command updates the resident’s state. The schedule below the machine definition determines when it runs.",
+          ],
+          ["Simulation"],
+          [
+            "People & encounters",
+            townSource,
+            "",
+            "The full Python file defines the residents, the initial invitation and five opportunities to meet. Use the section links to jump within it.",
+          ],
+          [
+            "Resident machine",
+            townSource,
+            "def resident(",
+            "Each resident has a separate clock, memory stream, invitation status and evening plan.",
+          ],
+          [
+            "Model questions",
+            townSource,
+            "def ask(",
+            "Ask passes the resident’s own memories and the encounter details into an EDSL question. The answer becomes a command input.",
+          ],
+          [
+            "Schedule & reflection",
+            townSource,
+            "for hour, place,",
+            "The schedule checks who knows about the event and whether the speaker chose to invite. The recipient can reflect before revising their plan.",
+          ],
+          [
+            "Run & replay",
+            townSource,
+            "def main(",
+            "The runner saves the plan, runs it in Rust and replays the recorded decisions in Python to check the result.",
+          ],
+          [
+            "Run commands",
+            null,
+            "",
+            "From this EDSL checkout with Rust and Cargo available, recreate " +
+              variant.label +
+              ". " +
+              (variant.folder === "scripted"
+                ? "This uses scripted responses."
+                : "Requires the named Ollama model. Fresh answers can differ.") +
+              " Use the ZIP’s README for commands outside the checkout.",
+          ],
+          ["Supporting files"],
+          [
+            "Memory stream",
+            "memory.py",
+            "",
+            "EDSL’s MemoryStream implementation ranks observations by topic, importance and recency. Reflections store links to their source entries.",
+          ],
+          [
+            "Replay builder",
+            "town_explorer.py",
+            "",
+            "The builder replays saved decisions into state snapshots and packages the snapshots and source files into this page.",
+          ],
+          [
+            "Pixel art & controls",
+            "town_explorer.html.j2",
+            "",
+            "The complete HTML, CSS and JavaScript template draws the town and controls playback. The builder inserts the recorded data at export.",
+          ],
+        ];
+      }
+      // END SCENE PLAYER
+      let currentSource = "",
+        copyReset;
+      function codeLine(text, python) {
+        const line = element("span", null, "sourceLine");
+        if (!python) {
+          line.textContent = text;
+          return line;
+        }
+        // Use text nodes for every token, including embedded HTML and model prompts.
+        const tokens =
+          /(#.*)|("[^"]*"|'[^']*')|\b(def|class|return|if|elif|else|for|in|from|import|as|not|or|and|with|None|True|False|raise)\b|\b([a-zA-Z_]\w*)(?=\()/g;
+        let offset = 0;
+        for (const m of text.matchAll(tokens)) {
+          line.append(
+            text.slice(offset, m.index),
+            element(
+              "span",
+              m[0],
+              m[1] ? "comment" : m[2] ? "str" : m[3] ? "word" : "call",
+            ),
+          );
+          offset = m.index + m[0].length;
+        }
+        line.append(text.slice(offset));
+        return line;
+      }
+      function resetCopy() {
+        set(
+          "copyCode",
+          $("fileName").textContent === "Terminal"
+            ? "Copy commands"
+            : "Copy file",
+        );
+      }
+      function viewSource(i) {
+        const [, file, anchor, note] = sourceSections()[i];
+        const view = $("sourceView");
+        $("sourceMenu").value = i;
+        for (const button of $("files").querySelectorAll("button")) {
+          button.classList.toggle("active", +button.value === i);
+          button.setAttribute("aria-pressed", +button.value === i);
+        }
+        set("fileName", file || "Terminal");
+        set("codeNote", note);
+        clearTimeout(copyReset);
+        resetCopy();
+        currentSource = file ? data.sources[file] : data.runs[run].commands;
+        const lines = currentSource.split("\n"),
+          fragment = document.createDocumentFragment();
+        let focusLine;
+        lines.forEach((text, n) => {
+          const line = codeLine(text, file?.endsWith(".py"));
+          line.dataset.line = n + 1;
+          if (!focusLine && anchor && text.includes(anchor)) {
+            focusLine = line;
+            line.classList.add("target");
+          }
+          if (!text) line.append(document.createElement("br"));
+          fragment.append(line);
+        });
+        view.replaceChildren(fragment);
+        view.scrollLeft = 0;
+        view.scrollTop = 0;
+        if (focusLine) {
+          // Keep the explanation above the highlighted declaration in view.
+          let first = focusLine;
+          while (first.previousElementSibling?.textContent.trimStart().startsWith("#"))
+            first = first.previousElementSibling;
+          const top = view.getBoundingClientRect().top;
+          view.scrollTop = Math.max(
+            first.getBoundingClientRect().top - top - 12,
+            focusLine.getBoundingClientRect().bottom - top - view.clientHeight + 12,
+          );
+        }
+      }
+      $("showCode").onclick = () => {
+        stop();
+        $("files").replaceChildren();
+        $("sourceMenu").replaceChildren();
+        sourceSections().forEach(([label, file], i) => {
+          if (file === undefined) {
+            $("files").append(element("small", label));
+            return;
+          }
+          const button = element("button", label);
+          button.value = i;
+          if (i === 0) button.id = "thisStep";
+          button.onclick = () => viewSource(i);
+          $("files").append(button);
+          $("sourceMenu").add(new Option(label, i));
+        });
+        $("zip").href = "data:application/zip;base64," + data.archive;
+        $("codePanel").showModal();
+        viewSource(2);
+      };
+      $("sourceMenu").onchange = (e) => viewSource(+e.target.value);
+      $("closeCode").onclick = () => $("codePanel").close();
+      $("copyCode").onclick = async () => {
+        clearTimeout(copyReset);
+        try {
+          await navigator.clipboard.writeText(currentSource);
+          set("copyCode", "Copied ✓");
+        } catch {
+          const field = element("textarea");
+          field.value = currentSource;
+          field.style.cssText = "position:fixed;left:-9999px";
+          $("codePanel").append(field);
+          field.select();
+          let copied = false;
+          try {
+            copied = document.execCommand("copy");
+          } catch {}
+          field.remove();
+          if (copied) set("copyCode", "Copied ✓");
+          else {
+            const selection = getSelection();
+            selection.selectAllChildren($("sourceView"));
+            set("copyCode", "Use ⌘C / Ctrl+C");
+          }
+        }
+        copyReset = setTimeout(resetCopy, 2200);
+      };
+      $("guide").onclick = () => {
+        stop();
+        $("help").showModal();
+      };
+      $("close").onclick = () => $("help").close();
+      document.addEventListener("keydown", (e) => {
+        if (
+          $("help").open ||
+          $("codePanel").open ||
+          e.metaKey ||
+          e.altKey ||
+          e.ctrlKey ||
+          e.target.tagName === "SELECT"
+        )
+          return;
+        if (e.key === "ArrowLeft") seek(index - 1);
+        else if (e.key === "ArrowRight") seek(index + 1);
+        else if (e.key === " " && e.target.tagName !== "BUTTON") toggle();
+        else if (/^[1-5]$/.test(e.key)) pin(names[+e.key - 1]);
+        else return;
+        e.preventDefault();
+      });
+      render(false);
+      if (location.hash === "#code") $("showCode").click();
+      requestAnimationFrame(loop);
+    </script>
+  </body>
+</html>

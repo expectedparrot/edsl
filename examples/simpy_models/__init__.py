@@ -5,14 +5,9 @@ import random
 from dataclasses import dataclass
 
 from edsl.sharedstate import (
-    Call,
     Event,
     EventCalendar,
-    Machine,
-    Param,
-    Simulation,
     StateType as T,
-    View,
     append,
     arg,
     assign,
@@ -24,44 +19,33 @@ from edsl.sharedstate import (
     state_field,
     when,
 )
+from ._plan import _plan
+from .cinema import TicketRequest, movie_renege, ticket_requests
+from .messages import event_latency, message_pipe, message_times, process_communication
+from .parcels import parcel_line
+from .shop import breakdowns, machine_shop
 
-
-def _plan(
-    name,
-    calendar,
-    effects,
-    schedule,
-    *,
-    fields,
-    views,
-    max_events,
-    until=None,
-    constants=None,
-    capacity=None
-):
-    inputs = {} if capacity is None else {"capacity": T.integer(minimum=1)}
-    machine = Machine(
-        name=name,
-        constants={**calendar.constants, **(constants or {})},
-        fields={**calendar.fields, **fields},
-        commands={
-            "dispatch": calendar.command(effects, schedule=schedule, inputs=inputs)
-        },
-        view={
-            **views,
-            "last_time": calendar.last_time,
-            "finished": calendar.finished(until),
-        },
-    )
-    return Simulation(
-        {"system": machine},
-        [Call("system", "dispatch", {k: Param(k) for k in inputs})],
-        max_rounds=max_events,
-        parameters={} if capacity is None else {"capacity": capacity},
-        until=View("system", "finished"),
-        record={k: View("system", k) for k in (*views, "last_time")},
-        history=False,
-    )
+__all__ = [
+    "Job",
+    "TicketRequest",
+    "bank_jobs",
+    "bank_renege",
+    "breakdowns",
+    "carwash",
+    "carwash_jobs",
+    "clocks",
+    "event_latency",
+    "fuel_requests",
+    "gas_station",
+    "machine_shop",
+    "message_pipe",
+    "message_times",
+    "movie_renege",
+    "parcel_line",
+    "process_communication",
+    "service_queue",
+    "ticket_requests",
+]
 
 
 def clocks(until=2.0):
@@ -179,7 +163,8 @@ def service_queue(jobs, *, capacity=1, until=None):
         ),
         max_events=6 * len(jobs),
         until=until,
-        capacity=capacity,
+        parameters={"capacity": capacity},
+        inputs={"capacity": T.integer(minimum=1)},
     )
 
 
@@ -263,7 +248,8 @@ def gas_station(cars=None, *, capacity=2, until=1000):
         fields=fields,
         views={k: field(k) for k in fields},
         constants={"tank": 200, "liters": [n for _, n in cars]},
-        capacity=capacity,
+        parameters={"capacity": capacity},
+        inputs={"capacity": T.integer(minimum=1)},
         max_events=math.ceil(until / 10) + 5 * len(cars) + 1,
         until=until,
     )

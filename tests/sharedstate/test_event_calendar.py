@@ -12,6 +12,7 @@ from edsl.sharedstate import (
     Command,
     Event,
     EventCalendar,
+    InterruptibleTimer,
     Machine,
     Simulation,
     StateType as T,
@@ -22,16 +23,22 @@ from edsl.sharedstate import (
     field,
     reduce,
     state_field,
+    when,
 )
 from examples.simpy_models import (
     Job,
+    TicketRequest,
     bank_jobs,
     bank_renege,
+    breakdowns,
     carwash,
     carwash_jobs,
     clocks,
     fuel_requests,
     gas_station,
+    machine_shop,
+    message_pipe,
+    movie_renege,
     service_queue,
 )
 
@@ -251,3 +258,140 @@ def test_simpy_reference():
         row = gas_station(capacity=capacity).run().rows["runs"][0]
         expected = reference.gas_station(fuel_requests(), capacity=capacity)
         assert {k: row[k] for k in expected} == expected
+
+
+def test_interrupt_resume_replace_and_stop():
+    # A second timer is replaced with one expiring at exactly the same time.
+    # A marker scheduled between those timeouts must precede the completion.
+    # This detects stale callbacks even if stop() suppresses the second one.
+    c = EventCalendar(
+        [
+            Event(at, kind, InterruptibleTimer.payload(key))
+            for at, kind, key in [
+                (0, "start", "a"),
+                (0, "start", "b"),
+                (0, "start", "c"),
+                (2, "replace", "b"),
+                (3, "pause", "a"),
+                (4, "pause", "a"),
+                (4, "stop", "c"),
+                (5, "resume", "a"),
+                (6, "resume", "a"),
+                (6, "resume", "c"),
+            ]
+        ]
+    )
+    t = InterruptibleTimer(c, "finish")
+    dispatch = c.command(
+        [
+            when(
+                t.fired | (c.kind == "mark"), append("log", dict(key=t.key, time=c.now))
+            ),
+            when(c.kind == "resume", append("left", t.remaining(t.key))),
+        ],
+        schedule=[
+            t.start(t.key, 10, when=c.kind == "start"),
+            c.after(8, "mark", t.payload("marker"), when=c.kind == "replace"),
+            t.start(t.key, 8, when=c.kind == "replace"),
+            t.pause(t.key, when=c.kind == "pause"),
+            t.resume(t.key, when=c.kind == "resume"),
+            t.stop(t.key, when=(c.kind == "stop") | t.fired),
+        ],
+    )
+    machine = Machine(
+        "Timers",
+        c.constants,
+        {
+            **c.fields,
+            **t.fields,
+            "log": state_field(T.sequence(), []),
+            "left": state_field(T.sequence(), []),
+        },
+        {"dispatch": dispatch},
+        {"log": field("log"), "left": field("left"), "done": c.finished()},
+    )
+    plan = Simulation(
+        {"m": machine}, [Call("m", "dispatch")], 20, until=View("m", "done")
+    )
+    (row,) = checked(plan, general=True)
+    assert row["m.left"] == [7, 6, 0]
+    assert row["m.log"] == [
+        dict(key="marker", time=10),
+        dict(key="b", time=10),
+        dict(key="a", time=12),
+    ]
+    assert row["stop_reason"] == "until"
+
+
+def test_timer_action_validation():
+    c = EventCalendar([Event(0, "start")])
+    t = InterruptibleTimer(c, "finish")
+    with pytest.raises(ValueError, match="another calendar"):
+        EventCalendar([]).command(schedule=[t.start("a", 1)])
+    with pytest.raises(ValueError):
+        t.start("a", -1)
+    with pytest.raises(TypeError):
+        t.pause("a", when=1)
+    with pytest.raises(TypeError):
+        t.stop(1)
+
+
+def test_preemptive_workshop():
+    (row,) = checked(machine_shop(), general=True)
+    assert row["interruptions"] == [3, 15, 23, 43]
+    assert [e["time"] for e in row["fixed"]] == [7, 11, 19, 27, 31, 47]
+    assert [e["time"] for e in row["completed"] if e["worker"] == "upkeep"] == [36, 56]
+    assert not row["repairs"]
+
+
+def _requests():
+    return [
+        TicketRequest(at, movie, n)
+        for at, movie, n in [
+            (0, "A", 2),
+            (0.1, "A", 4),
+            (0.2, "A", 3),
+            (0.3, "B", 2),
+            (0.4, "A", 1),
+            (0.5, "A", 1),
+            (4, "A", 1),
+        ]
+    ]
+
+
+def test_sellout_broadcast_preserves_other_customers():
+    (row,) = checked(movie_renege(_requests(), tickets=5), general=True)
+    assert row["sold_out"] == [dict(time=1.5, movie="A")]
+    assert row["reneged"] == [dict(time=1.5, customer=i) for i in (4, 5)]
+    assert row["attempts"][-1] == dict(time=2.5, customer=3, success=True)
+    assert row["stock"] == {"A": 0, "B": 3}
+
+
+def test_latency_and_independent_inboxes():
+    (row,) = checked(
+        message_pipe([0, 0, 1, 3], service=(0, 2), latency=1, until=4), general=True
+    )
+    assert [m["time"] for m in row["received_0"]] == [1, 1, 2]
+    assert [m["time"] for m in row["received_1"]] == [1, 3]
+    assert row["inbox_0"] == [] and row["inbox_1"] == [2]
+
+
+def test_simpy_interrupts_signals_and_stores():
+    pytest.importorskip("simpy")
+    from examples.simpy_models import reference
+
+    def compare(plan, expected):
+        (row,) = plan.run().rows["runs"]
+        assert row["stop_reason"] == "until"
+        assert {k: row[k] for k in expected} == expected
+
+    for failures in (breakdowns(), [(10, 0), (10, 1), (10, 0), (14, 0)], []):
+        compare(machine_shop(failures), reference.machine_shop(failures))
+    compare(
+        movie_renege(_requests(), tickets=5),
+        reference.movie_renege(_requests(), tickets=5),
+    )
+    for delay in (0, 1, 4):
+        opts = dict(service=(0, 2), latency=delay, until=4)
+        times = [0, 0, 1, 3]
+        compare(message_pipe(times, **opts), reference.message_pipe(times, **opts))

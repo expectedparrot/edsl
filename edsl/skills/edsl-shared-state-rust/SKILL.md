@@ -1,6 +1,6 @@
 ---
 name: edsl-shared-state-rust
-description: Compile EDSL simulation plans to Rust, benchmark discrete-event simulations and SimPy ports, check Python parity, or compile individual machines to Rust or WebAssembly for reinforcement learning (RL) and self-play.
+description: Compile EDSL simulation plans to Rust, benchmark compiled workers and verify Python parity, or compile individual machines to Rust or WebAssembly for reinforcement learning (RL) and self-play.
 ---
 
 # Compile and simulate EDSL shared state
@@ -15,7 +15,7 @@ Start with one serialized machine and a short trace of real commands. For author
 
 ## Compile a whole simulation plan
 
-Use `ep state plan plan.json` for a saved Simulation. `ep state run-plan plan.json --backend rust -o tables.json` runs the complete schedule and parameter grid. Compare against `--backend python`. Plans with `Ask` require the Python EDSL host. Use `ep state run-plan` or `plan.run(backend="rust")` for live decisions and `--replay tables.json` for offline playback. For plans without `Ask`, use `ep state compile plan.json --target native -o experiment` for a standalone executable that writes the result tables to stdout once. Check the exit code. Plans support native and rust source targets. The server and Wasm targets below apply to individual machines or bundles.
+For authoring discrete-event simulations and SimPy ports, start with `edsl:edsl-simulations`. Use `ep state plan plan.json` for a saved Simulation. `ep state run-plan plan.json --backend rust -o tables.json` runs the complete schedule and parameter grid. Compare against `--backend python`. Plans with `Ask` require the Python EDSL host. Use `ep state run-plan` or `plan.run(backend="rust")` for live decisions and `--replay tables.json` for offline playback. For plans without `Ask`, use `ep state compile plan.json --target native -o experiment` for a standalone executable that writes the result tables to stdout once. Check the exit code. Plans support native and rust source targets. The server and Wasm targets below apply to individual machines or bundles.
 
 For trusted plans, use `plan.compile(optimize=True)` in Python to request typed Rust. The CLI commands above use the general scheduler. Check the generated executable with `--require-typed` to catch runtime fallback. See [typed plans and event queues](references/typed-plans.md) for a runnable parity check, worker timing and the conditions for compiling a sorted sequence into a heap.
 

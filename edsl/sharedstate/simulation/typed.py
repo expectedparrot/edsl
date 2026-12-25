@@ -223,10 +223,8 @@ class Lower:
             "map_items",
             "decimal_units",
             "first",
-            "take",
             "strip",
             "casefold",
-            "logsumexp",
         ):
             raise Unsupported
         if op == "record":
@@ -487,6 +485,13 @@ class Lower:
         v = args[0]
         t = resolve(v.ty)
         left = f"({v.code})"
+        if op == "logsumexp":
+            need(element(t) in (INT, FLOAT))
+            return Value(
+                FLOAT,
+                f"{{let xs=&{left}; let peak=xs.iter().map(|x| *x as f64).reduce(f64::max)?;"
+                "finite(peak+xs.iter().map(|x| (*x as f64 - peak).exp()).sum::<f64>().ln())?}",
+            )
         if op == "drop_first":
             element(t)
             return Value(t, f"{{ {left}.iter().skip(1).cloned().collect::<Vec<_>>() }}")
@@ -575,6 +580,16 @@ class Lower:
         if op == "at":
             need(u == INT)
             return Value(element(t), f"(*{left}.get({right} as usize)?)")
+        if op == "take":
+            element(t)
+            need(u == INT)
+            # Keep the source intact. Negative counts must fail rather than
+            # wrapping to a large unsigned integer and returning every item.
+            return Value(
+                t,
+                f"{{let xs=&{left}; let n={right}; if n<0 {{return None;}} "
+                "xs.iter().take(n as usize).cloned().collect::<Vec<_>>() }",
+            )
         if op in ("and", "or"):
             need(t == u == BOOL)
             return Value(BOOL, f"({left} {'&&' if op=='and' else '||'} {right})")
@@ -1212,7 +1227,16 @@ class Lower:
             need(resolve(guard.ty) == BOOL)
             pre.insert(guard_at, f"if !({guard.code}) {{return None;}}")
         for k, f in self.plan.machine(name).fields.items():
-            if isinstance(resolve(self.fields[name][k]), Hole):
+            layout = resolve(self.fields[name][k])
+            if isinstance(layout, Hole):
+                continue
+            # A still-empty vector may get its item layout in a later command.
+            # There are no elements to check until the first concrete write.
+            if (
+                isinstance(layout, tuple)
+                and layout[0] == "vec"
+                and isinstance(element(layout), Hole)
+            ):
                 continue
             dest = (
                 "next" if staged else f"{slot}[i]"
@@ -1246,6 +1270,10 @@ class Lower:
                     f"{{let i=0usize; for item in {seq.own()} {{ {' '.join(cmds)} }} }}"
                 )
                 continue
+            # A filtered simultaneous update must preserve the skipped slots.
+            # Use the general Rust schedule for member-dependent calls.
+            need(not isinstance(call, Each) or call.where is None)
+            need(all(_source(v).op != "own" for v in call.inputs.values()))
             mode = call.mode if isinstance(call, Each) else "sequential"
             staged = mode == "simultaneous"
             pre = ["step+=1;"]
@@ -1286,7 +1314,10 @@ class Lower:
         self.optional = set()
         for k, x in plan.parameters.items():
             t = shape(x)
-            need(t in (FLOAT, INT, TEXT, BOOL))
+            if isinstance(t, tuple):
+                need(t[0] == "vec" and element(t) == FLOAT and k not in plan.axes)
+            else:
+                need(t in (FLOAT, INT, TEXT, BOOL))
             if t == FLOAT:
                 need(
                     all(
@@ -1297,7 +1328,7 @@ class Lower:
             var = self.fresh()
             self.params[k] = Value(t, var)
             self.init.append(
-                f"let {var}:{t}=serde_json::from_value(params[{_quote(k)}].clone()).ok()?;"
+                f"let {var}:{rust(t)}=serde_json::from_value(params[{_quote(k)}].clone()).ok()?;"
             )
         self.indexes, self.filters, self.spatial = {}, {}, {}
         initial = {}
@@ -1406,7 +1437,7 @@ class Lower:
         )
         code = f"""
         {' '.join(self.decls)}
-        fn specialized(opts:Options)->Option<Tables> {{
+        fn specialized(opts:&Options)->Option<Tables> {{
             static DESIGN:std::sync::LazyLock<Option<V>>=
                 std::sync::LazyLock::new(||serde_json::from_str({params}).ok());
             let design=DESIGN.as_ref()?;
@@ -1415,7 +1446,7 @@ class Lower:
             let mut tables=Tables::default();
             let mut cols=Native::default();
             for id in ids {{
-                let (params,mut meta,seed)=trial_parameters(design,id,opts.seed);
+                let (params,mut meta,seed)=trial_parameters(design,id,opts);
                 let mut round=0i64;
                 let mut step=0u64;
                 {' '.join(self.init)}

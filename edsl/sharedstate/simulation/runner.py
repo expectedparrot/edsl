@@ -79,6 +79,17 @@ class SimulationResults:
             )
         return self._table(rows)
 
+    def decision_report(self, path, *, title="Simulation decisions", description=""):
+        """Save an offline trace. Includes scenario inputs and model answers."""
+        from pathlib import Path
+        from .decision_report import render_decisions
+
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        page = render_decisions(self.rows.get("decisions", []), title, description)
+        path.write_text(page, encoding="utf-8")
+        return path
+
     def members(self, *columns, table="rounds"):
         """Expand aligned population views to one row per member and observation."""
         if not columns or table not in ("rounds", "runs"):
@@ -163,13 +174,24 @@ class SimulationColumns:
 
 
 class _Trial:
-    def __init__(self, plan, runtime, params, metadata, rows, decisions):
+    def __init__(
+        self, plan, runtime, prepared, params, metadata, rows, decisions, frames=None
+    ):
+        self.frames = frames
         self.decisions = decisions
         self.plan, self.runtime, self.params = plan, runtime, params
         self.meta, self.rows = metadata, rows
+        self.machines = {k: machine for k, (machine, _) in prepared.items()}
         self.states = {
-            k: [runtime.initial_state(plan.machine(k)) for _ in range(plan.size(k))]
-            for k in plan.machines
+            name: [
+                (
+                    deepcopy(initial)
+                    if initial is not None
+                    else runtime.initial_state(machine)
+                )
+                for _ in range(plan.size(name))
+            ]
+            for name, (machine, initial) in prepared.items()
         }
         self.round = self.step = self.rejections = 0
         self.views = {}
@@ -185,7 +207,7 @@ class _Trial:
     def view(self, name, i):
         if (name, i) not in self.views:
             self.views[name, i] = self.runtime.render_view(
-                self.plan.machine(name),
+                self.machines[name],
                 self.states[name][i],
                 current=self.context(name, i),
             )
@@ -204,8 +226,7 @@ class _Trial:
             return [self.view(name, i)[args[1]] for i in range(self.plan.size(name))]
         if op == "complete":
             return all(
-                self.runtime.complete(self.plan.machine(name), s)
-                for s in self.states[name]
+                self.runtime.complete(self.machines[name], s) for s in self.states[name]
             )
         if op in ("any", "all"):
             return (any if op == "any" else all)(self.condition(x) for x in args)
@@ -230,20 +251,28 @@ class _Trial:
         return map(int, order)
 
     def pairs(self, step):
-        left, right = [], []
+        groups = {}
         for i in self.shuffled(step.target):
             view = self.view(step.target, i)
             a, b = view[step.left], view[step.right]
             if type(a) is not bool or type(b) is not bool or (a and b):
                 raise ValueError("Pair selectors must be disjoint Boolean views")
-            if a:
-                left.append(i)
-            if b:
-                right.append(i)
-        for a, b in zip(left, right):
-            for i, j in ((a, b), (b, a)):
-                partner = self.view(step.target, j)
-                yield i, {k: partner[v] for k, v in step.inputs.items()}
+            if a or b:
+                key = view[step.by] if step.by is not None else ""
+                if not isinstance(key, str):
+                    raise ValueError("Pair.by requires text values")
+                left, right = groups.setdefault(key, ([], []))
+                (left if a else right).append(i)
+        for left, right in groups.values():
+            for i, j in zip(left, right):
+                for here, other in ((i, j), (j, i)):
+                    yield (
+                        here,
+                        {
+                            k: self.view(step.target, other)[v]
+                            for k, v in step.inputs.items()
+                        },
+                    )
 
     def lookup_index(self, target, by):
         index = {}
@@ -275,16 +304,24 @@ class _Trial:
         }
         shared = None
         for i in order:
+            if isinstance(call, Each) and call.where is not None:
+                selected = self.view(name, i)[call.where]
+                if type(selected) is not bool:
+                    raise ValueError("Each.where requires a Boolean view")
+                if not selected:
+                    continue
             if shared is None or mode != "simultaneous":
                 shared = {
                     k: self.read(v)
                     for k, v in bindings.items()
-                    if v.op not in ("member", "gather", "lookup", "answer")
+                    if v.op not in ("member", "own", "gather", "lookup", "answer")
                 }
             inputs = shared.copy()
             for k, v in bindings.items():
                 if v.op == "member":
                     inputs[k] = self.plan.machines[name].members[i][v.args[0]]
+                elif v.op == "own":
+                    inputs[k] = self.view(name, i)[v.args[0]]
                 elif v.op == "lookup":
                     target, key, by, match = v.args
                     value = self.view(name, i)[match]
@@ -325,6 +362,9 @@ class _Trial:
         self.step += 1
         self.views.clear()
         pending = []
+        if self.frames is not None:
+            event_start = len(self.rows["events"])
+            decision_start = len(self.decisions.rows)
         for call in calls:
             ask = call if isinstance(call, Ask) else None
             if ask is not None:
@@ -333,7 +373,7 @@ class _Trial:
             mode = call.mode if isinstance(call, Each) else "simultaneous"
             for i, inputs in self.requests(call, mode, ask):
                 result = self.runtime.execute(
-                    self.plan.machine(name),
+                    self.machines[name],
                     self.states[name][i],
                     call.command,
                     inputs,
@@ -368,6 +408,17 @@ class _Trial:
         for name, i, state in pending:
             self.states[name][i] = state
         self.views.clear()
+        if self.frames is not None:
+            self.frames.append(
+                {
+                    **self.meta,
+                    "round": self.round,
+                    "step": self.step,
+                    "events": deepcopy(self.rows["events"][event_start:]),
+                    "decisions": deepcopy(self.decisions.rows[decision_start:]),
+                    "states": deepcopy(self.states),
+                }
+            )
 
     def execute(self, steps):
         for step in _steps(steps):
@@ -428,9 +479,25 @@ def run(plan, *, replay=None, cache=False):
         return SimulationResults(decisions.finish(_simulate(plan, decisions)))
 
 
-def _simulate(plan, decisions):
+def replay_steps(plan, result):
+    from dataclasses import replace
+
+    if not isinstance(result, SimulationResults):
+        raise TypeError("Expected saved SimulationResults for offline replay")
+    frames = []
+    with Decisions(replay=result) as decisions:
+        rows = decisions.finish(_simulate(replace(plan, trace=True), decisions, frames))
+    if rows["runs"] != result.rows["runs"]:
+        raise ValueError("Replayed final outputs differ from the saved run")
+    return frames
+
+
+def _simulate(plan, decisions, frames=None):
     rows = {"runs": [], "rounds": [], "events": []}
     runtime = default_runtime()
+    # Initial expressions see only the definition, with no member, parameter
+    # or trial context. Reuse the template, never a member's working state.
+    prepared = {k: runtime._prepare_simulation(plan.machine(k)) for k in plan.machines}
     keys = sorted(plan.axes)
     for values in product(*(plan.axes[k] for k in keys)):
         params = {**plan.parameters, **dict(zip(keys, values))}
@@ -441,7 +508,9 @@ def _simulate(plan, decisions):
                 "seed": plan.seed + replicate,
                 **{"param." + k: v for k, v in params.items()},
             }
-            trial = _Trial(plan, runtime, params, meta, rows, decisions)
+            trial = _Trial(
+                plan, runtime, prepared, params, meta, rows, decisions, frames
+            )
             try:
                 trial.run()
             except (ValueError, TypeError, ArithmeticError) as exc:

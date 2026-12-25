@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field, replace
+from dataclasses import InitVar, dataclass, field, replace
 from math import prod
 
 from edsl._data_contracts import validate_data
@@ -86,6 +86,11 @@ def Member(key):
     return _Source("member", (key,))
 
 
+def Own(key):
+    """Read this member's current view inside Each, including Ask scenarios."""
+    return _Source("own", (key,))
+
+
 def Complete(target):
     """True when every instance of the target satisfies complete_when."""
     return _Source("complete", (target,))
@@ -128,6 +133,7 @@ class Call:
 @dataclass(frozen=True)
 class Each(Call):
     mode: str = "simultaneous"
+    where: str | None = None
 
 
 @dataclass(frozen=True)
@@ -189,6 +195,7 @@ class Pair:
     left: str
     right: str
     inputs: dict[str, str]
+    by: str | None = None
 
 
 @dataclass(frozen=True)
@@ -240,6 +247,8 @@ def _encode_steps(steps):
             )
         elif isinstance(step, Pair):
             item = {"op": "pair", **vars(step)}
+            if step.by is None:
+                item.pop("by")
         elif isinstance(step, Call):
             item = {
                 "op": "call",
@@ -249,6 +258,8 @@ def _encode_steps(steps):
             }
             if isinstance(step, Each):
                 item.update(op="each", mode=step.mode)
+                if step.where is not None:
+                    item["where"] = step.where
         else:
             item = {"steps": _encode_steps(step.steps)}
             if isinstance(step, Repeat):
@@ -295,20 +306,44 @@ def _decode_steps(steps):
 class Simulation:
     """A bounded schedule, experimental design and explicit output columns."""
 
-    machines: dict[str, Machine | Population]
-    schedule: Schedule | list
-    max_rounds: int
-    until: _Source | None = None
+    machines: dict[str, Machine | Population] = field(default_factory=dict)
+    schedule: Schedule | list = field(default_factory=list)
+    max_rounds: int | None = None
+    until: _Source | float | None = None
     setup: Schedule | list = field(default_factory=list)
     parameters: dict = field(default_factory=dict)
     axes: dict = field(default_factory=dict)
     record: dict = field(default_factory=dict)
     repetitions: int = 1
     seed: int = 0
-    history: bool = True
+    history: bool | None = None
     trace: bool = False
+    processes: InitVar[dict | None] = None
+    resources: InitVar[dict | None] = None
+    population: InitVar[object] = None
 
-    def __post_init__(self):
+    def __post_init__(self, processes, resources, population):
+        if processes is not None:
+            from .process import lower_processes
+
+            if (
+                self.machines
+                or self.schedule
+                or self.setup
+                or self.parameters
+                or self.record
+            ):
+                raise ValueError(
+                    "Process plans generate their own machines, schedule, parameters and record"
+                )
+            bindings = lower_processes(processes, resources, population, self.until)
+            for key, value in bindings.items():
+                if key != "max_rounds" or self.max_rounds is None:
+                    object.__setattr__(self, key, value)
+        elif resources is not None or population is not None:
+            raise ValueError("resources and population require processes")
+        if self.history is None:
+            object.__setattr__(self, "history", processes is None)
         self.validate()
 
     def machine(self, name):
@@ -323,9 +358,19 @@ class Simulation:
     def run_count(self):
         return self.repetitions * prod(len(a) for a in self.axes.values())
 
+    def fit(self, data, *, parameters, moments, **kwargs):
+        """Calibrate to empirical records and evaluate optional held-out observations."""
+        from .calibration import calibrate
+
+        return calibrate(self, data, parameters=parameters, moments=moments, **kwargs)
+
     def grid(self, **axes):
         """Return a new plan crossing the supplied axes with existing ones."""
         return replace(self, axes={**self.axes, **axes})
+
+    def replicate(self, n: int):
+        """Set the number of consecutive trial seeds per parameter cell."""
+        return replace(self, repetitions=n)
 
     def validate(self):
         _positive(self.max_rounds, "max_rounds")
@@ -381,6 +426,7 @@ class Simulation:
             arities = {
                 "literal": 1,
                 "member": 1,
+                "own": 1,
                 "param": 1,
                 "view": 3,
                 "gather": 3,
@@ -402,6 +448,9 @@ class Simulation:
                 if name not in self.parameters and name not in self.axes:
                     raise ValueError(f"Missing parameter {name}")
                 used.add(name)
+            elif op == "own":
+                if member is None or name not in member.machine.view:
+                    raise ValueError("Own requires a member view in Each")
             elif op == "member":
                 if (
                     member is None
@@ -488,6 +537,10 @@ class Simulation:
                         raise ValueError("Pair requires its own population step")
                     machine = self.machine(step.target)
                     cmd = machine.commands.get(step.command)
+                    if step.by is not None and (
+                        not isinstance(step.by, str) or step.by not in machine.view
+                    ):
+                        raise ValueError("Pair.by requires a grouping view")
                     if (
                         cmd is None
                         or not isinstance(step.inputs, dict)
@@ -508,6 +561,15 @@ class Simulation:
                         raise ValueError(
                             f"Use Each for populations and Call for singletons: {target}"
                         )
+                    if (
+                        isinstance(step, Each)
+                        and step.where is not None
+                        and (
+                            not isinstance(step.where, str)
+                            or step.where not in entry.machine.view
+                        )
+                    ):
+                        raise ValueError("Each.where requires a Boolean member view")
                     if isinstance(step, Each) and step.mode not in (
                         "simultaneous",
                         "sequential",
@@ -620,6 +682,10 @@ class Simulation:
             body = dict(data)
             if body.pop("type") != "simulation" or body.pop("version") != 1:
                 raise ValueError("Unsupported simulation format")
+            if {"processes", "population", "resources"}.intersection(body):
+                raise ValueError("Serialized plans must contain lowered machines")
+            if "history" in body and type(body["history"]) is not bool:
+                raise ValueError("history must be Boolean")
             machines = {}
             for name, raw in body.pop("machines").items():
                 item = dict(raw)
@@ -637,6 +703,17 @@ class Simulation:
     @classmethod
     def from_json(cls, text):
         return cls.from_dict(json.loads(text))
+
+    def replay_steps(self, result):
+        """Inspect private state after each command group without calling a model.
+
+        Replays saved decisions in Python. Frames include setup, run metadata,
+        events, decisions and a snapshot of every machine indexed by member.
+        Use for small traces since storage grows with steps times state size.
+        """
+        from .runner import replay_steps
+
+        return replay_steps(self, result)
 
     def run(
         self,

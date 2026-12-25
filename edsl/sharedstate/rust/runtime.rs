@@ -786,6 +786,58 @@ fn sort_field(rows: &mut [V], scratch: &mut [V], field: &str, reverse: bool) -> 
     rows.swap_with_slice(&mut scratch[..n]);
     Ok(())
 }
+// Evaluate each key once and validate its entire shape before comparing.
+// Keep the key collection under the same aggregate limits as other values.
+pub fn sort_items(c: &Context, mut items: V, reverse: bool, key: impl Fn(&V) -> R<V>) -> R<V> {
+    let rows = items
+        .as_array_mut()
+        .ok_or("sort_items requires a sequence")?;
+    let mut keys = Vec::with_capacity(rows.len());
+    let mut nodes = 0;
+    let mut bytes = 0;
+    let mut signature = None;
+    let mut width = 1;
+    for row in rows.iter() {
+        let k = key(row)?;
+        c.budget.visit(&k, 1, &mut nodes, &mut bytes)?;
+        let parts = match &k {
+            V::Array(a) => a.as_slice(),
+            _ => std::slice::from_ref(&k),
+        };
+        ensure(!parts.is_empty(), "sort_items key lists must be nonempty")?;
+        ensure(
+            parts.iter().all(|x| x.is_number() || x.is_string()),
+            "sort_items keys must be numbers or text",
+        )?;
+        let shape = (
+            k.is_array(),
+            parts.iter().map(V::is_string).collect::<Vec<_>>(),
+        );
+        width = parts.len();
+        ensure(
+            signature.get_or_insert_with(|| shape.clone()) == &shape,
+            "sort_items keys must all have the same shape",
+        )?;
+        keys.push(k);
+    }
+    c.budget
+        .charge_by(rows.len() * rows.len().max(1).ilog2().saturating_add(1) as usize * width)?;
+    let mut decorated: Vec<_> = keys
+        .into_iter()
+        .zip(rows.iter_mut())
+        .map(|(k, v)| object([("key", k), ("value", v.take())]))
+        .collect();
+    sort_field(
+        &mut decorated,
+        &mut vec![V::Null; rows.len()],
+        "key",
+        reverse,
+    )?;
+    for (slot, mut pair) in rows.iter_mut().zip(decorated) {
+        *slot = pair["value"].take();
+    }
+    Ok(items)
+}
 pub fn sort_records(mut v: V, opts: V) -> R<V> {
     let rows = v.as_array_mut().ok_or("expected sequence")?;
     let keys = array(&opts["fields"])?;

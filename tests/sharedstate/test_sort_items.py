@@ -217,3 +217,33 @@ def test_sort_bounds_combined_keys_and_comparisons():
     expression = sort_items(values, item="x", key=local("x"))
     with pytest.raises(ResourceLimitError, match="max_steps"):
         Runtime(limits=ExecutionLimits(max_steps=1000)).evaluate(expression, {})
+
+
+def test_rust_computed_keys_stability_and_invalid_shapes():
+    import os
+
+    if os.getenv("EDSL_TEST_RUST") != "1":
+        pytest.skip("requires Rust")
+    entries = field("scores")
+    machine = board({
+        "descending": entries.sorted_by(item="e", key=by_score * 2, descending=True),
+        "mixed": entries.sorted_by(item="e", key=[by_score, local("e").get("name")]),
+    })
+    with machine.session(backend="rust") as session:
+        assert session.render_view() == {"descending": [], "mixed": []}
+        for name, score in PLAYS:
+            session.execute("submit", {"player": name, "score": score})
+        assert session.render_view() == render(machine.view)
+
+    machine = Machine(
+        "Sort", {}, {"out": state_field(StateType.any(), None)},
+        {"sort": Command({"items": StateType.sequence(StateType.any())},
+                         (assign("out", sort_items(arg("items"), item="x", key=local("x"))),))},
+        {"out": field("out")},
+    )
+    with machine.session(backend="rust") as session:
+        for items in ([1, "a"], [True], [[]], [[1], [2, 3]], [[1], 1], [None]):
+            with pytest.raises(DSLValidationError, match="sort_items"):
+                session.execute("sort", {"items": items})
+        session.execute("sort", {"items": [2.5, 1, 3]})
+        assert session.snapshot()["out"] == [1, 2.5, 3]

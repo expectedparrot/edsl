@@ -402,3 +402,45 @@ def test_list_updates_share_snapshot_even_on_key_collision():
         assert (
             json.loads(subprocess.check_output([binary, "--require-typed"])) == expected
         )
+
+
+def prefix_plan():
+    """A list may remain empty across commands before its first assignment."""
+    machine = Machine(
+        "Select",
+        {"items": [3, 2, 1]},
+        {"prefix": state_field(T.sequence(T.integer()), [])},
+        {
+            "wait": Command({}, ()),
+            "select": Command(
+                {"n": T.integer()},
+                (assign("prefix", constant("items").taken(arg("n"))),),
+            ),
+        },
+        {"prefix": field("prefix"), "source": constant("items")},
+    )
+    return Simulation(
+        {"m": machine},
+        [Call("m", "wait"), Call("m", "select", {"n": Param("n")})],
+        1,
+        parameters={"n": 1},
+        record={"prefix": View("m", "prefix"), "source": View("m", "source")},
+    )
+
+
+@rust
+def test_taken_dynamic_prefix_boundaries():
+    c = prefix_plan().grid(n=[0, 2, 5]).compile(optimize=True)
+    assert c.is_typed
+    rows = json.loads(subprocess.check_output([c.build(), "--require-typed"]))["runs"]
+    assert [r["prefix"] for r in rows] == [[], [3, 2], [3, 2, 1]]
+    assert all(r["source"] == [3, 2, 1] for r in rows)
+
+
+@rust
+def test_negative_take_does_not_wrap():
+    c = prefix_plan().grid(n=[-1]).compile(optimize=True)
+    assert c.is_typed
+    result = subprocess.run([c.build(), "--require-typed"], capture_output=True)
+    assert result.returncode != 0
+    assert b"Plan requires the general scheduler" in result.stderr

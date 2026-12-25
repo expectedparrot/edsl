@@ -106,6 +106,17 @@ artifacts/workflow_human_runs/
 artifacts/mesa_models/
 artifacts/abm_comparison/
 artifacts/simpy_models/
+artifacts/hiring_choice/
+artifacts/mixed_hiring/
+artifacts/labor_market/
+artifacts/job_search/
+artifacts/job_search_equilibrium/
+examples/job_search_equilibrium/target/
+!examples/job_search_equilibrium/report.html
+artifacts/equilibrium/
+
+artifacts/generative-town/
+artifacts/small-town/
 artifacts/auction-scm/
 artifacts/wage-study/
 artifacts/causal-cli/
