@@ -1,6 +1,6 @@
 ---
 title: "Simulation plans"
-description: "Connect machines, run parameter grids and analyze repeatable simulations in Python or Rust."
+description: "Connect machines, schedule discrete events, run parameter grids and analyze repeatable simulations in Python or Rust."
 ---
 
 A `Simulation` connects ordinary EDSL `Machine` instances through their declared
@@ -124,6 +124,105 @@ to return a copy minus one entry. The expressions `expr("sqrt", x)`,
 `expr("log", x)`, `expr("power", x, y)`, `expr("floor", x)`, `expr("sin", x)`,
 `expr("cos", x)` and `expr("atan2", y, x)` support real-valued models in both
 backends. Angles use radians. Invalid domains and non-finite results fail the run.
+
+## Discrete events
+
+A round can process one event, even when the time between events varies.
+`EventCalendar` builds ordinary machine fields and commands for this purpose.
+In the [SimPy clock example](https://pypi.org/project/simpy/), two processes
+wake at different intervals. Here each initial event carries its clock period
+in the `value` field. Its command records a tick and schedules the next one.
+
+```python
+from edsl.sharedstate import (
+    Call, Event, EventCalendar, Machine, Simulation, StateType, View,
+    append, field, state_field,
+)
+
+clock = EventCalendar([Event(0, "fast", 0.5), Event(0, "slow", 1.0)])
+tick = clock.command(
+    effects=[append("ticks", dict(time=clock.now, clock=clock.kind))],
+    schedule=[clock.after(clock.value, clock.kind, clock.value)],
+)
+machine = Machine(
+    name="Clocks",
+    constants=clock.constants,
+    fields={**clock.fields, "ticks": state_field(StateType.sequence(), [])},
+    commands={"tick": tick},
+    view={"ticks": field("ticks"), "done": clock.finished(until=2)},
+)
+plan = Simulation(
+    {"clocks": machine},
+    schedule=[Call("clocks", "tick")],
+    max_rounds=100,
+    until=View("clocks", "done"),
+    record={"ticks": View("clocks", "ticks")},
+    history=False,
+)
+restored = Simulation.from_json(plan.to_json())
+rows = restored.run(backend="rust", optimize=True).rows
+print(rows["runs"][0]["ticks"])
+```
+
+The clocks tick in this order.
+
+| Time | Clock |
+|---|---|
+| 0 | fast |
+| 0 | slow |
+| 0.5 | fast |
+| 1 | slow |
+| 1 | fast |
+| 1.5 | fast |
+
+`Event(at, kind, value, priority=1)` gives an absolute time.
+`clock.after(delay, kind, value, priority=1, when=True)` adds a delay to the
+current event time. The earliest event runs first. Ties go to the lower
+priority number, then to the event scheduled first. The slow clock scheduled
+its tick at time 1 before the fast clock scheduled its own tick there.
+
+- Use `clock.now`, `clock.kind` and `clock.value` inside the command. These read
+  the head of the pending queue. Use `clock.last_time` for reporting after
+  a transition, including when the queue is empty.
+- `clock.finished()` tests for an empty queue. A numeric horizon also stops
+  before events at or beyond that time. The recorded time stays at the last
+  processed event. `max_rounds` bounds the event count, including zero-delay
+  events. Inspect `stop_reason` for an exhausted budget.
+- A negative literal delay raises an error. A negative active expression
+  delay makes the command a no-op. The pending event stays in the queue.
+- For typed Rust, keep event values uniform in shape and type. The portable
+  plan describes a stable sort of the remaining events and their successors.
+  With `optimize=True`, the compiler can use a binary heap for a sorted
+  sequence when every write removes the head and sorts the tail with any
+  additions by the same ascending keys. Reading the next event is constant
+  time. Removing or inserting one takes logarithmic time. Recording the
+  entire queue requires a sorted snapshot, so record just the observations
+  you need for large simulations.
+
+### Translating a SimPy process
+
+Choose an event kind for each point at which a process resumes. Store the
+customer ID or other data needed at that point in the event value. Put
+shared quantities such as available capacity in machine fields. The plan
+then captures the rules as JSON. You translate the generator explicitly.
+
+| Process behavior | Machine behavior |
+|---|---|
+| Wait for a timeout | Schedule a successor with `clock.after(delay, kind, value)`. |
+| Request a busy server | Append the customer's ID to a FIFO waiting list. |
+| Release a server | Select the first waiting ID and schedule a grant at delay zero. |
+| Race a request against a deadline | Schedule a deadline and check whether that customer is still waiting when it fires. |
+
+For example, a customer who has already started service can still have
+a deadline in the calendar. The deadline should have no effect on that
+customer. If a release and deadline occur at the same time, check the
+order of the callbacks as well as the final number served.
+
+For an installed example, run
+`ep skills show edsl-shared-state --reference references/discrete-events.md`.
+It builds a single-server queue, compares two service durations and saves
+a plan. The [typed Rust instructions](#typed-rust-for-trusted-plans) apply
+to that same plan.
 
 ## Grids and analysis
 
@@ -305,7 +404,8 @@ before relying on a stopping threshold.
 ## Typed Rust for trusted plans
 
 For a repeated experiment you control, ask the compiler to specialize the whole
-schedule. The option affects execution only. The serialized plan stays the same.
+schedule. Use the Python option `optimize=True` below. The CLI commands above
+use the general scheduler. The serialized plan stays the same.
 
 ```python
 from edsl.examples.shared_state.simulation_plans import opinions
@@ -453,6 +553,22 @@ the meaning of choosing a member by position. The same rule applies when
 assignments are cell IDs on a grid. Other filters keep their ordinary scans.
 
 ## Examples
+
+From the source checkout, compare the clocks, carwash, bank and gas station
+models against SimPy. The optional `--scale` flag adds a batch of 100 clock
+trials and a queue with 1,000 customers.
+
+```bash
+uv run --with simpy==4.1.2 python -m examples.simpy_models --runs 100 --scale
+```
+
+The runner saves the plans, observations, result tables and timing samples
+under `artifacts/simpy_models/`. Check `summary.json` for median times.
+Use `rust_worker_us` for a warm Python call and `rust_subprocess_us` for an
+invocation that starts a new process. Both include JSON decoding. The large
+queue compares Rust directly with SimPy. SimPy is only a dependency of the
+comparison. See `examples/simpy_models/README.md` for assumptions about
+resource ownership, fixed inputs and timing.
 
 From the checkout, `python -m examples.mesa_models all --source --out artifacts/mesa_models`
 builds the [eleven Mesa core examples](https://mesa.readthedocs.io/latest/examples.html)

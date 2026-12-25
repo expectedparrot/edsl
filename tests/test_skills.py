@@ -174,6 +174,26 @@ def test_skills_search_indexes_worked_example_references():
     assert shared_state["snippet"]["path"] == "references/examples.md"
 
 
+def test_simpy_search_and_installed_plan_guides(tmp_path):
+    runner = CliRunner()
+    result = runner.invoke(skills_command, ["search", "SimPy", "--snippets"])
+    assert result.exit_code == 0, result.output
+    hits = {row["name"] for row in json.loads(result.stdout)["data"]["results"]}
+    for name, path in [
+        ("edsl-shared-state", "references/discrete-events.md"),
+        ("edsl-shared-state-rust", "references/typed-plans.md"),
+    ]:
+        assert name in hits
+        shown = runner.invoke(skills_command, ["show", name, "--reference", path, "--json"])
+        assert shown.exit_code == 0, shown.output
+        guide = json.loads(shown.stdout)["data"]["files"][0]["content"]
+        installed = runner.invoke(
+            skills_command, ["install", "--skill", name, "--target", str(tmp_path)]
+        )
+        assert installed.exit_code == 0, installed.output
+        assert (tmp_path / name / path).read_text(encoding="utf-8") == guide
+
+
 def test_skills_search_discovers_public_packages_by_method():
     runner = CliRunner()
     for query in ("MaxDiff", "best-worst scaling", "green"):
