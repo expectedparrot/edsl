@@ -92,6 +92,16 @@ schema = {
 info = survey.humanize(human_survey_name="Study", humanize_schema=schema)
 ```
 
+To ask respondents before they leave an optional question unanswered, also set
+`request_response: True`. They can go back to it or continue without answering:
+
+```python
+"feedback": {"optional": True, "request_response": True},
+```
+
+It requires `optional: True` and has no effect for `interview` and `rank`. A partly
+completed answer, such as a matrix with rows left blank, counts as unanswered.
+
 ### Format options by question type
 
 Some question types support a `format` field to change the UI widget:
