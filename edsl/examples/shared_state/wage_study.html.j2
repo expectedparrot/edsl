@@ -1,0 +1,97 @@
+<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>What would you ask for? · EDSL experiments</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f5ed;color:#142f35;font:16px/1.55 system-ui,sans-serif}
+main{max-width:1080px;margin:26px auto 100px;padding:0 24px}nav,.row{display:flex;align-items:center;gap:16px;flex-wrap:wrap}nav{border-bottom:1px solid #c3ccc4;padding:14px 0}nav b{letter-spacing:.11em;margin-right:auto;font:700 13px monospace}
+a,summary{color:#176454;text-underline-offset:3px}p{max-width:78ch}h1,h2{font:normal 42px/1.1 Georgia,serif;letter-spacing:-.035em;margin:18px 0}h1{font-size:clamp(40px,6vw,72px)}header p{font-size:20px}
+section{margin-top:34px;border-top:1px solid #b7c5bb;padding-top:24px}small{font:700 12px/1.4 monospace;color:#426262;text-transform:uppercase;letter-spacing:.11em}
+.card{background:#fff;padding:20px;border:1px solid #dadfd8;border-radius:15px;min-width:0}
+.compare{display:grid;grid-template-columns:1fr 1fr;gap:15px}.scroll{overflow:auto}
+table{font-size:15px;border-collapse:collapse;font-variant-numeric:tabular-nums;width:100%;white-space:nowrap}td,th{text-align:center;padding:10px 8px;border-bottom:1px solid #e4e9e5}th{font-weight:600;color:#446062}td:first-child,th:first-child{text-align:left}
+.slope{font-weight:700;color:#096651;background:#e8f5ec}
+button,select{background:white;color:inherit;font:inherit;cursor:pointer;border-radius:7px;border:1px solid #a0bdb5;padding:6px 10px}button[aria-pressed=true]{background:#173d42;color:white}
+.note{font-size:14px;color:#416066;margin-bottom:0}.question,pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.6 ui-monospace,monospace;max-height:65vh;overflow:auto}.answer{color:#096651;font:26px Georgia}
+pre{background:#17363b;color:#f7f4ed;border-radius:12px;padding:20px}summary{font-weight:600;cursor:pointer;padding:8px 0}
+#matrix td{padding:4px}#matrix button{font-size:14px;padding:10px;width:100%;border-color:transparent}#matrix .yes{background:#d3eddb;color:#095042}#matrix .no{background:#fbe3d1;color:#974318}
+#matrix button[aria-pressed=true]{box-shadow:inset 0 0 0 3px #142f35}
+.path{border-left:3px solid #c7a052;padding:4px 14px}
+@media(max-width:760px){main{padding:0 14px;margin-top:8px}.compare{grid-template-columns:1fr}.card{padding:14px}h2{font-size:32px}.row,nav{gap:8px}nav b{width:100%}table{font-size:13px}td,th{padding:9px 7px}header p{font-size:17px}}
+</style>
+<main>
+<nav><b>EDSL &nbsp; / &nbsp; CAUSAL STUDIES</b><a href="#worker">Worker</a><a href="#firm">Employer</a><a href="#design">Design &amp; Python</a></nav>
+<header><h1>What would you ask for?</h1><p>A worker has a fallback job. Does a better alternative lead to a higher wage request? We changed the wording while keeping the dollar amounts fixed.</p></header>
+<div class="card"><small>Mean hourly request by fallback wage</small>
+<div class="scroll"><table>
+<tr><th>Worker question</th>{% for v in levels %}<th>{{'$'}}{{v}} fallback</th>{% endfor %}<th>Below fallback</th><th>Hired</th><th>$/extra $1</th></tr>
+{% for name,e in variants.items() if name!='assigned' %}
+<tr><td><button data-variant="{{name}}">{{e.label}}</button></td>{% for w in e.wages %}<td>{{'$'}}{{ '%g'|format(w) }}</td>{% endfor %}<td>{{e.below}} / {{e.runs|length}}</td><td>{{e.hires}} / {{e.runs|length}}</td><td class="slope">{{'%.2f'|format(e.eq.wage_request.coefficients.fallback_wage)}}</td></tr>
+{% endfor %}
+</table></div>
+<p class="note">The last column is a fitted linear slope. Each row crosses four fallback wages with four output values. Only the employer sees output. Select a row to inspect the decisions below.</p>
+</div>
+<p>The original menu described requests as low or high. The dollar menu names the amounts. The payoff edit spells out which job the worker gets if accepted or rejected. These three follow-ups were exploratory, prompted by the original worker asking less than its fallback wage.</p>
+<section id="worker"><small>01 / Inspect a hiring decision</small><h2 id="selected"></h2>
+<div class="row"><label>Fallback wage <select id="outside">{% for v in levels %}<option value="{{v}}" {% if loop.last %}selected{% endif %}>{{'$'}}{{v}}</option>{% endfor %}</select></label>
+<label>Output per hour <select id="output">{% for v in values %}<option value="{{v}}">{{'$'}}{{v}}</option>{% endfor %}</select></label></div>
+<p id="summary" class="path" aria-live="polite"></p>
+<div class="compare">{% for role in ['Worker','Employer'] %}<div class="card"><small>{{role}} · question and visible inputs</small><p class="question" id="q{{loop.index}}"></p><div class="answer" id="a{{loop.index}}"></div></div>{% endfor %}</div>
+<p id="estimate"></p><p class="note">Question text includes realized facts and option meanings. EDSL also formats the multiple-choice response instructions. A request below the fallback wage is feasible in this menu.</p></section>
+<section id="firm"><small>02 / Intervene on the request</small><h2>What if we set the wage ourselves?</h2>
+<p>We replaced the worker’s choice with five assigned requests. The employer received the same question. Each cell shows one response. Select a cell to compare it with the original experiment.</p>
+<div class="card"><div class="scroll"><table id="matrix"><tr><th>Output ↓ &nbsp; Request →</th>{% for v in prices %}<th>{{'$'}}{{v}}</th>{% endfor %}</tr>
+{% for v in values %}<tr><th>{{'$'}}{{v}} per hour</th>{% for w in prices %}<td><button data-value="{{v}}" data-wage="{{w}}" aria-label="Output {{v}}, request {{w}}"></button></td>{% endfor %}</tr>{% endfor %}</table></div>
+<p id="overlap" aria-live="polite"></p></div>
+<p>The slope from the worker’s chosen requests is <b id="chosenSlope"></b> percentage points of hiring per additional dollar. With all five requests assigned equally it is <b id="assignedSlope"></b>. The two estimates weight different parts of the employer’s response. A linear slope can change even when the employer gives identical answers to identical inputs.</p>
+<p>Across the five runs, {{total}} decisions used {{support|length}} distinct combinations of role, question, model and visible facts. Of {{employers|length}} distinct employer inputs, {{repeats}} received conflicting answers. The repeated cells do not provide independent samples of human behavior.</p></section>
+<section id="design"><small>03 / From prose to state machines</small><h2>The starting hypothesis</h2>
+<p class="path">{{claim}}</p>
+<p>{{model}} drafted the two roles, private inputs, treatments, menus and three proposed paths. EDSL compiled the reviewed design into state machines. Rust ran the schedules, EDSL asked the local model for each decision, and Python replayed the recorded answers and fit the equations.</p>
+<pre>study = CausalStudy.propose(claim, model=scientist)
+study.check_visibility(
+    wage_request=["fallback_wage"],
+    hire_decision=["wage_request", "output_value"],
+)
+for experiment in (study, study.intervene("wage_request")):
+    plan = experiment.design(participant)
+    rows = plan.run(backend="rust")
+    fit = experiment.scm.fit(rows, allow_partial=True)
+    print(fit.effects, fit.issues)</pre>
+<details><summary>Study JSON and authoring prompt</summary><pre>{{study}}</pre></details>
+<details><summary>Full Python example</summary><pre>{{source}}</pre></details>
+<p><a href="chosen/plan.json">Original simulation</a> · <a href="assigned/plan.json">Assigned-wage simulation</a> · <a href="chosen/fit.json">Original equations</a> · <a href="assigned/fit.json">Intervention equations</a></p>
+<p class="note">One local model at temperature zero played both roles. The results describe these prompts, menus and treatment levels. These small linear models summarize simulated decisions and cannot establish effects for human workers.</p></section>
+</main>
+<script>
+const data={{variants|tojson}}, $=id=>document.getElementById(id);
+let variant='chosen';
+const slope=v=>v.eq.hire_decision.coefficients?(100*v.eq.hire_decision.coefficients.wage_request).toFixed(3):'unavailable';
+function render(){
+ const exp=data[variant],f=+$('outside').value,p=+$('output').value;
+ const r=exp.runs.find(t=>t['param.fallback_wage']===f&&t['param.output_value']===p);
+ document.querySelectorAll('[data-variant]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.variant===variant));
+ $('selected').textContent=exp.label;
+ $('summary').textContent='Fallback $'+f+' → Request $'+r.wage_request+' → '+(r.hire_decision?'Hired':'Rejected')+' at $'+p+' output.';
+ const fill=t=>t.replaceAll('{'+ '{ fallback_wage }'+'}',f).replaceAll('{'+ '{ wage_request }'+'}',r.wage_request).replaceAll('{'+ '{ output_value }'+'}',p);
+ $('q1').textContent=fill(exp.questions.wage_request);
+ $('q2').textContent=fill(exp.questions.hire_decision);
+ $('a1').textContent='Asked for $'+r.wage_request+' / hour';
+ $('a2').textContent=r.hire_decision?'Hired':'Rejected';
+ $('estimate').textContent=exp.eq.hire_decision.error||'The fitted hiring response is '+slope(exp)+' percentage points per extra dollar requested.';
+}
+document.querySelectorAll('[data-variant]').forEach(b=>b.onclick=()=>{variant=b.dataset.variant;render()});
+$('outside').onchange=$('output').onchange=render;render();
+$('chosenSlope').textContent=slope(data.chosen);$('assignedSlope').textContent=slope(data.assigned);
+const buttons=document.querySelectorAll('[data-wage]');
+for(const b of buttons){
+ const w=+b.dataset.wage,p=+b.dataset.value;
+ const r=data.assigned.runs.find(t=>t['param.wage_request']===w&&t['param.output_value']===p);
+ b.className=r.hire_decision?'yes':'no';b.textContent=r.hire_decision?'Hire':'Reject';
+ b.onclick=()=>{
+  buttons.forEach(t=>t.setAttribute('aria-pressed',t===b));
+  const matches=data.chosen.runs.filter(t=>t.wage_request===w&&t['param.output_value']===p);
+  $('overlap').textContent='Request $'+w+', output $'+p+'. '+(matches.length?'The original worker reached this pair in '+matches.length+' of the 16 cells. The employer hired in '+matches.filter(t=>t.hire_decision).length+' of them.':'The original worker never presented this pair to the employer.');
+ }
+}
+buttons[Math.min(4,buttons.length-1)].click();
+</script></html>

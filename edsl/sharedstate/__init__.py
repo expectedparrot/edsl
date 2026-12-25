@@ -103,6 +103,10 @@ from .session import BatchResult
 from .rust_compiler import RustCompiler
 
 from .simulation import (
+    CausalStudy,
+    Hypothesis,
+    SCM,
+    FittedSCM,
     AllOf,
     AnyOf,
     Ask,
@@ -238,6 +242,10 @@ __all__ = [
     "Population",
     "Repeat",
     "Schedule",
+    "CausalStudy",
+    "Hypothesis",
+    "SCM",
+    "FittedSCM",
     "Simulation",
     "SimulationColumns",
     "SimulationResults",

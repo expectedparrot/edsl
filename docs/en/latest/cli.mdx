@@ -26,11 +26,14 @@ ep jobs --help
 ep results --help
 ep schema list
 ep state --help
+ep causal --help
 ep orchestration --help
 ep skills list
 ```
 
 Use the installed CLI's help to check flags before constructing a command. If a documented command is missing, run `ep info` in the same shell or harness. Check `data.installation.entry_point`, `python_executable`, `python_prefix`, and `package_directory` to see which installation handled the request. With `python -m edsl`, the entry point is the module file. `source_revision` reports the checkout's HEAD or a recorded Git installation commit when available, and is null for a wheel without revision metadata. The commit identifies the base revision and does not describe uncommitted edits. Configuration diagnostics redact credentials. See [Installation](/en/latest/installation) for environment setup.
+
+For [causal experiments](/en/latest/shared-state/simulation-plans#build-a-causal-study-with-the-cli), use `ep causal` to add treatments, decisions and signed paths, preview each role’s information and generate a simulation plan. Run it with `ep state run-plan` and fit the saved results with `ep causal fit`.
 
 For shared-state machines, `ep state validate`, `ep state inspect`,
 `ep state simulate`, and `ep state check` work with serialized Machine JSON. After a run, use

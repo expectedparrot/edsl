@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from dataclasses import dataclass
 from itertools import product
 
@@ -39,6 +40,44 @@ class SimulationResults:
     @property
     def decisions(self):
         return self._table(self.rows.get("decisions", []))
+
+    def decision_support(self, *others):
+        """Group identical Ask inputs across runs and count distinct replies.
+
+        A factorial cell may change information hidden from the deciding actor.
+        Group by role, question/model specification and visible scenario. Counts
+        include repeated answers, including any served from a cache.
+        """
+        groups = {}
+        for result in (self, *others):
+            for row in result.rows.get("decisions", []):
+                key = (
+                    row["machine"],
+                    row["spec_hash"],
+                    json.dumps(row["scenario"], sort_keys=True),
+                )
+                if key not in groups:
+                    groups[key] = dict(
+                        machine=row["machine"],
+                        question=row["question"],
+                        model=row["model"],
+                        spec_hash=row["spec_hash"],
+                        scenario=deepcopy(row["scenario"]),
+                        count=0,
+                        answers={},
+                    )
+                group = groups[key]
+                group["count"] += 1
+                group["answers"][json.dumps(row["answer"], sort_keys=True)] = row[
+                    "answer"
+                ]
+        rows = []
+        for group in groups.values():
+            answers = list(group.pop("answers").values())
+            rows.append(
+                dict(**group, distinct_answers=len(answers), answers=deepcopy(answers))
+            )
+        return self._table(rows)
 
     def members(self, *columns, table="rounds"):
         """Expand aligned population views to one row per member and observation."""

@@ -339,6 +339,264 @@ ep state run-plan match.json --backend rust -o played.json
 ep state run-plan match.json --backend python --replay played.json -o replayed.json
 ```
 
+### From hypotheses to structural causal models
+
+A `Hypothesis` defines a claim, the treatments the experimenter can vary
+and the outcomes to measure. An `SCM` specifies which variables enter each
+structural equation. A `Simulation` defines how the actors behave and interact.
+The same graph can be estimated against several behavioral models or a table
+of observed data.
+
+```python
+from edsl.sharedstate import Hypothesis, SCM, FittedSCM
+from edsl.examples.shared_state.auction_scm import auction
+
+h = Hypothesis(
+    "A higher private budget for each bidder raises the final price.",
+    vary={f"budget{i}": list(range(50, 351, 50)) for i in (1, 2, 3)},
+    measure=["final_price"],
+)
+scm = h.scm({"final_price": dict.fromkeys(h.vary, "positive")})
+print(scm.to_dot())
+design = SCM.from_json(scm.to_json()).design(auction())
+assert design.run_count == 343
+results = design.run(backend="rust")
+fit = scm.fit(results)
+print(fit.effects.to_dicts())
+saved = FittedSCM.from_json(fit.to_json())
+print(saved.predict(budget1=100, budget2=200, budget3=300))
+```
+
+For a proposed graph, use `scm = h.propose(model)` with an EDSL `Model`.
+The model gets a multiple-choice question for each possible direct path,
+including paths from earlier measurements to later ones. The choices are
+`positive`, `negative`, `unknown` and `omit`. Inspect the graph before running
+the design. The serialized proposal preserves the question, model and
+answers. The signs are hypotheses and never constrain coefficients.
+Calling `h.scm()` directly includes all treatment-to-outcome paths with
+unspecified signs and requires no model calls.
+
+Match `vary` names to `Param` inputs and `measure` names to recorded numeric
+columns. Use `descriptions` for units or operational definitions and `scores`
+for explicit numeric coding of label treatments, such as
+`scores={"exam": {"fail": 0, "pass": 1}}`. The simulation still receives
+the labels. Private information is controlled by the machine bindings and
+the scenario sent to each `Ask`. Inspect both before execution.
+
+```python
+training = Hypothesis(
+    "Training improves skill and raises pay.",
+    vary={"hours": [0, 1, 2]}, measure=["skill", "pay"],
+).scm({
+    "skill": {"hours": "positive"},
+    "pay": {"hours": "unknown", "skill": "positive"},
+})
+```
+
+Each outcome has one additive linear equation with an intercept. For the
+training example, `fit.predict(hours=2)` propagates predicted skill into pay.
+`fit.predict(hours=2, skill=1)` fixes skill at one. The graph requires
+measurements in causal order and rejects cycles. An experimental treatment
+does not automatically identify the effect of a mediator. The latter requires
+additional assumptions about common causes of skill and pay.
+
+The simulation runs in Rust or Python. Python uses NumPy to estimate each
+equation with least squares. An EDSL Dataset with unprefixed names or a list
+of records uses HC3 standard errors. When passing `SimulationResults`, each
+cell must have matching seeds and no rejected commands. A single seed uses
+HC3. Replications use CR1 standard errors clustered by seed. Use many
+independent seeds for inference. With fixed, deterministic rules the grid
+summarizes a response surface and standard errors do not measure variation
+across people or language models. Check stopping reasons for censoring.
+An additive model may predict outside the feasible range, particularly for
+binary outcomes or extreme budgets.
+
+The example adapts the auction from [Manning, Zhu and Horton](https://arxiv.org/abs/2404.11794).
+It offers a deterministic ascending clock and a local-model variant with
+one private exit decision per seat and budget. The latter reuses 21 answers
+across 343 cells. The original free-form auction had a different protocol.
+
+```bash
+python -m edsl.examples.shared_state.auction_scm
+python -m edsl.examples.shared_state.auction_scm --paper 2404.11794v2.pdf --ollama MODEL_TAG
+python -m edsl.examples.shared_state.auction_report
+```
+
+The second command needs a local copy of the v2 paper, `pypdf` and Ollama.
+It extracts the vector coordinates from Figure A.10, including 263 observed
+prices and 262 pairs of visible forecasts. The single-point panel has no
+forecast lines. The report at `artifacts/auction-scm/index.html` separates
+these re-estimates from the new experiment. To check archived AISS studies
+as well, run `python -m edsl.examples.shared_state.replication_check RUNS`
+with the directory of saved paper studies before building the report.
+
+### Build a causal study with the CLI
+
+A coding agent such as Codex can act as the scientist. Give it a hypothesis
+and the constraints on the experiment. It can choose variables, write
+questions, inspect what each actor sees and revise the design one command
+at a time. No separate model call is made to author the study. The CLI
+uses the same question builder and validation code as `CausalStudy`.
+
+For example, suppose a sponsor offers a private match to a first donor.
+A second donor sees the first donor's own contribution. Does a higher match
+affect the initial gift, and does a larger initial gift encourage the
+second donor to give more?
+
+```bash
+ep causal init gifts.json --hypothesis "A higher match increases the first gift, which encourages the second donor to give more."
+ep causal treatment gifts.json match --levels 0,1,2,3 \
+  --description "Sponsor dollars added per dollar you give"
+ep causal decision gifts.json first_gift --actor first --observe match \
+  --question 'You have $20. Give to a food bank and keep the rest. A sponsor adds the amount shown per dollar you give. How much do you give?' \
+  --description "First donor's own contribution in dollars" \
+  --option 'Give $0' 0 --option 'Give $5' 5 --option 'Give $10' 10 \
+  --option 'Give $15' 15 --option 'Give $20' 20
+ep causal path gifts.json match first_gift --sign positive
+ep causal decision gifts.json second_gift --actor second --observe first_gift \
+  --question 'Someone else gave the amount shown from a $20 budget. You have $20 of your own. How much do you give to the same food bank if you keep the rest?' \
+  --description "Second donation in dollars" \
+  --option 'Give $0' 0 --option 'Give $5' 5 --option 'Give $10' 10 \
+  --option 'Give $15' 15 --option 'Give $20' 20
+ep causal preview gifts.json --set match 3 --set first_gift 5
+ep causal path gifts.json first_gift second_gift --sign positive
+ep causal validate gifts.json --expect-runs 4 --scm graph.json \
+  --expect-visible first_gift match --expect-visible second_gift first_gift
+```
+
+Check the JSON receipt after each edit. `data.issues` lists unfinished
+work. `data.ready` indicates that the current decisions form a valid study.
+Use `ep causal show gifts.json` to resume. A draft becomes native
+`CausalStudy` JSON when complete. The researcher still needs to check
+that the stated claim, question wording and treatment levels agree.
+
+`--observe` controls information. `path` specifies a direct effect to
+estimate. A visible input can be excluded from an equation. To check for
+information leaks, change the match while holding the first donation fixed.
+The second donor's question should stay the same. Also review variable
+descriptions for clues that the private match exists.
+
+```bash
+ep causal preview gifts.json --set match 0 --set first_gift 5
+ep causal intervene gifts.json first_gift -o assigned.json
+ep causal validate assigned.json --expect-runs 5 --expect-visible second_gift first_gift
+```
+
+The assigned design varies the first gift directly. The sponsor and
+first donor no longer affect what the second donor sees. Repeating a
+`decision` or `treatment` command edits only the supplied fields. Use
+`-o NEW.json` to create a variant and preserve the original. Supply all
+values when replacing a list of options, observations or parents.
+
+```bash
+ep causal plan gifts.json --model qwen3.5:9b-mlx --service ollama \
+  --parameter temperature=0 --parameter reasoning_effort=none -o gifts.plan.json
+ep state run-plan gifts.plan.json --backend rust -o gifts.results.json
+ep causal fit gifts.json gifts.results.json --allow-partial -o gifts.fit.json
+```
+
+`plan` binds participant models and reports the number of decisions before
+execution. The example uses a model installed in local Ollama. `run-plan`
+calls the participants unless you supply `--replay SAVED_RESULTS.json`.
+For different participant models, see `ep causal plan --help`. Repeat
+with the assigned design and separate output files to compare slopes.
+Use the study that generated each result file. With a constant first gift
+the peer response equation cannot be estimated from the original design.
+`--allow-partial` retains estimable equations and reports the issue.
+
+For the coding agent's guide run
+`ep skills show edsl-simulations --reference references/causal-cli.md`.
+
+### Draft an experiment from a verbal hypothesis
+
+`CausalStudy.propose` asks an EDSL model for an experimental design using
+one free-text question. The answer must be JSON with numeric treatments and
+an ordered sequence of finite choices. Each choice defines the role, the
+question, a menu of labels and numeric values, the variables available to
+the actor and the signed direct paths to estimate. Inspect the draft before
+running participants. The scientist and participants can use different models.
+
+```python
+from edsl import Model
+from edsl.sharedstate import CausalStudy
+from edsl.examples.shared_state.wage_study import CLAIM
+
+scientist = Model("qwen3.5:9b-mlx", service_name="ollama",
+                  temperature=0, reasoning_effort="none")
+study = CausalStudy.propose(CLAIM, model=scientist)
+print(study.to_json())
+print(study.scm.to_dot())
+print(study.run_count, study.decision_count)
+```
+
+The wage study asks whether outside opportunities change wage requests
+and hiring. In the reviewed draft the worker sees only the fallback wage.
+The employer sees the request and the value of the worker's output. A
+different draft may use different names or require changes to the design.
+
+```python
+study.check_visibility(
+    wage_request=["fallback_wage"],
+    hire_decision=["wage_request", "output_value"],
+)
+plan = study.design({"worker": scientist, "employer": scientist})
+results = plan.run(backend="rust")
+fit = study.scm.fit(results, allow_partial=True)
+print(fit.effects.to_dicts(), fit.issues)
+```
+
+The compiler builds one state machine per role. Each decision becomes
+a multiple-choice question and an `Ask` bound to a command. The question
+receives only declared `Param` values and earlier `View` outputs. Each
+choice publishes its numeric value. Actors receive previous actions only
+when listed in `observes`, including their own earlier actions. A variable
+can be visible without being a proposed direct cause. Review the actual
+text and options for leaks or leading instructions. Visibility checks
+verify the bindings, while the researcher must check the meaning.
+
+To study the effect of requests independently of worker behavior, assign
+each possible request and run the same employer question.
+
+```python
+assigned = study.intervene("wage_request")
+assigned_results = assigned.design(scientist).run(backend="rust")
+print(assigned.scm.fit(assigned_results).effects.to_dicts())
+print(results.decision_support(assigned_results).to_dicts())
+```
+
+`intervene` replaces the decision with a grid axis. It preserves downstream
+decisions and their other required inputs. It drops the fallback wage when
+the worker was the only actor who saw it. Use `levels=[...]` to specify a
+different treatment grid. Compare the range and frequency of requests in
+both experiments. With a nonlinear response, the two fitted slopes can
+differ even when every answer agrees at shared inputs.
+
+`decision_support` groups actual decisions by machine, question and model
+specification, and visible scenario. Repeated decisions can come from the
+cache or from identical prompts. They may supply less information than
+the number of simulated cells suggests. If a choice never varies, a later
+equation with that choice as a parent is rank deficient. Fitting raises
+by default. With `allow_partial=True` the affected equation has a diagnostic
+in `fit.issues` and missing estimates. Its predictions require an explicit
+intervention on that outcome. Missing data and rejected commands still fail.
+
+The worked example uses local Ollama and Rust. Inspect the saved JSON
+after the first command. The review checks in this example target the names
+and private information sets of the original draft. Use a new output folder
+when comparing drafts. The last two commands read saved files offline.
+
+```bash
+python -m edsl.examples.shared_state.wage_study --propose
+python -m edsl.examples.shared_state.wage_study --run
+python -m edsl.examples.shared_state.wage_study --sensitivity
+python -m edsl.examples.shared_state.wage_study --replay
+python -m edsl.examples.shared_state.wage_study --report
+```
+
+Open `artifacts/wage-study/index.html` to inspect the original experiment,
+the assigned requests and three exploratory changes to wording. The report
+compares wage responses and displays the questions with their realized inputs.
+
 ## Neural decision rules
 
 A resident can use a frozen feedforward network inside its decision command.

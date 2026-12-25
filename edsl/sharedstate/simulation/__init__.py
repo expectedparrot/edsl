@@ -1,5 +1,8 @@
 """Serializable schedules of existing shared-state machines."""
 
+from .study import CausalStudy
+from .causal import Hypothesis, SCM
+from .causal_fit import FittedSCM
 from .calendar import Event, EventCalendar
 from .plan import (
     AllOf,
@@ -44,6 +47,10 @@ __all__ = [
     "Population",
     "Repeat",
     "Schedule",
+    "CausalStudy",
+    "Hypothesis",
+    "SCM",
+    "FittedSCM",
     "Simulation",
     "SimulationColumns",
     "SimulationResults",
