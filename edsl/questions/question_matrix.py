@@ -834,7 +834,8 @@ class QuestionMatrix(MatrixLabelsMixin, QuestionBase):
                 keys. If the rows are piped, label every key that could be shown.
             column_labels: Text to show for each column key in question_options, by the
                 same rules. Replaces option_labels, which adds text beside the option.
-            cell_labels: Text to show in each cell, by row key and then column key.
+            cell_labels: Text to show in each cell, by row key and then column key. List
+                every row; a column left out of a row is blank.
         """
         self.question_name = question_name
 

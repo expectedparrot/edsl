@@ -13,9 +13,10 @@ What it reproduces from hosted Humanize:
 * ``question.ready`` hooks, with ``context`` and ``ep.log``;
 * ``ep.log`` limits, and events in the shape ``ep humanize events`` downloads.
 
-What it doesn't: respondent identity, quotas, links, timing limits, assistants,
-page grouping, and checks of the script rules, which the server makes when a
-schema is saved.
+What it doesn't: question formats such as sliders and carousels, matrix labels
+(``not_shown`` lists the questions that use these), respondent identity, quotas,
+links, timing limits, assistants, page grouping, and checks of the script rules,
+which the server makes when a schema is saved.
 """
 
 from __future__ import annotations
@@ -265,6 +266,35 @@ class LocalHumanizeRun:
     def question_schema(self, name: str) -> dict:
         return (self.schema.get("questions") or {}).get(name) or {}
 
+    def not_shown(self, name: str | None = None) -> list[str]:
+        """What the local page can't show of the survey's settings, or of one question's.
+
+        The pinned renderer draws every question in its default format and doesn't
+        know matrix labels, so without this a page would look right and be wrong.
+        """
+        from edsl.coop.coop_humanize_schema import QUESTION_TYPE_TO_HUMANIZE_CLASS
+
+        notes = []
+        for question in self.survey.questions if name is None else [self.survey.get(name)]:
+            missing = []
+            settings = self.question_schema(question.question_name).get("format")
+            if settings:
+                model = QUESTION_TYPE_TO_HUMANIZE_CLASS[question.question_type]
+                default = model.model_fields["format"].get_default(call_default_factory=True).type
+                chosen = settings.get("type", default)
+                if chosen != default:
+                    missing.append(f"the {chosen!r} format (the page shows {default!r})")
+            missing += [
+                setting for setting in ("item_labels", "column_labels", "cell_labels")
+                if getattr(question, setting, None)
+            ]
+            if missing:
+                notes.append(
+                    f"{question.question_name}: serve-local can't show {', '.join(missing)}. "
+                    "Check the layout with 'ep humanize preview'."
+                )
+        return notes
+
     def hooks(self, name: str) -> dict[str, str]:
         hooks = dict((self.question_schema(name).get("javascript") or {}).get("hooks") or {})
         for event, path in self.script_files.get(name, {}).items():
@@ -501,6 +531,7 @@ class LocalHumanizeRun:
                 question=self._renderer_question(response, question),
                 optional=self.is_optional(name),
                 hooks=sorted(self.hooks(name)),
+                not_shown=self.not_shown(name),
                 progress=names.index(name) / len(names),
                 context={
                     "questionName": name,

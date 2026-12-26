@@ -109,13 +109,22 @@ def test_column_labels_and_option_labels_conflict(cls):
         {},
         {"speed": ["Slow", "Fast"], "care": ["Careless", "Careful"]},
         {"speed": CELLS["speed"]},
-        {"speed": {"1": "Slow"}, "care": CELLS["care"]},
+        {"speed": {"1": "Slow", "3": "Fast"}, "care": CELLS["care"]},
         {"speed": {"1": "Slow", "2": None}, "care": CELLS["care"]},
     ],
 )
-def test_cell_labels_must_cover_the_grid_by_key(cells):
+def test_cell_labels_must_name_every_row_and_only_known_columns(cells):
     with pytest.raises(QuestionCreationValidationError, match="cell_labels"):
         make(cell_labels=cells)
+
+
+def test_cell_labels_left_out_of_a_row_are_blank():
+    """Stored as if they had been typed, so nothing downstream sees a gap."""
+    short = {"speed": {"2": "Fast"}, "care": {}}
+    q = make(cell_labels=short)
+    assert q.cell_labels == {"speed": {"1": "", "2": "Fast"}, "care": {"1": "", "2": ""}}
+    assert short == {"speed": {"2": "Fast"}, "care": {}}
+    assert q.to_dict() == make(cell_labels=q.cell_labels).to_dict()
 
 
 def test_cell_labels_need_a_fixed_grid():

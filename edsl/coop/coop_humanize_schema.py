@@ -1302,12 +1302,34 @@ class MatrixFormatCarouselSchema(HumanizeSchemaBase):
     advance_on_select: bool = True
 
 
+class MatrixFormatDragDropSchema(HumanizeSchemaBase):
+    """Each row a card, moved into a box for the option it gets. Answers are the
+    same as the table's. There are no cells, so it can't show ``cell_labels``."""
+
+    type: Literal["drag_and_drop"] = "drag_and_drop"
+    # Whether to show only the next card to place, rather than every unplaced one.
+    # Placed cards always show.
+    one_by_one: bool = False
+
+
+class MatrixFormatBipolarSchema(HumanizeSchemaBase):
+    """Each row a scale between two opposites: the row's ``cell_labels`` for the
+    first and last column. Answers are the same as the table's."""
+
+    type: Literal["bipolar"] = "bipolar"
+
+
 # Discriminated on ``type`` so each shape carries only the options it can act on,
-# and so a third rendering can join as a sibling without reshaping stored configs.
+# and so another rendering can join as a sibling without reshaping stored configs.
 # "table" is the default, which is what every matrix rendered before this field
 # existed, so stored configs are unaffected.
 MatrixFormatSchema = Annotated[
-    Union[MatrixFormatTableSchema, MatrixFormatCarouselSchema],
+    Union[
+        MatrixFormatTableSchema,
+        MatrixFormatCarouselSchema,
+        MatrixFormatDragDropSchema,
+        MatrixFormatBipolarSchema,
+    ],
     Field(discriminator="type"),
 ]
 
@@ -1718,6 +1740,71 @@ def _validate_preselection_targets(
                 f"names option {rule.option.value!r}, which is not one of that "
                 "question's options."
             )
+
+
+def _validate_matrix_format(
+    question_name: str,
+    question: QuestionBase,
+    question_schema: BaseModel,
+    *,
+    shuffles_columns: bool,
+) -> None:
+    """Refuse a format that can't show this question as its author wrote it."""
+    if not isinstance(question_schema, MatrixHumanizeSchema):
+        return
+    cell_labels = getattr(question, "cell_labels", None)
+    if question_schema.format.type == "drag_and_drop" and cell_labels:
+        # It has no cells, and dropping the text silently would change the question.
+        raise HumanizeSchemaValidationError(
+            f"Question {question_name!r} has cell labels, which the drag_and_drop "
+            "format can't show. Remove cell_labels or use another format."
+        )
+    if question_schema.format.type == "bipolar":
+        _validate_bipolar_matrix(
+            question_name, question, cell_labels or {}, shuffles_columns
+        )
+
+
+def _validate_bipolar_matrix(
+    question_name: str,
+    question: QuestionBase,
+    cell_labels: Dict[str, Dict[str, str]],
+    shuffles_columns: bool,
+) -> None:
+    rows, columns = question.question_items, question.question_options
+    if isinstance(columns, list) and len(columns) < 2:
+        raise HumanizeSchemaValidationError(
+            f"Question {question_name!r} needs at least two columns for the bipolar "
+            "format."
+        )
+    if not cell_labels or not isinstance(rows, list) or not isinstance(columns, list):
+        raise HumanizeSchemaValidationError(
+            f"Question {question_name!r} needs cell_labels for the bipolar format, "
+            "with text for the first and last column of every row."
+        )
+    first, *middle, last = columns
+    for row in rows:
+        labels = cell_labels.get(row, {})
+        if not all(labels.get(end, "").strip() for end in (first, last)):
+            raise HumanizeSchemaValidationError(
+                f"Question {question_name!r} needs cell_labels for columns {first!r} "
+                f"and {last!r} of row {row!r}. The bipolar format shows them as the "
+                "ends of the scale."
+            )
+        if any(labels.get(column, "").strip() for column in middle):
+            raise HumanizeSchemaValidationError(
+                f"Question {question_name!r} has cell labels between the ends of row "
+                f"{row!r}, which the bipolar format can't show. Label only columns "
+                f"{first!r} and {last!r}, or use another format."
+            )
+    if shuffles_columns:
+        # The columns only mean something in order: an answer picked for being near
+        # "Fast" could be saved as one that means slow.
+        raise HumanizeSchemaValidationError(
+            f"Question {question_name!r} shuffles its columns, so the bipolar format "
+            "can't show them as a scale. Remove it from questions_to_randomize or use "
+            "another format."
+        )
 
 
 def _is_background_question(question: Any) -> bool:
@@ -2145,6 +2232,12 @@ def validate_humanize_schema(
         # an option exists is a fact about the question, and only this function has
         # both halves.
         _validate_preselection_targets(question_name, q, validated_entry)
+        _validate_matrix_format(
+            question_name,
+            q,
+            validated_entry,
+            shuffles_columns=question_name in (survey.questions_to_randomize or []),
+        )
         _validate_attention_check_sampling(question_name, q, validated_entry)
         if warnings is not None and isinstance(validated_entry, NumericalHumanizeSchema):
             if isinstance(validated_entry.format, NumericalFormatSliderSchema):

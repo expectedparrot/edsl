@@ -52,6 +52,9 @@
     $("fact-question").textContent = page && page.question_name ? `${page.question_name} (${page.question_type})` : (page ? "complete" : "–");
     $("fact-hooks").textContent = page && page.hooks && page.hooks.length ? page.hooks.join(", ") : "none";
     $("fact-events").textContent = `${loggedCount} · ${(payloadBytes / 1024).toFixed(1)} KB`;
+    const notShown = (page && page.not_shown) || [];
+    $("not-shown").textContent = notShown.join("\n");
+    $("not-shown").hidden = !notShown.length;
     if (!page) return;
     $("state-view").textContent = JSON.stringify(page.shared_state, null, 2);
     $("state-outcomes").textContent = JSON.stringify(page.state_outcomes, null, 2);

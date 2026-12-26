@@ -254,7 +254,7 @@ The answer is still `{"speed": "2", "care": "1"}`.
 - `item_labels` and `column_labels` need a label for every row or column. Column
   labels cannot be blank.
 - `cell_labels` maps each row to its columns. It needs fixed rows and columns.
-  Use `""` for a cell without text.
+  List every row; a column left out of a row has no text.
 - Use `column_labels` or `option_labels`, not both. `option_labels` adds text
   beside the option, can label only some options and allows numbers, as in
   `{1: "Poor", 5: "Excellent"}`. `column_labels` replaces the option shown. If
