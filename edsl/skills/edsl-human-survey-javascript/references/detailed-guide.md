@@ -197,8 +197,12 @@ info@expectedparrot.com.
     ep humanize serve-local survey.ep --schema humanize.json --answers answers.json \
       --compare-hosted "https://.../respond/human-surveys/<uuid>"
     ```
-  - **Not covered:** question types the offline renderer lacks, grouped pages,
-    timing limits, assistants and respondent links.
+  - **Not covered:** question types the offline renderer lacks, question formats
+    other than the default (such as sliders, dropdowns and matrix carousels), matrix
+    `item_labels`, `column_labels` and `cell_labels`, grouped pages, timing limits,
+    assistants and respondent links. A question with one of these formats or labels
+    appears in its default layout, with a warning when the run starts, in `--check`
+    and in the side panel. Check its layout with `ep humanize preview`.
 - **Runway previews don't run scripts** (see `edsl:edsl-human-survey-preview`). Check
   layout there, and test behaviour locally or on the live survey.
 - After deploying, have the researcher open `info["preview_url"]` with the browser's
