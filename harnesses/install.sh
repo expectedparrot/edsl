@@ -204,24 +204,10 @@ else
     printf 'Could not read a successful JSON response from `ep auth status`.\n' >&2
     exit 1
   fi
-  # Browser login stores the credential in .env in the current directory.
-  if git rev-parse --is-inside-work-tree >/dev/null 2>&1 && ! git check-ignore -q -- .env; then
-    if git ls-files --error-unmatch -- .env >/dev/null 2>&1; then
-      printf 'Login would write a key to a tracked .env. Set EXPECTED_PARROT_API_KEY in your environment and rerun setup.\n' >&2
-      exit 1
-    fi
-    exclude_file=$(git rev-parse --git-path info/exclude)
-    mkdir -p "$(dirname "$exclude_file")"
-    printf '\n.env\n' >> "$exclude_file"
-    if ! git check-ignore -q -- .env; then
-      printf 'Git would still include .env. Set EXPECTED_PARROT_API_KEY in your environment and rerun setup.\n' >&2
-      exit 1
-    fi
-  fi
   if [[ "$auth_status" == *'"key_status": "rejected"'* ]]; then
     printf 'Expected Parrot did not accept your saved key. Starting browser login...\n'
     if [[ -n "${EXPECTED_PARROT_API_KEY:-}" ]]; then
-      printf 'Your shell also sets EXPECTED_PARROT_API_KEY. Remove or update it, or other folders will keep using the old key.\n'
+      printf 'Your shell sets EXPECTED_PARROT_API_KEY, which overrides the key you sign in with. Remove it from your shell afterwards.\n'
     fi
   else
     printf 'No Expected Parrot key is configured. Starting browser login...\n'
