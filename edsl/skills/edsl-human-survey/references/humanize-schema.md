@@ -110,9 +110,9 @@ Some question types support a `format` field to change the UI widget:
 |---|---|---|
 | `multiple_choice` | `"radio"`, `"dropdown"` | `"radio"` |
 | `likert_five` | `"radio"`, `"dropdown"` | `"radio"` |
-| `linear_scale` | `"radio"`, `"dropdown"` | `"radio"` |
+| `linear_scale` | `"radio"`, `"dropdown"`, `"stars"` | `"radio"` |
 | `yes_no` | `"radio"`, `"dropdown"` | `"radio"` |
-| `numerical` | `"input"`, `"slider"` | `"input"` |
+| `numerical` | `"input"`, `"slider"`, `"thermometer"`, `"gauge"` | `"input"` |
 | `numerical_range` | `"input"` | `"input"` |
 
 ```python
@@ -128,7 +128,12 @@ schema = {
 }
 ```
 
-Slider format (numerical only) supports `min`, `max`, and `step` (all floats, validated: min < max, step > 0).
+Slider, thermometer and gauge formats (numerical only) support `min`, `max`, and `step` (all floats, validated: min < max, step > 0).
+
+Use `{"type": "stars"}` for a star rating on a `linear_scale`. Its options must
+count up from 0 or 1 to at most 10, such as `[1, 2, 3, 4, 5]`, and be written out
+in the question rather than piped. `option_labels` appear under their stars. The
+question can't be in `randomize_scale_direction()`.
 
 For a matrix, `format` controls whether respondents see the full grid, one row
 at a time, cards to sort, or scales between two opposites:
@@ -161,7 +166,7 @@ shown, so add `item_labels` if rows need headings.
 
 ### Check numerical slider answers
 
-Run `ep humanize schema validate --survey survey.ep --schema web.json` and read the JSON `warnings`. A slider can be configured correctly yet offer values outside the saved numerical question’s answer bounds. Each warning names the question and a selectable value to check. For example, a slider from 0 to 52 by fives offers 50, which a question capped at 45 rejects. A narrower slider can be intentional. The check uses fixed answer bounds and also runs during local schema creation.
+Run `ep humanize schema validate --survey survey.ep --schema web.json` and read the JSON `warnings`. A slider can be configured correctly yet offer values outside the saved numerical question’s answer bounds. Each warning names the question and a selectable value to check. For example, a slider from 0 to 52 by fives offers 50, which a question capped at 45 rejects. A narrower slider can be intentional. The check covers thermometers and gauges too. It uses fixed answer bounds and also runs during local schema creation.
 
 ### Matrix preselection
 
@@ -358,12 +363,12 @@ See the support matrix below for exceptions.
 | `file_upload` | yes | — | — |
 | `interview` | yes | — | — |
 | `likert_five` | yes | radio/dropdown | — |
-| `linear_scale` | yes | radio/dropdown | — |
+| `linear_scale` | yes | radio/dropdown/stars | — |
 | `list` | yes | — | — |
 | `matrix` | yes | table/carousel/drag_and_drop/bipolar | — |
 | `multiple_choice` | yes | radio/dropdown | `select_exact_answer` |
 | `multiple_choice_with_other` | yes | — | — |
-| `numerical` | yes | input/slider | — |
+| `numerical` | yes | input/slider/thermometer/gauge | — |
 | `numerical_range` | yes | input | — |
 | `rank` | yes | — | — |
 | `side_by_side` | no (set `required` on its columns) | — | — |

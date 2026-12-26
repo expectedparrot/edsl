@@ -24,6 +24,7 @@ from edsl.questions import (
     QuestionFileUpload,
     QuestionFreeText,
     QuestionInterview,
+    QuestionLinearScale,
     QuestionMatrix,
     QuestionMultipleChoice,
     QuestionNumerical,
@@ -811,6 +812,82 @@ class TestValidateHumanizeSchemaNumerical:
         with pytest.raises(HumanizeSchemaValidationError) as exc_info:
             validate_humanize_schema(survey, humanize_schema)
         assert expected_error_snippet in str(exc_info.value)
+
+    @pytest.mark.parametrize("format_type", ["thermometer", "gauge"])
+    def test_scale_formats_share_the_slider_rules(self, format_type):
+        survey = Survey(
+            [QuestionNumerical(question_name="q", question_text="?", max_value=45)]
+        )
+
+        def check(**bounds):
+            warnings = []
+            validate_humanize_schema(
+                survey,
+                {"questions": {"q": {"format": {"type": format_type, **bounds}}}},
+                warnings=warnings,
+            )
+            return warnings
+
+        assert check(max=45, step=5) == []
+        (warning,) = check(max=52, step=5)
+        assert f"the {format_type} offers 50" in warning
+        with pytest.raises(HumanizeSchemaValidationError) as exc_info:
+            check(min=5, max=5)
+        assert f"{format_type.capitalize()} minimum must be less" in str(exc_info.value)
+
+
+def _validate_stars(options, reverse=False, **labels):
+    survey = Survey(
+        [
+            QuestionLinearScale(
+                question_name="visit",
+                question_text="How was your visit?",
+                question_options=options,
+                **labels,
+            )
+        ]
+    )
+    if reverse:
+        survey = survey.randomize_scale_direction("visit")
+    validate_humanize_schema(
+        survey, {"questions": {"visit": {"format": {"type": "stars"}}}}
+    )
+
+
+@pytest.mark.parametrize("options", [[1, 2, 3, 4, 5], [0, 1, 2, 3], list(range(11))])
+def test_stars_accept_a_scale_that_counts_up(options):
+    _validate_stars(options, option_labels={options[0]: "Bad", options[-1]: "Good"})
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        [5, 4, 3, 2, 1],
+        [2, 3, 4],
+        [1, 3, 5],
+        [-1, 0, 1],
+        list(range(1, 12)),
+        "{{ scenario.options }}",
+    ],
+)
+def test_stars_refuse_other_scales(options):
+    with pytest.raises(HumanizeSchemaValidationError, match="can't be shown as stars"):
+        _validate_stars(options)
+
+
+def test_stars_refuse_a_reversed_scale():
+    with pytest.raises(HumanizeSchemaValidationError, match="scale direction"):
+        _validate_stars([1, 2, 3], reverse=True)
+
+
+def test_stars_are_only_for_linear_scales():
+    question = QuestionMultipleChoice(
+        question_name="visit", question_text="?", question_options=["1", "2"]
+    )
+    with pytest.raises(HumanizeSchemaValidationError):
+        validate_humanize_schema(
+            Survey([question]), {"questions": {"visit": {"format": {"type": "stars"}}}}
+        )
 
 
 class TestValidateHumanizeSchemaInterview:
