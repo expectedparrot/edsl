@@ -597,3 +597,30 @@ def test_top_level_index_lists_guide():
 
     index = json.loads(CliRunner().invoke(cli_module.app, []).output)
     assert "guide" in index["data"]["commands"]
+
+
+@pytest.mark.parametrize("link", [False, True])
+def test_install_replaces_links_to_another_edsl(tmp_path, link):
+    from edsl.skills.cli import SKILLS_ROOT
+
+    target = tmp_path / "skills"
+    target.mkdir()
+    # The other environment may be gone, which leaves dangling links.
+    other = tmp_path / "old-venv/lib/python3.12/site-packages/edsl/skills"
+    for name in ("expectedparrot", "edsl-surveys"):
+        (target / name).symlink_to(other / name, target_is_directory=True)
+    unrelated = tmp_path / "team/skills/edsl-notes"
+    (target / "edsl-notes").symlink_to(unrelated, target_is_directory=True)
+    result = CliRunner().invoke(skills_command, [
+        "install", "--target", str(target), "--skill", "expectedparrot", *(["--link"] if link else [])
+    ])
+    assert result.exit_code == 0, result.output
+    removed = json.loads(result.output)["data"]["removed_links"]
+    # Copying removes the other linked skills too; linking changes only what was asked for.
+    expected = ["expectedparrot"] if link else ["edsl-surveys", "expectedparrot"]
+    assert removed == {str(target / name): str(other / name) for name in expected}
+    assert (target / "expectedparrot/SKILL.md").is_file()
+    assert (target / "expectedparrot").is_symlink() is link
+    if link:
+        assert (target / "expectedparrot").readlink() == SKILLS_ROOT / "expectedparrot"
+    assert (target / "edsl-notes").readlink() == unrelated

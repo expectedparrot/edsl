@@ -103,7 +103,7 @@ Use `--setup` if you want to choose the installation scope explicitly.
 
 For example, `bash harnesses/install.sh antigravity --setup project --launch` sets up the current project and opens Antigravity. It supports macOS, Linux, and WSL.
 
-Linked skills (`full` and `project`) track updates in their chosen environment. Rerun the same installer command after an upgrade to pick up new or retired skills, then start a fresh agent session. If a destination already holds a copy or a link to another environment, the installer identifies the conflict. Move the conflicting entries outside the discovery directory before retrying. Older user-level copies may also appear alongside project skills.
+Linked skills (`full` and `project`) track updates in their chosen environment. Rerun the same installer command after an upgrade to pick up new or retired skills, then start a fresh agent session. The installer replaces links to EDSL skills in another environment, and lists where they pointed under `removed_links`. If a destination holds anything else it cannot update, such as a copy where it would add a link, the installer identifies the conflict. Move the conflicting entries outside the discovery directory before retrying. Older user-level copies may also appear alongside project skills.
 
 The installer installs or updates EDSL from GitHub (`main` by default, or
 `EDSL_REQUIREMENT` when supplied). EDSL needs Python 3.10–3.13. Without `uv` or a
