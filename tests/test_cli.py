@@ -4881,6 +4881,33 @@ class TestHumanizeCli:
         assert corrected.exit_code == 0, corrected.output
         assert json.loads(corrected.output)["warnings"] == []
 
+    @pytest.mark.parametrize("format_type", ["thermometer", "gauge"])
+    def test_humanize_rating_formats_keep_their_bounds(self, tmp_path, format_type):
+        from edsl import QuestionNumerical, Survey
+
+        source = tmp_path / "ages.ep"
+        base = tmp_path / "base.json"
+        output = tmp_path / "settings.json"
+        Survey([
+            QuestionNumerical(question_name="age", question_text="Age?"),
+        ]).git.save(source, sync_coop=False)
+
+        def created_format(*options):
+            result = CliRunner().invoke(cli_module.app, [
+                "humanize", "schema", "create", "--survey", str(source),
+                "--output", str(output), *options,
+            ])
+            assert result.exit_code == 0, result.output
+            return json.loads(output.read_text(encoding="utf-8"))["questions"]["age"]["format"]
+
+        bounds = {"min": 18, "max": 99, "step": 1}
+        choose = ("--format", f"age={format_type}")
+        assert created_format(*choose, "--slider", "age:18:99:1") == {"type": format_type, **bounds}
+        base.write_text(json.dumps({"questions": {"age": {"format": {"type": "slider", **bounds}}}}))
+        assert created_format("--base-schema", str(base), *choose) == {"type": format_type, **bounds}
+        # Without --format, --slider still means a slider
+        assert created_format("--slider", "age:18:99:1") == {"type": "slider", **bounds}
+
     def test_humanize_schema_create_logo_requires_alt(self, tmp_path):
         survey_path = self._logo_survey_path(tmp_path)
 
