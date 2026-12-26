@@ -162,3 +162,77 @@ exit 1
     assert result.returncode == (1 if tracked else 72), result.stdout + result.stderr
     ignored = subprocess.run(["git", "-C", str(repo), "check-ignore", "-q", ".env"]).returncode == 0
     assert ignored is not tracked
+
+
+def _finished_install(tmp_path, extra_path=(), status=None, uv="exit 0", agent_dir=None):
+    """Run a user install of Codex in which every external step is a stand-in."""
+    script = Path(__file__).resolve().parents[1] / "harnesses/install.sh"
+    home = tmp_path / "home"
+    binaries = tmp_path / "bin"
+    _executable((agent_dir or binaries) / "codex", "#!/bin/sh\nexit 0\n")
+    _executable(binaries / "curl", "#!/bin/sh\nexit 0\n")
+    _executable(binaries / "uv", f"#!/bin/sh\necho uv details\n{uv}\n")
+    environment = home / ".local/share/edsl/harness-venv/bin"
+    _executable(environment / "python", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    status = json.dumps(status or {"status": "ok", "data": {"authenticated": True, "username": "maya"}})
+    skills = json.dumps({"status": "ok", "data": {"removed_links": {
+        "/skills/a": "/old/edsl/skills/a", "/skills/b": "/old/edsl/skills/b"}}})
+    _executable(environment / "ep", f"""#!/bin/sh
+case "$1" in auth) echo '{status}' ;; skills) echo '{skills}' ;; esac
+""")
+    path = ":".join([*map(str, extra_path), str(binaries), "/usr/bin", "/bin"])
+    env = {k: v for k, v in os.environ.items() if k not in ("XDG_DATA_HOME", "XDG_BIN_HOME", "EDSL_REQUIREMENT")}
+    result = subprocess.run(
+        ["/bin/bash", str(script), "codex"], cwd=tmp_path,
+        env=dict(env, HOME=str(home), PATH=path), capture_output=True, text=True,
+    )
+    return result, home
+
+
+def test_install_ends_with_what_to_do_next(tmp_path):
+    result, _ = _finished_install(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Replaced 2 skill links to /old/edsl/skills\n" in result.stdout
+    assert "uv details" not in result.stdout + result.stderr
+    assert result.stdout.endswith("""
+✓ Expected Parrot is ready in Codex
+  Signed in as maya
+
+Next, open Codex in any folder:
+
+  codex
+
+Then try:
+
+  Make a short survey about coffee habits and show it to me
+""")
+
+
+def test_install_gives_a_start_command_that_finds_this_ep(tmp_path):
+    other = tmp_path / "other"
+    _executable(other / "ep", "#!/bin/sh\nexit 0\n")
+    result, home = _finished_install(tmp_path, [other])
+    assert result.returncode == 0, result.stdout + result.stderr
+    command = next(line.strip() for line in result.stdout.splitlines() if line.startswith("  PATH="))
+    found = subprocess.run(
+        ["/bin/bash", "-c", command.removesuffix(" codex") + "; command -v ep codex"],
+        env={"PATH": f"{other}:{tmp_path / 'bin'}:/usr/bin:/bin"}, capture_output=True, text=True,
+    ).stdout.split()
+    assert found == [str(home / ".local/share/edsl/harness-venv/bin/ep"), str(tmp_path / "bin/codex")]
+    assert f"finds another ep first:\n  {other / 'ep'}\n" in result.stdout
+    assert f"put {home / '.local/bin'} first on your PATH" in result.stdout
+
+
+def test_failed_step_shows_its_output(tmp_path):
+    result, _ = _finished_install(tmp_path, uv="exit 9")
+    assert result.returncode == 9
+    assert "This step failed: Installing EDSL" in result.stderr
+    assert "uv details" in result.stderr
+    assert "is ready" not in result.stdout
+
+
+def test_install_does_not_claim_an_unconfirmed_sign_in(tmp_path):
+    result, _ = _finished_install(tmp_path, status={
+        "status": "ok", "data": {"authenticated": True, "username": None, "key_status": "unchecked"}})
+    assert "Signed in as" not in result.stdout
+    assert "could not be confirmed" in result.stdout
