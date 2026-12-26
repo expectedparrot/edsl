@@ -159,11 +159,48 @@ PYTHON
   fi
 fi
 
+# Exit status 3 means the interpreter runs but is outside EDSL's supported range.
+# Keep this range in sync with pyproject.toml.
+check_python() {
+  "$1" -c 'import sys; sys.exit(0 if (3, 10) <= sys.version_info[:2] < (3, 14) else 3)' >/dev/null 2>&1
+}
+
+# An earlier run installed this private copy; see below.
+private_uv="${XDG_DATA_HOME:-$HOME/.local/share}/edsl/uv"
+if ! command -v uv >/dev/null 2>&1 && [[ -x "$private_uv/uv" ]]; then
+  export PATH="$private_uv:$PATH"
+fi
+
+# Rebuild an environment that a failed run left with an unsupported Python.
+if [[ -x "$edsl_env/bin/python" && -f "$edsl_env/pyvenv.cfg" ]]; then
+  env_status=0
+  check_python "$edsl_env/bin/python" || env_status=$?
+  if [[ $env_status -eq 3 ]]; then
+    printf 'Rebuilding %s, which uses a Python version EDSL does not support.\n' "$edsl_env"
+    rm -rf "$edsl_env"
+  fi
+fi
+
 if [[ ! -x "$edsl_env/bin/python" ]]; then
-  if command -v uv >/dev/null 2>&1; then
-    uv venv --python 3.12 "$edsl_env"
+  system_python=
+  if ! command -v uv >/dev/null 2>&1; then
+    for candidate in python3 python3.13 python3.12 python3.11 python3.10; do
+      if command -v "$candidate" >/dev/null 2>&1 && check_python "$candidate"; then
+        system_python=$candidate
+        break
+      fi
+    done
+    if [[ -z "$system_python" ]]; then
+      # Unmanaged: no shell profile changes and nothing added to the user's PATH.
+      printf 'EDSL needs Python 3.10-3.13. Downloading a private copy...\n'
+      curl -fsSL https://astral.sh/uv/install.sh | UV_UNMANAGED_INSTALL="$private_uv" sh
+      export PATH="$private_uv:$PATH"
+    fi
+  fi
+  if [[ -n "$system_python" ]]; then
+    "$system_python" -m venv "$edsl_env"
   else
-    python3 -m venv "$edsl_env"
+    uv venv --python 3.12 "$edsl_env"
   fi
 fi
 export VIRTUAL_ENV="$edsl_env"

@@ -106,7 +106,9 @@ For example, `bash harnesses/install.sh antigravity --setup project --launch` se
 Linked skills (`full` and `project`) track updates in their chosen environment. Rerun the same installer command after an upgrade to pick up new or retired skills, then start a fresh agent session. If a destination already holds a copy or a link to another environment, the installer identifies the conflict. Move the conflicting entries outside the discovery directory before retrying. Older user-level copies may also appear alongside project skills.
 
 The installer installs or updates EDSL from GitHub (`main` by default, or
-`EDSL_REQUIREMENT` when supplied). It installs base EDSL; provider SDKs can be
+`EDSL_REQUIREMENT` when supplied). EDSL needs Python 3.10–3.13. Without `uv` or a
+supported Python, the installer downloads a private copy of `uv` to
+`~/.local/share/edsl/uv`, which fetches Python 3.12. It installs base EDSL; provider SDKs can be
 added with `edsl[inference]` in that same environment when needed for direct
 provider calls. The installer runs `ep auth status` and, if
 `data.authenticated` is false, starts `ep auth login`. Complete the Expected
