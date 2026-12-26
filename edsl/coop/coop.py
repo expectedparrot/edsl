@@ -3165,11 +3165,11 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
 
         try:
             import qrcode  # noqa: F401
-        except ImportError:
-            raise ImportError(
-                "qrcode library is required for QR code generation. "
-                'Install it with: pip install "edsl[full]" or pip install "qrcode[pil]"'
-            )
+            import PIL  # noqa: F401
+        except ImportError as exc:
+            from ..utilities.optional_packages import missing_package
+
+            raise missing_package("Making a QR code", "qrcode[pil]", exc) from exc
 
         from ..scenarios.contrib.qr_code import QRCode
 

@@ -11,7 +11,8 @@ import pytest
 
 @pytest.mark.parametrize("use_uv", [False, True])
 @pytest.mark.parametrize("local_checkout", [False, True])
-def test_installer_keeps_provider_sdks_optional(tmp_path, use_uv, local_checkout):
+@pytest.mark.parametrize("harness, also", [("codex", []), ("claude-code", ["mcp>=1.27,<2"])])
+def test_installer_includes_optional_features(tmp_path, use_uv, local_checkout, harness, also):
     script = Path(__file__).resolve().parents[1] / "harnesses/install.sh"
     binaries = tmp_path / "bin"
     binaries.mkdir()
@@ -19,6 +20,7 @@ def test_installer_keeps_provider_sdks_optional(tmp_path, use_uv, local_checkout
         stub = binaries / name
         stub.write_text("#!/bin/sh\nexit 0\n")
         stub.chmod(0o755)
+    _executable(binaries / "claude", "#!/bin/sh\necho '99.0.0 (Claude Code)'\n")
     environment_bin = tmp_path / ".edsl-venv/bin"
     environment_bin.mkdir(parents=True)
     captured = tmp_path / "install-args.json"
@@ -41,14 +43,15 @@ def test_installer_keeps_provider_sdks_optional(tmp_path, use_uv, local_checkout
     if local_checkout:
         env["EDSL_REQUIREMENT"] = str(tmp_path / "checkout with spaces")
     result = subprocess.run(
-        ["/bin/bash", str(script), "codex", "--setup", "project"],
+        ["/bin/bash", str(script), harness, "--setup", "project"],
         cwd=tmp_path, env=env, capture_output=True, text=True,
     )
     assert result.returncode == 71, result.stdout + result.stderr
     args = json.loads(captured.read_text())
     assert args[0] == ("pip" if use_uv else "-m")
-    expected = env.get("EDSL_REQUIREMENT", "edsl @ git+https://github.com/expectedparrot/edsl.git@main")
-    assert args[args.index("--upgrade") + 1:] == [expected]
+    expected = env.get("EDSL_REQUIREMENT", "edsl[full,paper] @ git+https://github.com/expectedparrot/edsl.git@main")
+    # One step, so that packages shared with mcp stay at versions EDSL supports.
+    assert args[args.index("--upgrade") + 1:] == [expected, *also]
 
 
 def _executable(path, text):

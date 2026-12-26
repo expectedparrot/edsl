@@ -235,13 +235,18 @@ fi
 export VIRTUAL_ENV="$edsl_env"
 export PATH="$edsl_env/bin:$PATH"
 
-edsl_requirement=${EDSL_REQUIREMENT:-'edsl @ git+https://github.com/expectedparrot/edsl.git@main'}
+# Agents use printing, QR codes and exports without warning, so install them now.
+edsl_requirement=${EDSL_REQUIREMENT:-'edsl[full,paper] @ git+https://github.com/expectedparrot/edsl.git@main'}
 edsl_label='Installing EDSL (this can take a few minutes)'
 if [[ -n "${EDSL_REQUIREMENT:-}" ]]; then edsl_label="Installing EDSL from $EDSL_REQUIREMENT"; fi
+edsl_packages=("$edsl_requirement")
+# Claude Code's survey forms need mcp. Installing it later could upgrade packages
+# it shares with EDSL past the versions EDSL supports.
+if [[ "$harness" == claude-code ]]; then edsl_packages+=('mcp>=1.27,<2'); fi
 if command -v uv >/dev/null 2>&1; then
-  quietly "$edsl_label" uv pip install --python "$edsl_env/bin/python" --upgrade "$edsl_requirement"
+  quietly "$edsl_label" uv pip install --python "$edsl_env/bin/python" --upgrade "${edsl_packages[@]}"
 else
-  quietly "$edsl_label" "$edsl_env/bin/python" -m pip install --upgrade "$edsl_requirement"
+  quietly "$edsl_label" "$edsl_env/bin/python" -m pip install --upgrade "${edsl_packages[@]}"
 fi
 
 # The console script imports the installed package even inside another EDSL checkout.
@@ -414,11 +419,6 @@ PYTHON
   opencode plugin "${plugin_args[@]}" "$plugin_uri"
 fi
 if [[ "$harness" == claude-code ]]; then
-  if command -v uv >/dev/null 2>&1; then
-    quietly 'Preparing survey forms for Claude Code' uv pip install --python "$edsl_env/bin/python" 'mcp>=1.27,<2'
-  else
-    quietly 'Preparing survey forms for Claude Code' "$edsl_env/bin/python" -m pip install 'mcp>=1.27,<2'
-  fi
   claude_marketplace="${XDG_DATA_HOME:-$HOME/.local/share}/edsl/claude-user-input"
   claude_scope=user
   if [[ "$setup" == project ]]; then

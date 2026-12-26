@@ -1383,7 +1383,6 @@ def register(humanize: click.Group) -> None:
             error(
                 "DEPENDENCY_ERROR",
                 str(e),
-                suggestion='Install QR support with pip install "edsl[full]" or pip install "qrcode[pil]".',
                 exit_code=EXIT_ERROR,
             )
         except SystemExit:
@@ -1485,7 +1484,6 @@ def register(humanize: click.Group) -> None:
             error(
                 "DEPENDENCY_ERROR",
                 str(e),
-                suggestion='Install QR support with pip install "edsl[full]" or pip install "qrcode[pil]".',
                 exit_code=EXIT_ERROR,
             )
         except SystemExit:

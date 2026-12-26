@@ -1,0 +1,38 @@
+"""Missing optional packages are named, with a command for the running Python."""
+
+import importlib.util
+import shlex
+import shutil
+import sys
+
+import pytest
+
+from edsl.utilities import optional_packages
+
+
+def test_command_uses_the_running_python(monkeypatch):
+    monkeypatch.setattr(importlib.util, "find_spec", lambda _name: object())
+    assert shlex.split(optional_packages.install_command("edsl[paper]")) == [
+        sys.executable, "-m", "pip", "install", "edsl[paper]"]
+
+
+@pytest.mark.parametrize("private", [True, False])
+def test_command_uses_uv_when_pip_is_missing(tmp_path, monkeypatch, private):
+    monkeypatch.setattr(importlib.util, "find_spec", lambda _name: None)
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    monkeypatch.setattr(sys, "prefix", str(tmp_path / "harness-venv"))
+    uv = tmp_path / "uv" / "uv"
+    if private:
+        uv.parent.mkdir()
+        uv.touch()
+    assert shlex.split(optional_packages.install_command("edsl[paper]")) == [
+        str(uv) if private else "uv", "pip", "install", "--python", sys.executable, "edsl[paper]"]
+
+
+def test_scanning_names_the_package_that_is_missing(monkeypatch):
+    from edsl.surveys import paper_local
+
+    monkeypatch.setitem(sys.modules, "cv2", None)
+    with pytest.raises(ImportError, match="Reading scans needs the Python package 'cv2'") as caught:
+        paper_local._vision()
+    assert "edsl[paper]" in str(caught.value)
