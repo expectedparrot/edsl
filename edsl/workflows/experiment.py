@@ -59,18 +59,52 @@ class WorkflowExperiment:
             op for step in self.workflow.steps for op in (*step.reads, *step.writes)
         ]
         operations += [rule.read for rule in self.workflow.pause_rules]
+        fingerprints = {}
+
+        def fingerprint(definition):
+            # Shared definitions recur in many reads/writes. Reuse only within
+            # this validation pass; later calls must observe caller mutations.
+            key = id(definition)
+            if key not in fingerprints:
+                fingerprints[key] = (
+                    definition,
+                    definition_fingerprint(definition.to_dict()),
+                )
+            return fingerprints[key][1]
+
         for op in operations:
-            if op.state_id not in maps or definition_fingerprint(
-                op.definition.to_dict()
-            ) != definition_fingerprint(maps[op.state_id].definition.to_dict()):
+            if op.state_id not in maps or fingerprint(op.definition) != fingerprint(
+                maps[op.state_id].definition
+            ):
                 raise ValueError(
                     "workflow references an absent or different state definition"
                 )
         for step in self.workflow.steps:
             if not any(step.assignee.matches(a.traits) for a in self.agents):
                 raise ValueError(f"step {step.name!r} has no assigned participant")
+        for step in self.workflow.steps:
+            if any(
+                step.assignee.matches(a.traits)
+                and self.execution_plan.resolve(a.traits).kind
+                in {"state_machine", "programmatic"}
+                for a in self.agents
+            ):
+                from .live import validate_browser_survey
+
+                # A player answers one complete frozen form, just like a browser.
+                # Reject routing/piping we cannot execute instead of ignoring it.
+                try:
+                    validate_browser_survey(step.survey)
+                except ValueError as exc:
+                    raise ValueError(
+                        f"Offline player step {step.name!r} requires the flat-form contract: {exc}"
+                    ) from exc
         for agent in self.agents:
             executor = self.execution_plan.resolve(agent.traits)
+            if executor.kind in {"state_machine", "programmatic"}:
+                from .players import validate_player
+
+                validate_player(executor)
             if executor.kind == "llm" and not executor.options.get("model"):
                 raise ValueError("LLM executor must name a model")
             if executor.kind == "scripted" and not isinstance(
@@ -128,7 +162,115 @@ class WorkflowExperiment:
     def load(cls, path, *, runtime=None):
         return cls.from_dict(json.loads(Path(path).read_text()), runtime=runtime)
 
-    def run(self, output, *, responses=None, resume=False, instance_id="experiment"):
+    def runner(self, *, backend="python", replay=False):
+        """Prepare a backend once; use its context to run independent games."""
+        from .experiment_runner import ExperimentRunner
+
+        return ExperimentRunner(self, backend=backend, replay=replay)
+
+    def run(
+        self,
+        output,
+        *,
+        responses=None,
+        resume=False,
+        instance_id="experiment",
+        players=None,
+        backend="python",
+    ):
+        """Run a saved experiment with Python or compiled Rust machine execution."""
+        with self.runner(backend=backend, replay=responses is not None) as runner:
+            return runner.run(
+                output,
+                responses=responses,
+                resume=resume,
+                instance_id=instance_id,
+                players=players,
+            )
+
+    def run_many(
+        self,
+        output,
+        *,
+        iterations,
+        backend="python",
+        responses=None,
+        instance_id="experiment",
+        players=None,
+    ):
+        """Repeat into fresh directories, reusing one engine; no model calls on replay."""
+        with self.runner(backend=backend, replay=responses is not None) as runner:
+            return runner.run_many(
+                output,
+                iterations=iterations,
+                responses=responses,
+                instance_id=instance_id,
+                players=players,
+            )
+
+    def _run_offline(
+        self,
+        output,
+        *,
+        responses=None,
+        resume=False,
+        instance_id="experiment",
+        players=None,
+        runtime,
+        player_runtime,
+        backend_receipt,
+    ):
+        """Run offline; players maps adapter IDs to explicit local callables.
+
+        Each callable receives a JSON request and returns {answers, state}.
+        Loading a definition never resolves or invokes these implementations.
+        Replay bypasses both programmatic and machine players.
+        """
+        from filelock import FileLock
+
+        players = dict(players or {})
+        if responses is None:
+            for agent in self.agents:
+                spec = self.execution_plan.resolve(agent.traits)
+                if spec.kind == "programmatic" and not callable(
+                    players.get(spec.options["adapter"])
+                ):
+                    raise ValueError(
+                        f"Missing runtime player binding: {spec.options['adapter']!r}"
+                    )
+        output = Path(output).resolve()
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with FileLock(str(output) + ".lock", timeout=0):
+            exporters = []
+            try:
+                return self._run(
+                    output,
+                    responses=responses,
+                    resume=resume,
+                    instance_id=instance_id,
+                    players=players,
+                    exporters=exporters,
+                    runtime=runtime,
+                    player_runtime=player_runtime,
+                    backend_receipt=backend_receipt,
+                )
+            finally:
+                for decisions in exporters:
+                    decisions.export(output, instance_id)
+
+    def _run(
+        self,
+        output,
+        *,
+        responses=None,
+        resume=False,
+        instance_id="experiment",
+        players=None,
+        exporters,
+        runtime,
+        player_runtime,
+        backend_receipt,
+    ):
         """Execute until a declared pause or completion.
 
         ``responses`` is optional replay data: a sequence of dictionaries with
@@ -162,6 +304,17 @@ class WorkflowExperiment:
                 raise ValueError("saved experiment specification changed")
         elif resume:
             raise FileNotFoundError("no experiment to resume")
+        from .players import write_player_manifest
+
+        backend_path = output / "execution-backend.json"
+        if pinned.exists():
+            saved_backend = (
+                json.loads(backend_path.read_text())
+                if backend_path.exists()
+                else {"backend": "python"}
+            )
+            if saved_backend["backend"] != backend_receipt["backend"]:
+                raise ValueError("Cannot change execution backend when resuming a run")
         replay = None
         if responses is not None:
             replay = {}
@@ -176,13 +329,82 @@ class WorkflowExperiment:
         if not pinned.exists():
             self.save(pinned)
         store = SQLiteWorkflowStore(output / "workflow.sqlite")
+        from .players import PlayerDecisions
+
+        decisions = PlayerDecisions(
+            self, store, players, replay=replay is not None, runtime=player_runtime
+        )
+        mode_path = output / "player-run-mode.json"
+        mode = {"replay": replay is not None}
+        if mode_path.exists() and json.loads(mode_path.read_text()) != mode:
+            raise ValueError(
+                "Cannot switch between player execution and replay when resuming"
+            )
+        if backend_path.exists():
+            if json.loads(backend_path.read_text()) != backend_receipt:
+                raise ValueError("Saved execution backend metadata changed")
+        else:
+            write_player_manifest(backend_path, backend_receipt)
+        if not mode_path.exists():
+            write_player_manifest(mode_path, mode)
+        if replay is None:
+            provenance = {}
+            for agent in self.agents:
+                spec = self.execution_plan.resolve(agent.traits)
+                if spec.kind == "programmatic":
+                    name = spec.options["adapter"]
+                    player = players[name]
+                    provenance[name] = (
+                        player.provenance()
+                        if hasattr(player, "provenance")
+                        else {
+                            "kind": "python",
+                            "implementation": getattr(
+                                player, "__module__", type(player).__module__
+                            )
+                            + "."
+                            + getattr(
+                                player, "__qualname__", type(player).__qualname__
+                            ),
+                            "identity_verified": False,
+                        }
+                    )
+            provenance_path = output / "player-adapters.json"
+            if (
+                provenance_path.exists()
+                and json.loads(provenance_path.read_text()) != provenance
+            ):
+                raise ValueError(
+                    "Runtime player bindings changed; use the original bindings or start a new run"
+                )
+            if not provenance_path.exists():
+                write_player_manifest(provenance_path, provenance)
         backends = {
             s.state_id: SQLiteStateBackend(
-                s, output / f"state-{i}.sqlite", runtime=self.runtime
+                s, output / f"state-{i}.sqlite", runtime=runtime
             )
             for i, s in enumerate(self.states)
         }
         if resume:
+            # The run-wide file lock proves no other offline runner owns these
+            # player attempts. Reclaim interruptions without waiting for a lease.
+            for item in store.items(instance_id):
+                actor = next(a for a in self.agents if a.name == item["participant_id"])
+                if self.execution_plan.resolve(actor.traits).kind not in {
+                    "state_machine",
+                    "programmatic",
+                }:
+                    continue
+                if item["status"] not in {"ready", "in_progress"}:
+                    continue
+                for attempt in store.attempts(item["id"]):
+                    if attempt["status"] == "running":
+                        store.finish_attempt(
+                            attempt["id"],
+                            status="abandoned",
+                            error_kind="interrupted_player",
+                            error_message="Recovered under exclusive offline run lock",
+                        )
             coordinator = WorkflowCoordinator.restore(
                 instance_id, store, state_backends=backends
             )
@@ -198,9 +420,19 @@ class WorkflowExperiment:
                 instance_id=instance_id,
                 random_seed=self.metadata.get("seed", instance_id),
             )
+        exporters.append(decisions)
         agents = {a.name: a for a in self.agents}
         while pending := store.pending_outbox(instance_id):
             opened_items = []
+            # Stable schedule, independent of randomly generated outbox IDs.
+            order = {step.name: i for i, step in enumerate(self.workflow.steps)}
+            pending = sorted(
+                pending,
+                key=lambda row: (
+                    order[store.item(row["work_item_id"])["step_name"]],
+                    store.item(row["work_item_id"])["participant_id"],
+                ),
+            )
             for row in pending:
                 claim = store.claim_outbox(row["id"])
                 if claim is None:
@@ -250,10 +482,16 @@ class WorkflowExperiment:
                         answers = deepcopy(executor.options["answers"])
                     elif replay is not None:
                         answers = deepcopy(replay[(opened.step_name, agent.name)])
+                    elif executor.kind in {"state_machine", "programmatic"}:
+                        answers = decisions.decide(opened, executor, agent)
                     else:
                         raise ValueError(
                             "human work needs a human delivery adapter or replay responses"
                         )
+                    if executor.kind in {"state_machine", "programmatic"}:
+                        from .live import validate_answers
+
+                        answers = validate_answers(opened.survey, answers)
                     coordinator.submit(
                         opened.id,
                         answers,

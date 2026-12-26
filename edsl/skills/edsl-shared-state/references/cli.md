@@ -327,3 +327,29 @@ write `minimum(2,3)` (two or more scalars). `maximum([2,3])` accepts one sequenc
 default. `concat(...)` concatenates the text representations of its arguments.
 These checks validate call shape, not the type of every runtime value. Existing
 serialized native expressions retain their original runtime interpretation.
+
+## Compiling a machine
+
+```bash
+ep state compile --example survey_quota --target rust -o quota-src
+ep state compile machine.json --target native -o quota
+ep state compile survey.ep --target wasm -o mechanisms.wasm
+```
+
+Use a new output directory for Rust source or a new file for a binary.
+The experimental compiler accepts local Machine, SharedState and SharedStateMap
+JSON or a Survey or Jobs package. Cargo builds use a lockfile and can fetch
+dependencies. WebAssembly builds require the `wasm32-unknown-unknown` target.
+Native and WebAssembly builds reuse a private per-user artifact cache. Use
+`--no-cache` to bypass it or set `EDSL_RUST_CACHE_DIR` to choose the directory.
+The host handles scope, storage and concurrency. Native executables accept JSON
+Lines requests such as `{"op":"initial_state"}`. For multiple machines, set
+`machine` to a key from `data.machines`. For in-process Rust simulations, check
+`data.native_modules` for generated modules with a typed `State` API. The JSON
+interface automatically falls back to general Rust code for unsupported layouts.
+For repeated commands, `machine.session()` runs locally in pure Python.
+Choose `machine.session(backend="rust")` to keep state in a Rust worker.
+Both accept `session.execute_many([(command, inputs), ...])`. Save
+`session.snapshot()` before exit if the state should survive. Check the manual's
+testing and serialization chapter for the protocol and limits, including signed 64-bit
+integers and unsupported Python algorithms.

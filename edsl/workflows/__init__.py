@@ -82,6 +82,8 @@ from .execution import (
     llm,
     match,
     scripted,
+    state_machine,
+    programmatic,
 )
 from .store import SQLiteWorkflowStore
 from .pause import PauseRule
@@ -172,5 +174,7 @@ __all__ = [
     "not_",
     "role",
     "scripted",
+    "state_machine",
+    "programmatic",
     "quorum",
 ]
