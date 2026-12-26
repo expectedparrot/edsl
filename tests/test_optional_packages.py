@@ -36,3 +36,10 @@ def test_scanning_names_the_package_that_is_missing(monkeypatch):
     with pytest.raises(ImportError, match="Reading scans needs the Python package 'cv2'") as caught:
         paper_local._vision()
     assert "edsl[paper]" in str(caught.value)
+
+
+def test_playwright_command_also_installs_a_browser(monkeypatch):
+    monkeypatch.setattr(importlib.util, "find_spec", lambda _name: object())
+    package, browser = optional_packages.playwright_command().split(" && ")
+    assert shlex.split(package)[-1] == "edsl[screenshots]"
+    assert shlex.split(browser) == [sys.executable, "-m", "playwright", "install", "chromium"]

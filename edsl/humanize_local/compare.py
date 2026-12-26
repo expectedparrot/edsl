@@ -263,8 +263,10 @@ def compare(survey, local_url: str, hosted_url: str, *, answers: dict | None = N
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as exc:
+        from edsl.utilities.optional_packages import playwright_command
+
         raise CheckUnavailable(
-            "--compare-hosted needs Playwright: pip install playwright && playwright install chromium"
+            f"--compare-hosted needs Playwright. Install it with: {playwright_command()}"
         ) from exc
     shots = Path(screenshots)
     shots.mkdir(parents=True, exist_ok=True)

@@ -43,6 +43,8 @@ tenacity = "^8.2.3"
 psutil = "^6.1.0"
 
 [tool.poetry.extras]
+# What the agent installer (harnesses/install.sh) adds: features agents use in ordinary research work.
+agent = ["reportlab", "pypdf2", "opencv-python-headless", "pypdfium2", "zxing-cpp", "qrcode", "python-docx", "openpyxl", "python-pptx", "pandas", "altair", "pydot", "seaborn", "fastapi", "uvicorn"]
 paper = ["reportlab", "pypdf2", "opencv-python-headless", "pypdfium2", "zxing-cpp"]
 hf = [ "datasets", "huggingface-hub", "pyarrow",]
 inference = [ "openai", "groq", "boto3", "anthropic", "azure-ai-inference", "google-genai", "mistralai", "sqlalchemy",]

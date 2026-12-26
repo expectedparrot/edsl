@@ -63,8 +63,10 @@ def run_check(
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as exc:
+        from edsl.utilities.optional_packages import playwright_command
+
         raise CheckUnavailable(
-            "--check needs Playwright: pip install playwright && playwright install chromium"
+            f"--check needs Playwright. Install it with: {playwright_command()}"
         ) from exc
 
     answers = answers or {}

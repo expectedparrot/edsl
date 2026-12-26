@@ -126,9 +126,9 @@ class QRCode:
             qr.print_ascii()
         except ImportError:
             print(f"QR Code for: {self.url}")
-            print(
-                'Install qrcode library to display QR codes: pip install "qrcode[pil]"'
-            )
+            from ...utilities.optional_packages import install_command
+
+            print(f"To display QR codes, run: {install_command('qrcode[pil]')}")
 
 
 class QRCodeList:

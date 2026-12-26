@@ -3147,7 +3147,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         Get a QR code for a human survey's respondent URL.
 
         Generates the QR code locally using the optional ``qrcode`` dependency
-        (``pip install "edsl[full]"`` or ``pip install "qrcode[pil]"``).
+        (``pip install "qrcode[pil]"``).
 
         Parameters:
             human_survey_uuid: UUID of the human survey.
@@ -8525,9 +8525,9 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
             import streamlit as st
             from streamlit.runtime.scriptrunner import get_script_run_ctx
         except ModuleNotFoundError as exc:
-            raise ImportError(
-                "Streamlit is required for `login_streamlit`. Install it with `pip install streamlit`."
-            ) from exc
+            from ..utilities.optional_packages import missing_package
+
+            raise missing_package("`login_streamlit`", "streamlit", exc) from exc
 
         # Ensure we are actually running inside a Streamlit script. If not, give a
         # clear error message instead of crashing when `st.experimental_rerun` is
@@ -8970,9 +8970,9 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         try:
             import gradio as gr
         except ModuleNotFoundError as exc:
-            raise ImportError(
-                "Gradio is required for `login_gradio`. Install it with `pip install gradio`."
-            ) from exc
+            from ..utilities.optional_packages import missing_package
+
+            raise missing_package("`login_gradio`", "gradio", exc) from exc
 
         import secrets
         from dotenv import load_dotenv

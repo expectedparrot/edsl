@@ -88,8 +88,6 @@ class BaseFileError(BaseException):
 class MissingOptionalDependencyError(BaseException):
     """
     A required optional dependency is not installed.
-
-    Install it with pip, e.g.: pip install edsl[file-formats]
     """
 
     relevant_doc = "https://docs.expectedparrot.com/en/latest/installation"

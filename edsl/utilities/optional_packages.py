@@ -9,21 +9,27 @@ import shutil
 import sys
 
 
-def install_command(requirement: str) -> str:
+def install_command(*arguments: str) -> str:
     """Return a command that installs into the Python running this code.
 
     The agent installer creates environments without pip, and may keep a
     private copy of uv beside them.
     """
     if importlib.util.find_spec("pip") is not None:
-        command = [sys.executable, "-m", "pip", "install", requirement]
+        command = [sys.executable, "-m", "pip", "install", *arguments]
     else:
         private_uv = Path(sys.prefix).parent / "uv" / "uv"
         uv = "uv"
         if shutil.which("uv") is None and private_uv.is_file():
             uv = str(private_uv)
-        command = [uv, "pip", "install", "--python", sys.executable, requirement]
+        command = [uv, "pip", "install", "--python", sys.executable, *arguments]
     return shlex.join(command)
+
+
+def playwright_command() -> str:
+    """Return a command that installs Playwright and the browser it drives."""
+    browser = shlex.join([sys.executable, "-m", "playwright", "install", "chromium"])
+    return f"{install_command('edsl[screenshots]')} && {browser}"
 
 
 def missing_package(purpose: str, requirement: str, exc: ImportError) -> ImportError:

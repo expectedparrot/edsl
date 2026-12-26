@@ -12,7 +12,7 @@ import pytest
 @pytest.mark.parametrize("use_uv", [False, True])
 @pytest.mark.parametrize("local_checkout", [False, True])
 @pytest.mark.parametrize("harness, also", [("codex", []), ("claude-code", ["mcp>=1.27,<2"])])
-def test_installer_includes_optional_features(tmp_path, use_uv, local_checkout, harness, also):
+def test_installer_includes_common_features(tmp_path, use_uv, local_checkout, harness, also):
     script = Path(__file__).resolve().parents[1] / "harnesses/install.sh"
     binaries = tmp_path / "bin"
     binaries.mkdir()
@@ -49,7 +49,7 @@ def test_installer_includes_optional_features(tmp_path, use_uv, local_checkout, 
     assert result.returncode == 71, result.stdout + result.stderr
     args = json.loads(captured.read_text())
     assert args[0] == ("pip" if use_uv else "-m")
-    expected = env.get("EDSL_REQUIREMENT", "edsl[full,paper] @ git+https://github.com/expectedparrot/edsl.git@main")
+    expected = env.get("EDSL_REQUIREMENT", "edsl[agent] @ git+https://github.com/expectedparrot/edsl.git@main")
     # One step, so that packages shared with mcp stay at versions EDSL supports.
     assert args[args.index("--upgrade") + 1:] == [expected, *also]
 

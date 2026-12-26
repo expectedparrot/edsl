@@ -235,8 +235,8 @@ fi
 export VIRTUAL_ENV="$edsl_env"
 export PATH="$edsl_env/bin:$PATH"
 
-# Agents use printing, QR codes and exports without warning, so install them now.
-edsl_requirement=${EDSL_REQUIREMENT:-'edsl[full,paper] @ git+https://github.com/expectedparrot/edsl.git@main'}
+# Common features only. Errors for anything else give the command that adds it.
+edsl_requirement=${EDSL_REQUIREMENT:-'edsl[agent] @ git+https://github.com/expectedparrot/edsl.git@main'}
 edsl_label='Installing EDSL (this can take a few minutes)'
 if [[ -n "${EDSL_REQUIREMENT:-}" ]]; then edsl_label="Installing EDSL from $EDSL_REQUIREMENT"; fi
 edsl_packages=("$edsl_requirement")
