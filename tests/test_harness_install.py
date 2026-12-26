@@ -57,21 +57,26 @@ def _executable(path, text):
     path.chmod(0o755)
 
 
-@pytest.mark.parametrize("supported, existing_env", [
-    (None, False), (None, True), ("python3.12", False), ("python3.12", True),
+@pytest.mark.parametrize("supported, venv_works, existing_env", [
+    (None, True, None), (None, True, "unsupported"), ("python3.12", True, None),
+    ("python3.12", True, "unsupported"), ("python3.12", True, "no pip"),
+    ("python3.12", False, None),
 ])
-def test_installer_avoids_unsupported_python(tmp_path, supported, existing_env):
-    """Without uv, find a supported Python or download one, and replace a stale environment."""
+def test_installer_finds_a_usable_python(tmp_path, supported, venv_works, existing_env):
+    """Without uv, use a supported Python or download one, and replace an unusable environment."""
     script = Path(__file__).resolve().parents[1] / "harnesses/install.sh"
     binaries = tmp_path / "bin"
     log = tmp_path / "log"
     # Shadow every candidate so the machine's own Pythons cannot affect the result.
     for name in ("python3", "python3.13", "python3.12", "python3.11", "python3.10"):
-        version_status = 0 if name == supported else 3
+        # A failing venv leaves bin/python behind, as on Debian without python3-venv.
         _executable(binaries / name, f'''#!/bin/sh
-[ "$1" = -c ] && exit {version_status}
+[ "$1" = -c ] && exit {0 if name == supported else 3}
 echo "{name} $*" >> "{log}"
-exit 71
+mkdir -p "$3/bin"
+printf '#!/bin/sh\\necho "env $*" >> "{log}"\\nexit 71\\n' > "$3/bin/python"
+chmod +x "$3/bin/python"
+exit {0 if venv_works else 1}
 ''')
     _executable(binaries / "codex", "#!/bin/sh\nexit 0\n")
     # Stands in for the uv installer, which creates uv in UV_UNMANAGED_INSTALL.
@@ -84,8 +89,12 @@ SH
 ''')
     environment = tmp_path / ".edsl-venv"
     if existing_env:
-        _executable(environment / "bin/python", "#!/bin/sh\nexit 3\n")
-        (environment / "pyvenv.cfg").write_text("version = 3.14.2\n")
+        version_status = 3 if existing_env == "unsupported" else 0
+        _executable(
+            environment / "bin/python",
+            f'#!/bin/sh\n[ "$1" = -c ] && exit {version_status}\nexit 1\n',
+        )
+        (environment / "pyvenv.cfg").write_text("version = test\n")
     env = dict(os.environ, HOME=str(tmp_path / "home"), PATH=f"{binaries}:/usr/bin:/bin")
     env.pop("XDG_DATA_HOME", None)
     result = subprocess.run(
@@ -93,6 +102,27 @@ SH
         cwd=tmp_path, env=env, capture_output=True, text=True,
     )
     assert result.returncode == 71, result.stdout + result.stderr
-    expected = f"{supported} -m venv" if supported else "uv venv --python 3.12"
-    assert log.read_text().startswith(f"{expected} {environment}")
-    assert not environment.exists()
+    steps = [" ".join(line.split()[:3]) for line in log.read_text().splitlines()]
+    expected = [f"{supported} -m venv"] if supported else []
+    expected.append("env -m pip" if supported and venv_works else "uv venv --python")
+    assert steps == expected
+
+
+@pytest.mark.parametrize("version, accepted", [
+    ("2.1.327 (Claude Code)", False), ("2.1.328 (Claude Code)", True),
+    ("2.2.0 (Claude Code)", True), ("3.0.1 (Claude Code)", True), ("unknown", False),
+])
+def test_claude_version_check_does_not_need_python(tmp_path, version, accepted):
+    script = Path(__file__).resolve().parents[1] / "harnesses/install.sh"
+    binaries = tmp_path / "bin"
+    _executable(binaries / "claude", f"#!/bin/sh\necho '{version}'\n")
+    for name in ("curl", "python3"):
+        _executable(binaries / name, "#!/bin/sh\nexit 1\n")
+    _executable(binaries / "uv", "#!/bin/sh\nexit 71\n")
+    result = subprocess.run(
+        ["/bin/bash", str(script), "claude-code", "--setup", "project"],
+        cwd=tmp_path, env=dict(os.environ, PATH=f"{binaries}:/usr/bin:/bin"),
+        capture_output=True, text=True,
+    )
+    assert result.returncode == (71 if accepted else 1), result.stdout + result.stderr
+    assert ("requires Claude Code" in result.stderr) is not accepted

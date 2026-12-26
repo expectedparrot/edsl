@@ -148,11 +148,9 @@ fi
 
 if [[ "$harness" == claude-code ]]; then
   claude_version=$(claude --version)
-  if ! python3 - "$claude_version" <<'PYTHON'
-import re, sys
-match = re.search(r"(\d+)\.(\d+)\.(\d+)", sys.argv[1])
-raise SystemExit(0 if match and tuple(map(int, match.groups())) >= (2, 1, 328) else 1)
-PYTHON
+  # Compared in bash, since Python may not be installed yet.
+  if ! [[ "$claude_version" =~ ([0-9]+)\.([0-9]+)\.([0-9]+) ]] ||
+    (( BASH_REMATCH[1] * 1000000000 + BASH_REMATCH[2] * 1000000 + BASH_REMATCH[3] < 2001000328 ))
   then
     printf 'The EDSL native forms adapter requires Claude Code 2.1.328+. Run claude update, then rerun setup.\n' >&2
     exit 1
@@ -171,37 +169,35 @@ if ! command -v uv >/dev/null 2>&1 && [[ -x "$private_uv/uv" ]]; then
   export PATH="$private_uv:$PATH"
 fi
 
-# Rebuild an environment that a failed run left with an unsupported Python.
+# Rebuild an environment that a failed run left with an unsupported Python or without pip.
 if [[ -x "$edsl_env/bin/python" && -f "$edsl_env/pyvenv.cfg" ]]; then
   env_status=0
   check_python "$edsl_env/bin/python" || env_status=$?
-  if [[ $env_status -eq 3 ]]; then
-    printf 'Rebuilding %s, which uses a Python version EDSL does not support.\n' "$edsl_env"
+  if [[ $env_status -eq 3 ]] || {
+    ! command -v uv >/dev/null 2>&1 && ! "$edsl_env/bin/python" -m pip --version >/dev/null 2>&1
+  }; then
+    printf 'Rebuilding %s, which EDSL cannot use.\n' "$edsl_env"
     rm -rf "$edsl_env"
   fi
 fi
 
-if [[ ! -x "$edsl_env/bin/python" ]]; then
-  system_python=
-  if ! command -v uv >/dev/null 2>&1; then
-    for candidate in python3 python3.13 python3.12 python3.11 python3.10; do
-      if command -v "$candidate" >/dev/null 2>&1 && check_python "$candidate"; then
-        system_python=$candidate
-        break
-      fi
-    done
-    if [[ -z "$system_python" ]]; then
-      # Unmanaged: no shell profile changes and nothing added to the user's PATH.
-      printf 'EDSL needs Python 3.10-3.13. Downloading a private copy...\n'
-      curl -fsSL https://astral.sh/uv/install.sh | UV_UNMANAGED_INSTALL="$private_uv" sh
-      export PATH="$private_uv:$PATH"
+if [[ ! -x "$edsl_env/bin/python" ]] && ! command -v uv >/dev/null 2>&1; then
+  for candidate in python3 python3.13 python3.12 python3.11 python3.10; do
+    if command -v "$candidate" >/dev/null 2>&1 && check_python "$candidate"; then
+      if "$candidate" -m venv "$edsl_env" >/dev/null 2>&1; then break; fi
+      # Debian and Ubuntu package venv separately, and leave a partial environment.
+      rm -rf "$edsl_env"
     fi
+  done
+  if [[ ! -x "$edsl_env/bin/python" ]]; then
+    # Unmanaged: no shell profile changes and nothing added to the user's PATH.
+    printf 'EDSL needs Python 3.10-3.13 with venv. Downloading a private copy...\n'
+    curl -fsSL https://astral.sh/uv/install.sh | UV_UNMANAGED_INSTALL="$private_uv" sh
+    export PATH="$private_uv:$PATH"
   fi
-  if [[ -n "$system_python" ]]; then
-    "$system_python" -m venv "$edsl_env"
-  else
-    uv venv --python 3.12 "$edsl_env"
-  fi
+fi
+if [[ ! -x "$edsl_env/bin/python" ]]; then
+  uv venv --python 3.12 "$edsl_env"
 fi
 export VIRTUAL_ENV="$edsl_env"
 export PATH="$edsl_env/bin:$PATH"
