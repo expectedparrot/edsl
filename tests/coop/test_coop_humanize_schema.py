@@ -836,7 +836,7 @@ class TestValidateHumanizeSchemaNumerical:
         assert f"{format_type.capitalize()} minimum must be less" in str(exc_info.value)
 
 
-def _validate_stars(options, reverse=False, **labels):
+def _validate_stars(options, reverse=False, shuffle=False, **labels):
     survey = Survey(
         [
             QuestionLinearScale(
@@ -845,7 +845,8 @@ def _validate_stars(options, reverse=False, **labels):
                 question_options=options,
                 **labels,
             )
-        ]
+        ],
+        questions_to_randomize=["visit"] if shuffle else [],
     )
     if reverse:
         survey = survey.randomize_scale_direction("visit")
@@ -878,6 +879,11 @@ def test_stars_refuse_other_scales(options):
 def test_stars_refuse_a_reversed_scale():
     with pytest.raises(HumanizeSchemaValidationError, match="scale direction"):
         _validate_stars([1, 2, 3], reverse=True)
+
+
+def test_stars_refuse_shuffled_options():
+    with pytest.raises(HumanizeSchemaValidationError, match="shuffles its options"):
+        _validate_stars([1, 2, 3], shuffle=True)
 
 
 def test_stars_are_only_for_linear_scales():
