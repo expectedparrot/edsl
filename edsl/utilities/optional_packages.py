@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 from pathlib import Path
 import shlex
 import shutil
@@ -13,12 +14,13 @@ def install_command(*arguments: str) -> str:
     """Return a command that installs into the Python running this code.
 
     The agent installer creates environments without pip, and may keep a
-    private copy of uv beside them.
+    private copy of uv that is not on PATH (see harnesses/install.sh).
     """
     if importlib.util.find_spec("pip") is not None:
         command = [sys.executable, "-m", "pip", "install", *arguments]
     else:
-        private_uv = Path(sys.prefix).parent / "uv" / "uv"
+        data_home = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share"
+        private_uv = Path(data_home) / "edsl" / "uv" / "uv"
         uv = "uv"
         if shutil.which("uv") is None and private_uv.is_file():
             uv = str(private_uv)

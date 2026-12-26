@@ -16,14 +16,20 @@ def test_command_uses_the_running_python(monkeypatch):
         sys.executable, "-m", "pip", "install", "edsl[paper]"]
 
 
-@pytest.mark.parametrize("private", [True, False])
-def test_command_uses_uv_when_pip_is_missing(tmp_path, monkeypatch, private):
+@pytest.mark.parametrize("private, data_home", [(True, None), (True, "data"), (False, None)])
+def test_command_uses_uv_when_pip_is_missing(tmp_path, monkeypatch, private, data_home):
+    """Includes project environments, which are not beside the private uv."""
     monkeypatch.setattr(importlib.util, "find_spec", lambda _name: None)
     monkeypatch.setattr(shutil, "which", lambda _name: None)
-    monkeypatch.setattr(sys, "prefix", str(tmp_path / "harness-venv"))
-    uv = tmp_path / "uv" / "uv"
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    if data_home:
+        monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / data_home))
+    else:
+        monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    uv = tmp_path / (data_home or ".local/share") / "edsl/uv/uv"
     if private:
-        uv.parent.mkdir()
+        uv.parent.mkdir(parents=True)
         uv.touch()
     assert shlex.split(optional_packages.install_command("edsl[paper]")) == [
         str(uv) if private else "uv", "pip", "install", "--python", sys.executable, "edsl[paper]"]
