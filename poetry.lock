@@ -1672,7 +1672,7 @@ description = "Lightweight in-process concurrent programming"
 optional = true
 python-versions = ">=3.10"
 groups = ["main"]
-markers = "(extra == \"inference\" or extra == \"full\" or extra == \"runner\" or extra == \"screenshots\") and (platform_machine == \"aarch64\" or platform_machine == \"ppc64le\" or platform_machine == \"x86_64\" or platform_machine == \"amd64\" or platform_machine == \"AMD64\" or platform_machine == \"win32\" or platform_machine == \"WIN32\" or extra == \"full\" or extra == \"screenshots\")"
+markers = "(extra == \"inference\" or extra == \"full\" or extra == \"runner\" or extra == \"agent\" or extra == \"screenshots\") and (platform_machine == \"aarch64\" or platform_machine == \"ppc64le\" or platform_machine == \"x86_64\" or platform_machine == \"amd64\" or platform_machine == \"AMD64\" or platform_machine == \"win32\" or platform_machine == \"WIN32\" or extra == \"agent\" or extra == \"full\" or extra == \"screenshots\")"
 files = [
     {file = "greenlet-3.3.0-cp310-cp310-macosx_11_0_universal2.whl", hash = "sha256:6f8496d434d5cb2dce025773ba5597f71f5410ae499d5dd9533e0653258cdb3d"},
     {file = "greenlet-3.3.0-cp310-cp310-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:b96dc7eef78fd404e022e165ec55327f935b9b52ff355b067eb4a0267fc1cffb"},
@@ -3981,7 +3981,7 @@ description = "A high-level API to automate web browsers"
 optional = true
 python-versions = ">=3.9"
 groups = ["main"]
-markers = "extra == \"full\" or extra == \"screenshots\""
+markers = "extra == \"agent\" or extra == \"full\" or extra == \"screenshots\""
 files = [
     {file = "playwright-1.56.0-py3-none-macosx_10_13_x86_64.whl", hash = "sha256:b33eb89c516cbc6723f2e3523bada4a4eb0984a9c411325c02d7016a5d625e9c"},
     {file = "playwright-1.56.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:b228b3395212b9472a4ee5f1afe40d376eef9568eb039fcb3e563de8f4f4657b"},
@@ -4534,7 +4534,7 @@ description = "A rough port of Node.js's EventEmitter to Python with a few trick
 optional = true
 python-versions = ">=3.8"
 groups = ["main"]
-markers = "extra == \"full\" or extra == \"screenshots\""
+markers = "extra == \"agent\" or extra == \"full\" or extra == \"screenshots\""
 files = [
     {file = "pyee-13.0.0-py3-none-any.whl", hash = "sha256:48195a3cddb3b1515ce0695ed76036b5ccc2ef3a9f963ff9f77aec0139845498"},
     {file = "pyee-13.0.0.tar.gz", hash = "sha256:b391e3c5a434d1f5118a25615001dbc8f669cf410ab67d04c4d4e07c55481c37"},
@@ -7032,7 +7032,7 @@ files = [
 ]
 
 [extras]
-agent = ["altair", "fastapi", "opencv-python-headless", "openpyxl", "pandas", "pydot", "pypdf2", "pypdfium2", "python-docx", "python-pptx", "qrcode", "reportlab", "seaborn", "uvicorn", "zxing-cpp"]
+agent = ["altair", "fastapi", "opencv-python-headless", "openpyxl", "pandas", "playwright", "pydot", "pypdf2", "pypdfium2", "python-docx", "python-pptx", "qrcode", "reportlab", "seaborn", "uvicorn", "zxing-cpp"]
 agent-building = ["seaborn", "sentence-transformers"]
 file-formats = ["openpyxl", "pandas", "pypdf2", "python-docx", "python-pptx"]
 full = ["altair", "anthropic", "azure-ai-inference", "black", "boto3", "fastapi", "google-genai", "groq", "mistralai", "nbclient", "nbformat", "openai", "openpyxl", "pandas", "playwright", "psutil", "pydot", "pypdf2", "python-docx", "python-pptx", "qrcode", "seaborn", "sqlalchemy", "termplotlib", "uvicorn"]
@@ -7050,4 +7050,4 @@ viz = ["altair", "nbclient", "nbformat", "pydot", "termplotlib"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.10,<3.14"
-content-hash = "0db1785dc284b28b5fd0ed9849c7a6917da70e5154e628d23e1c936428bb3c81"
+content-hash = "fdde852ce0968291c37af91d106575097cfaebc976cff1ace373bad70b957bee"

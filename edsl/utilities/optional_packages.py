@@ -28,10 +28,19 @@ def install_command(*arguments: str) -> str:
     return shlex.join(command)
 
 
+def browser_command() -> str:
+    """Return a command that downloads the browser Playwright drives.
+
+    EDSL runs the browser without a window, so the smaller headless build is enough.
+    """
+    return shlex.join(
+        [sys.executable, "-m", "playwright", "install", "--only-shell", "chromium"]
+    )
+
+
 def playwright_command() -> str:
-    """Return a command that installs Playwright and the browser it drives."""
-    browser = shlex.join([sys.executable, "-m", "playwright", "install", "chromium"])
-    return f"{install_command('edsl[screenshots]')} && {browser}"
+    """Return a command that installs Playwright and its browser."""
+    return f"{install_command('edsl[screenshots]')} && {browser_command()}"
 
 
 def missing_package(purpose: str, requirement: str, exc: ImportError) -> ImportError:

@@ -167,7 +167,7 @@ exit 1
     assert ignored is not tracked
 
 
-def _finished_install(tmp_path, extra_path=(), status=None, uv="exit 0", agent_dir=None):
+def _finished_install(tmp_path, extra_path=(), status=None, uv="exit 0", agent_dir=None, browser="exit 1"):
     """Run a user install of Codex in which every external step is a stand-in."""
     script = Path(__file__).resolve().parents[1] / "harnesses/install.sh"
     home = tmp_path / "home"
@@ -176,7 +176,10 @@ def _finished_install(tmp_path, extra_path=(), status=None, uv="exit 0", agent_d
     _executable(binaries / "curl", "#!/bin/sh\nexit 0\n")
     _executable(binaries / "uv", f"#!/bin/sh\necho uv details\n{uv}\n")
     environment = home / ".local/share/edsl/harness-venv/bin"
-    _executable(environment / "python", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    _executable(environment / "python", f"""#!/bin/sh
+case "$*" in *playwright*) {browser} ;; esac
+exec "{sys.executable}" "$@"
+""")
     status = json.dumps(status or {"status": "ok", "data": {"authenticated": True, "username": "maya"}})
     skills = json.dumps({"status": "ok", "data": {"removed_links": {
         "/skills/a": "/old/edsl/skills/a", "/skills/b": "/old/edsl/skills/b"}}})
@@ -224,6 +227,19 @@ def test_install_gives_a_start_command_that_finds_this_ep(tmp_path):
     assert found == [str(home / ".local/share/edsl/harness-venv/bin/ep"), str(tmp_path / "bin/codex")]
     assert f"finds another ep first:\n  {other / 'ep'}\n" in result.stdout
     assert f"put {home / '.local/bin'} first on your PATH" in result.stdout
+
+
+@pytest.mark.parametrize("works", [True, False])
+def test_install_continues_without_a_browser(tmp_path, works):
+    ran = tmp_path / "browser-args"
+    result, home = _finished_install(
+        tmp_path, browser=f'[ "$1" = -c ] && exit 0; echo "$*" > "{ran}"; exit {0 if works else 1}')
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert ran.read_text() == "-m playwright install --only-shell chromium\n"
+    assert ("Could not download it." in result.stdout) is not works
+    retry = f"{home}/.local/share/edsl/harness-venv/bin/python -m playwright install --only-shell chromium"
+    assert (retry in result.stdout) is not works
+    assert "Expected Parrot is ready in Codex" in result.stdout
 
 
 def test_failed_step_shows_its_output(tmp_path):

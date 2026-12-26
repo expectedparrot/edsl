@@ -79,7 +79,9 @@ def run_check(
         try:
             browser = p.chromium.launch(channel=channel) if channel else p.chromium.launch()
         except Exception as exc:
-            raise CheckUnavailable(f"Couldn't start Chromium ({exc}). Run: playwright install chromium") from exc
+            from edsl.utilities.optional_packages import browser_command
+
+            raise CheckUnavailable(f"Couldn't start Chromium ({exc}). Run: {browser_command()}") from exc
         people = []
         for index in range(respondents):
             context = browser.new_context(viewport={"width": 1280, "height": 900})

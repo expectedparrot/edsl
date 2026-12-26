@@ -48,4 +48,4 @@ def test_playwright_command_also_installs_a_browser(monkeypatch):
     monkeypatch.setattr(importlib.util, "find_spec", lambda _name: object())
     package, browser = optional_packages.playwright_command().split(" && ")
     assert shlex.split(package)[-1] == "edsl[screenshots]"
-    assert shlex.split(browser) == [sys.executable, "-m", "playwright", "install", "chromium"]
+    assert shlex.split(browser) == [sys.executable, "-m", "playwright", "install", "--only-shell", "chromium"]

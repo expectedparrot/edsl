@@ -249,6 +249,15 @@ else
   quietly "$edsl_label" "$edsl_env/bin/python" -m pip install --upgrade "${edsl_packages[@]}"
 fi
 
+# Playwright needs a browser of its own. The rest of the setup works without it.
+if "$edsl_env/bin/python" -c 'import playwright' >/dev/null 2>&1; then
+  printf '  Downloading a small browser for screenshots and survey checks...\n'
+  if ! "$edsl_env/bin/python" -m playwright install --only-shell chromium >"$step_log" 2>&1 </dev/null; then
+    printf '  Could not download it. Everything else will still work. To try again later, run:\n'
+    printf '    %q -m playwright install --only-shell chromium\n' "$edsl_env/bin/python"
+  fi
+fi
+
 # The console script imports the installed package even inside another EDSL checkout.
 edsl_cli="$edsl_env/bin/ep"
 printf '  Checking your Expected Parrot sign-in...\n'
