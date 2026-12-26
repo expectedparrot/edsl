@@ -112,7 +112,9 @@ supported Python, the installer downloads a private copy of `uv` to
 added with `edsl[inference]` in that same environment when needed for direct
 provider calls. The installer runs `ep auth status` and, if
 `data.authenticated` is false, starts `ep auth login`. Complete the Expected
-Parrot sign-in in your browser. For an existing installation, run
+Parrot sign-in in your browser. The key is saved for your user account, so it
+works in every directory. A key in a project's `.env` or in
+`EXPECTED_PARROT_API_KEY` takes precedence. For an existing installation, run
 `ep auth status`, use `ep auth login` if needed, and check the status again
 before reporting that cloud access is ready. Never print API keys. This is
 separate from model-provider credentials: direct inference with a provider

@@ -22,15 +22,35 @@ def register(app: click.Group, auth: click.Group) -> None:
 
     @auth.command("login")
     @click.option("--api_key", default=None, help="Provide API key directly.")
-    def auth_login(api_key):
-        """Store an API key for Expected Parrot / Coop access."""
+    @click.option("--project", is_flag=True, help="Save to .env in the current directory instead of your user account.")
+    def auth_login(api_key, project):
+        """Sign in to Expected Parrot and save the API key.
+
+        The key is saved for your user account and works in every directory.
+        If the project's .env already has a key, that key is replaced instead.
+        """
         from edsl.coop.ep_key_handling import ExpectedParrotKeyHandler
 
         handler = ExpectedParrotKeyHandler()
 
+        def store(key):
+            shell_key = handler.get_key_source() == ("environment", None)
+            try:
+                saved_to = handler.store_ep_api_key(key, project=project)
+            except OSError as exc:
+                error("KEY_NOT_SAVED", f"Could not save the API key: {exc}",
+                      suggestion="Use --project to save it in this directory's .env.",
+                      exit_code=EXIT_AUTH)
+            warnings = []
+            if shell_key and handler.get_key_source()[0] == "stored":
+                warnings.append(
+                    "Your shell sets EXPECTED_PARROT_API_KEY, which overrides the saved key. "
+                    "Remove it from your shell to use the key you just saved."
+                )
+            output({"message": "API key stored successfully", "path": saved_to}, warnings=warnings)
+
         if api_key:
-            handler.store_ep_api_key(api_key)
-            output({"message": "API key stored successfully"})
+            store(api_key)
         else:
             # Browser-based flow
             import secrets
@@ -51,8 +71,7 @@ def register(app: click.Group, auth: click.Group) -> None:
                 coop_client = Coop()
                 api_key_result = coop_client._poll_for_api_key(edsl_auth_token)
                 if api_key_result:
-                    handler.store_ep_api_key(api_key_result)
-                    output({"message": "API key stored successfully"})
+                    store(api_key_result)
                 else:
                     error("AUTH_TIMEOUT", "Timed out waiting for login.",
                            suggestion="Try again or use --api_key to provide a key directly.",
@@ -63,19 +82,41 @@ def register(app: click.Group, auth: click.Group) -> None:
                        exit_code=EXIT_AUTH)
 
 
+    @auth.command("logout")
+    def auth_logout():
+        """Forget the API key saved for your user account.
+
+        Keys in .env files and the environment are left alone.
+        """
+        from edsl.config import CONFIG, account_key
+        from edsl.coop.ep_key_handling import ExpectedParrotKeyHandler
+
+        removed = account_key.delete(CONFIG.EXPECTED_PARROT_URL)
+        source, key_path = ExpectedParrotKeyHandler().get_key_source()
+        warnings = []
+        if source != "none":
+            where = key_path or "your shell's EXPECTED_PARROT_API_KEY"
+            warnings.append(f"A key is still configured in {where}.")
+        output({"removed": removed}, warnings=warnings)
+
+
     @auth.command("status")
     def auth_status():
         """Check whether an Expected Parrot key is configured and accepted.
 
         key_status is valid, rejected, missing, or unchecked. Unchecked means
         a key is configured but the server could not confirm it.
+        api_key_source is stored for a key saved by signing in, and
+        api_key_path names the file the key came from, if any.
         """
-        import os
+        from edsl.coop.ep_key_handling import ExpectedParrotKeyHandler
 
-        has_key = bool(os.environ.get("EXPECTED_PARROT_API_KEY", ""))
+        source, key_path = ExpectedParrotKeyHandler().get_key_source()
+        has_key = source != "none"
         data = {
             "authenticated": has_key,
-            "api_key_source": "environment" if has_key else "none",
+            "api_key_source": source,
+            "api_key_path": key_path,
             "key_status": "unchecked" if has_key else "missing",
         }
 
