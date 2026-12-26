@@ -23,7 +23,7 @@ body { margin: 0; background: #f6f7f9; color: #1f2933; }
 #facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 12px 0; }
 #facts dt { color: #616e7c; }
 #facts dd { margin: 0; font-family: ui-monospace, monospace; word-break: break-all; }
-#problems { background: #fff4e5; color: #8a4b00; border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 12px; }
+#problems, #not-shown { background: #fff4e5; color: #8a4b00; border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: 12px; }
 #dev details { margin: 8px 0; }
 #dev summary { cursor: pointer; font-weight: 600; }
 #dev pre, #event-log { font-family: ui-monospace, monospace; font-size: 11.5px; background: #f5f7fa; border-radius: 6px; padding: 8px; max-height: 260px; overflow: auto; margin: 6px 0 0; }

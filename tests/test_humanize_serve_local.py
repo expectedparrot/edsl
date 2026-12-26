@@ -10,7 +10,7 @@ import urllib.request
 import pytest
 from click.testing import CliRunner
 
-from edsl import QuestionCompute, QuestionFreeText, QuestionMultipleChoice, QuestionNumerical, Survey
+from edsl import QuestionCompute, QuestionFreeText, QuestionMatrix, QuestionMultipleChoice, QuestionNumerical, Survey
 from edsl.humanize_local.session import MAX_PAYLOAD_CHARS, LocalHumanizeRun, LocalRunError
 from edsl.sharedstate import (
     Command,
@@ -474,6 +474,67 @@ def test_cli_state_option_reads_a_package_at_a_ref(tmp_path):
     assert "another definition" in json.loads(result.output)["error"]["message"]
     result = runner.invoke(app, base + ["--state", str(tmp_path / "missing.ep")])
     assert json.loads(result.output)["error"]["code"] == "FILE_NOT_FOUND"
+
+
+# ---- settings the pinned renderer can't show -------------------------------------------
+
+
+def layout_survey():
+    ends = {"speed": {"1": "Slow", "3": "Fast"}}
+    matrix = {"question_text": "Rate it.", "question_items": ["speed"], "question_options": ["1", "2", "3"]}
+    return Survey([
+        QuestionMatrix(question_name="scale", cell_labels=ends, **matrix),
+        QuestionMatrix(question_name="cards", item_labels={"speed": "Speed"}, **matrix),
+        QuestionMatrix(question_name="grid", **matrix),
+        QuestionNumerical(question_name="age", question_text="Age?", min_value=0, max_value=100),
+        QuestionMultipleChoice(question_name="color", question_text="Color?", question_options=["Red", "Blue"]),
+        QuestionFreeText(question_name="why", question_text="Why?"),
+    ])
+
+
+LAYOUT_SCHEMA = {"questions": {
+    "scale": {"format": {"type": "bipolar"}},
+    "cards": {"format": {"type": "drag_and_drop", "one_by_one": True}},
+    "grid": {"format": {"type": "table"}},
+    "age": {"format": {"type": "slider", "min": 0, "max": 100, "step": 1}},
+    "color": {"format": {"type": "dropdown"}},
+    "why": {"optional": True},
+}}
+
+
+def test_says_which_settings_the_page_cannot_show(tmp_path):
+    run = LocalHumanizeRun(layout_survey(), LAYOUT_SCHEMA, output_dir=tmp_path)
+    notes = run.not_shown()
+    assert [note.split(":")[0] for note in notes] == ["scale", "cards", "age", "color"]
+    assert "the 'bipolar' format (the page shows 'table'), cell_labels." in notes[0]
+    assert "the 'drag_and_drop' format (the page shows 'table'), item_labels." in notes[1]
+    assert "the 'slider' format (the page shows 'input')." in notes[2]
+    assert "the 'dropdown' format (the page shows 'radio')." in notes[3]
+    # Each page carries its own note, and follows an edited schema.
+    page = run.start()
+    assert page["not_shown"] == notes[:1]
+    run.reload_schema({})
+    assert "bipolar" not in run.page(page["response_uuid"])["not_shown"][0]
+
+
+def test_cli_warns_about_settings_the_page_cannot_show(tmp_path, monkeypatch):
+    from edsl.__main__ import app
+    from edsl.humanize_local import server
+
+    class Stopped:
+        url = "http://127.0.0.1/"
+
+        def shutdown(self):
+            pass
+
+    monkeypatch.setattr(server, "serve", lambda *args, **options: Stopped())
+    monkeypatch.setattr(time, "sleep", lambda seconds: (_ for _ in ()).throw(KeyboardInterrupt))
+    survey_path, schema_path = tmp_path / "survey.json", tmp_path / "humanize.json"
+    survey_path.write_text(json.dumps(layout_survey().to_dict()))
+    schema_path.write_text(json.dumps(LAYOUT_SCHEMA))
+    base = ["humanize", "serve-local", str(survey_path), "--schema", str(schema_path), "--no-browser"]
+    started, _ = json.JSONDecoder().raw_decode(CliRunner().invoke(app, base).output)
+    assert len(started["warnings"]) == 4 and "'bipolar'" in started["warnings"][0]
 
 
 # ---- watching files, resuming, drawer --------------------------------------------------

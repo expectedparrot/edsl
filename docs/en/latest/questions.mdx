@@ -212,13 +212,13 @@ Give every row or column a label. Column labels cannot be blank. Labels can repe
 | | `option_labels` | `column_labels` |
 | --- | --- | --- |
 | Column heading | The option with the label beside it, such as `5` and "Excellent" | The label in place of the option |
-| Columns to label | Any of them | All of them |
-| Options | Text or numbers | Text only |
+| Columns to label | The first and last, and any between | All of them |
+| Options | Numbers only | Text only |
 | Use it for | Anchoring points on a numeric scale | Showing wording that differs from the saved answer, such as a translation |
 
 If the wording itself can be the saved answer, use it in `question_options` and leave out both settings.
 
-Use `cell_labels` when each row needs its own wording. Name each cell by its row key and then its column key. Use an empty string to leave a cell without text:
+Use `cell_labels` when each row needs its own wording. Name each cell by its row key and then its column key. List every row; a column you leave out of a row has no text:
 
 ```python
 q = QuestionMatrix(

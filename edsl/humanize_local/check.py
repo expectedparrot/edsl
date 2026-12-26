@@ -3,7 +3,8 @@
 Opens the local survey in headless Chromium as one or more respondents, visits
 every page they reach, and reports what a person would otherwise have to watch
 for: hook errors, code the page blocks, ep.log problems, console errors, and
-hooks that logged nothing. Each page is screenshotted.
+hooks that logged nothing. Each page is screenshotted. Settings the local page can't
+show are warnings.
 
 Respondents advance in turns, one page each, so they read shared state the
 others have written, as concurrent respondents would. Answers are EDSL's
@@ -70,7 +71,7 @@ def run_check(
     shots = Path(screenshots) if screenshots else run.output_dir / "check"
     shots.mkdir(parents=True, exist_ok=True)
     pages_report: list[dict] = []
-    warnings: list[str] = []
+    warnings: list[str] = run.not_shown()
 
     with sync_playwright() as p:
         try:

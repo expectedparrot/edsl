@@ -979,7 +979,7 @@ def register(humanize: click.Group) -> None:
                 server.shutdown()
             report["output_dir"] = str(folder)
             (folder / "compare.json").write_text(json.dumps(report, indent=2))
-            output(report, warnings=report.pop("notes"))
+            output(report, warnings=run.not_shown() + report.pop("notes"))
             if not report["same"]:
                 sys.exit(EXIT_VALIDATION)
             return
@@ -1026,7 +1026,8 @@ def register(humanize: click.Group) -> None:
                   suggestion="The first run downloads Expected Parrot's respondent renderer; connect once, then it's cached.",
                   exit_code=EXIT_ERROR)
         output({"url": server.url, **run.describe(),
-                "stop": "Press Ctrl-C to stop; completed responses are then saved to results.ep."})
+                "stop": "Press Ctrl-C to stop; completed responses are then saved to results.ep."},
+               warnings=run.not_shown())
         sys.stdout.flush()  # the command keeps running; callers read the URL now
         import signal
 
