@@ -30,7 +30,7 @@ Common tasks map directly to a skill:
 | Summarize or export saved responses | `edsl-results` |
 | Count fieldworker backups or recover their interviews | `ep surveys offline-inventory BACKUP.json`, then `edsl-offline-surveys` |
 
-For saved responses, generate every report from the source files with `ep results sql` or a script. Never put observed rows or computed totals into the script as literals.
+For saved responses, generate every report from the source files with `ep results sql` or a script. Never put observed rows or computed totals into the script as literals. Pandas may not be installed, so in Python read answers with `Results.load("results.ep").select("answer.*").to_dicts()`, not `to_pandas()`.
 
 Match the method to the requested deliverable. For a simple descriptive report, counts, a brief summary of a few responses, an export, or a question rename, go directly to the relevant command. Add qualitative coding or a model panel only when the user asks for it or the analysis requires it. A discovery suggestion does not expand the task.
 

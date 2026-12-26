@@ -50,7 +50,15 @@ def error(
     exit_code: int = EXIT_ERROR,
     details: Optional[list] = None,
 ) -> None:
-    """Write an error envelope to stdout and exit."""
+    """Write an error envelope to stdout and exit.
+
+    When called while handling an EDSL exception, ``message`` keeps what went
+    wrong and drops the exception class's general help, which lists causes that
+    may not apply.
+    """
+    summary = getattr(sys.exc_info()[1], "summary", None)
+    if isinstance(summary, str) and summary:
+        message = str(message).replace(str(sys.exc_info()[1]), summary)
     err = {"code": code, "message": message}
     if suggestion:
         err["suggestion"] = suggestion

@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import os
+import signal
 import time
 import urllib.error
 import urllib.request
@@ -474,6 +475,36 @@ def test_cli_state_option_reads_a_package_at_a_ref(tmp_path):
     assert "another definition" in json.loads(result.output)["error"]["message"]
     result = runner.invoke(app, base + ["--state", str(tmp_path / "missing.ep")])
     assert json.loads(result.output)["error"]["code"] == "FILE_NOT_FOUND"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX signals")
+def test_background_server_stops_on_interrupt(tmp_path, monkeypatch):
+    """A script's background job inherits an ignored SIGINT."""
+    from types import SimpleNamespace
+
+    from edsl.__main__ import app
+
+    survey_path = tmp_path / "survey.json"
+    survey_path.write_text(json.dumps(Survey([QuestionFreeText(question_name="q", question_text="Q?")]).to_dict()))
+    stopped = []
+    monkeypatch.setattr("edsl.humanize_local.server.serve", lambda *_args, **_kwargs: SimpleNamespace(
+        url="http://127.0.0.1/", shutdown=lambda: stopped.append(True)))
+
+    def interrupt(_seconds):
+        os.kill(os.getpid(), signal.SIGINT)
+        raise AssertionError("SIGINT was ignored")
+
+    monkeypatch.setattr(time, "sleep", interrupt)
+    previous = {s: signal.getsignal(s) for s in (signal.SIGINT, signal.SIGTERM)}
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        result = CliRunner().invoke(app, ["humanize", "serve-local", str(survey_path), "--no-browser",
+                                          "--output", str(tmp_path / "out")])
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+    assert result.exception is None, result.output
+    assert stopped and '"stopped": true' in result.output
 
 
 # ---- settings the pinned renderer can't show -------------------------------------------

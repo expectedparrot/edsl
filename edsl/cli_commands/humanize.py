@@ -410,8 +410,8 @@ def register(humanize: click.Group) -> None:
             output(
                 {
                     "object_type": type(filters).__name__,
-                    "filter_count": len(filters) if hasattr(filters, "__len__") else None,
-                    "filters": jsonable(filters.to_list() if hasattr(filters, "to_list") else filters),
+                    "filter_count": len(filters),
+                    "filters": [jsonable(f.to_dict(add_edsl_version=False)) for f in filters],
                 }
             )
         except SystemExit:
@@ -1035,6 +1035,8 @@ def register(humanize: click.Group) -> None:
             raise KeyboardInterrupt
 
         signal.signal(signal.SIGTERM, _stop)  # stop the same way as Ctrl-C
+        # A script's background job starts with Ctrl-C ignored.
+        signal.signal(signal.SIGINT, _stop)
         try:
             while True:
                 time.sleep(3600)

@@ -7453,6 +7453,8 @@ class TestHumanizeCli:
 
     def test_humanize_prolific_commands(self, tmp_path, monkeypatch):
         from edsl.results import Results
+        from edsl.coop.coop_prolific_filters import CoopProlificFilters
+        from edsl.scenarios import Scenario
         import edsl.coop
 
         config_path = tmp_path / "prolific.json"
@@ -7472,16 +7474,15 @@ class TestHumanizeCli:
             encoding="utf-8",
         )
 
-        class FakeFilters:
-            def __len__(self):
-                return 1
-
-            def to_list(self):
-                return [{"filter_id": "age", "type": "range"}]
+        filters = CoopProlificFilters([
+            Scenario({"filter_id": "age", "type": "range", "select_filter_options": None}),
+            Scenario({"filter_id": "country", "type": "select",
+                      "select_filter_options": {"1": "United States"}}),
+        ])
 
         class FakeCoop:
             def list_prolific_filters(self):
-                return FakeFilters()
+                return filters
 
             def calculate_prolific_study_cost(
                 self, participant_payment_cents, num_participants, estimated_completion_time_minutes
@@ -7571,7 +7572,7 @@ class TestHumanizeCli:
 
         assert outputs[5]["participant_limit"] == 100
         assert outputs[5]["key_source"] == "ep"
-        assert outputs[0]["filter_count"] == 1
+        assert outputs[0]["filter_count"] == 2
         assert outputs[1]["cost_cents"] == 240
         assert outputs[2]["study_id"] == "study-id"
         assert outputs[3]["status"] == "ACTIVE"
@@ -10714,3 +10715,18 @@ def test_coop_login_respects_instance_and_context_settings(monkeypatch, interact
     with noninteractive_requests() if use_context else nullcontext():
         with pytest.raises(CoopServerResponseError, match="API key"):
             client._resolve_server_response(response)
+
+
+def test_cli_errors_leave_out_general_exception_help(monkeypatch):
+    import edsl.coop
+    from edsl.coop.exceptions import CoopServerResponseError
+
+    class FakeCoop:
+        def list_prolific_filters(self):
+            raise CoopServerResponseError("Invalid schema:\nsurvey.navigation is not allowed", status_code=422)
+
+    monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+    result = CliRunner().invoke(cli_module.app, ["humanize", "prolific", "filters"])
+    assert json.loads(result.output)["error"]["message"] == "Invalid schema:\nsurvey.navigation is not allowed"
+    # Python users still see the help.
+    assert "To fix this error" in str(CoopServerResponseError("Invalid schema"))
