@@ -18,7 +18,7 @@ The initial cards support static free-text, multiple-choice and checkbox questio
 
 ## Diagnose cloud access
 
-`data.authenticated` from `ep auth status` can mean only that a key is configured. It does not prove that the server accepted the key or is reachable. If no key is configured, run `ep auth login` when network access is available, complete its browser flow, then check again. A key supplied through the environment does not require a local `.env` file. Never print or copy API keys into prompts.
+`data.key_status` from `ep auth status` is `valid`, `rejected`, `missing`, or `unchecked`. `unchecked` means that a key is configured but the server could not confirm it, for example without network access; `data.authenticated` is still true then. If the key is missing or rejected, run `ep auth login` when network access is available, complete its browser flow, then check again. Sign-in saves the key for the user account, so it works in every directory. A key in the project's `.env`, then one in the environment, takes precedence; `data.api_key_path` names the file in use. `ep auth login --project` saves to `.env` instead. Never print or copy API keys into prompts.
 
 When a cloud command fails, run `ep check --timeout 10` in the same execution environment. Inspect its reported configuration source and `checks.reachable` and `checks.authenticated` (in `error.details` on failure). Confirm the check uses the same configuration as the failed command.
 
