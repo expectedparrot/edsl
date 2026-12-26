@@ -135,6 +135,12 @@ class MCSubclassFormatSchema(HumanizeSchemaBase):
     type: Literal["radio", "dropdown"] = "radio"
 
 
+class LinearScaleFormatSchema(HumanizeSchemaBase):
+    """Display format for linear scales: radio list, dropdown or a row of stars."""
+
+    type: Literal["radio", "dropdown", "stars"] = "radio"
+
+
 class PercentBarLabel(HumanizeSchemaBase):
     """The share of the survey completed, e.g. "33%"."""
 
@@ -1259,7 +1265,7 @@ class LinearScaleHumanizeSchema(OptionalQuestionHumanizeSchema):
 
     paper: Optional[PaperScaleSettings] = None
     time_limit: Optional[TimeLimit] = None
-    format: MCSubclassFormatSchema = Field(default_factory=MCSubclassFormatSchema)
+    format: LinearScaleFormatSchema = Field(default_factory=LinearScaleFormatSchema)
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
@@ -1432,28 +1438,48 @@ class NumericalFormatInputSchema(HumanizeSchemaBase):
     type: Literal["input"] = "input"
 
 
-class NumericalFormatSliderSchema(HumanizeSchemaBase):
-    """Display as a slider with min, max, and step."""
+class NumericalScaleFormatSchema(HumanizeSchemaBase):
+    """What the formats that pick a number from a scale share."""
 
-    type: Literal["slider"] = "slider"
     min: float = 0.0
     max: float = 100.0
     step: float = 1.0
 
     @model_validator(mode="after")
-    def check_slider_bounds(self) -> "NumericalFormatSliderSchema":
+    def check_scale_bounds(self) -> "NumericalScaleFormatSchema":
+        name = self.type.capitalize()
         if self.min >= self.max:
-            raise ValueError("Slider minimum must be less than maximum.")
+            raise ValueError(f"{name} minimum must be less than maximum.")
         if self.step <= 0:
-            raise ValueError("Slider step must be positive.")
+            raise ValueError(f"{name} step must be positive.")
         if self.step > (self.max - self.min):
-            raise ValueError("Slider step must not exceed (max - min).")
+            raise ValueError(f"{name} step must not exceed (max - min).")
         return self
+
+
+class NumericalFormatSliderSchema(NumericalScaleFormatSchema):
+    """Display as a slider."""
+
+    type: Literal["slider"] = "slider"
+
+
+class NumericalFormatThermometerSchema(NumericalScaleFormatSchema):
+    """Display as a thermometer that fills up to the answer."""
+
+    type: Literal["thermometer"] = "thermometer"
+
+
+class NumericalFormatGaugeSchema(NumericalScaleFormatSchema):
+    """Display as a half-circle dial with a needle."""
+
+    type: Literal["gauge"] = "gauge"
 
 
 NumericalFormatSchema = Union[
     NumericalFormatInputSchema,
     NumericalFormatSliderSchema,
+    NumericalFormatThermometerSchema,
+    NumericalFormatGaugeSchema,
 ]
 
 
@@ -1742,6 +1768,42 @@ def _validate_preselection_targets(
             )
 
 
+MAX_STARS = 10
+
+
+def _validate_stars_format(
+    question_name: str,
+    question: QuestionBase,
+    question_schema: BaseModel,
+    *,
+    reverses_scale: bool,
+) -> None:
+    """Refuse stars for a scale that a count of stars would misrepresent."""
+    if not isinstance(question_schema, LinearScaleHumanizeSchema):
+        return
+    if question_schema.format.type != "stars":
+        return
+    options = question.question_options
+    # The answer is the number of filled stars, so the options have to count up.
+    if (
+        not isinstance(options, list)
+        or not options
+        or options not in (list(range(len(options))), list(range(1, len(options) + 1)))
+        or not 1 <= options[-1] <= MAX_STARS
+    ):
+        raise HumanizeSchemaValidationError(
+            f"Question {question_name!r} can't be shown as stars. Its options must be "
+            f"whole numbers that count up from 0 or 1 to at most {MAX_STARS}, written "
+            "out in the question. Change question_options or use another format."
+        )
+    if reverses_scale:
+        raise HumanizeSchemaValidationError(
+            f"Question {question_name!r} has its scale direction randomized, which the "
+            "stars format can't show. Remove it from randomize_scale_direction() or use "
+            "another format."
+        )
+
+
 def _validate_matrix_format(
     question_name: str,
     question: QuestionBase,
@@ -2018,7 +2080,7 @@ def describe_humanize_layout(survey: Survey, schema: Dict[str, Any]) -> dict:
     }
 
 
-def _slider_answer_warnings(question, slider: NumericalFormatSliderSchema) -> list[str]:
+def _slider_answer_warnings(question, slider: NumericalScaleFormatSchema) -> list[str]:
     """Report actual selectable values outside static, enforced numerical bounds."""
     from fractions import Fraction
     from math import isfinite
@@ -2026,7 +2088,7 @@ def _slider_answer_warnings(question, slider: NumericalFormatSliderSchema) -> li
     if question.permissive:
         return []
     if not all(isfinite(value) for value in (slider.min, slider.max, slider.step)):
-        return [f"{question.question_name}: specify finite slider endpoints and step."]
+        return [f"{question.question_name}: specify finite {slider.type} endpoints and step."]
     # The browser's range input starts its grid at min. A displayed maximum
     # between grid points is not an answer the respondent can select.
     first, limit, step = (Fraction(str(v)) for v in (slider.min, slider.max, slider.step))
@@ -2044,8 +2106,8 @@ def _slider_answer_warnings(question, slider: NumericalFormatSliderSchema) -> li
         if outside:
             value = int(endpoint) if endpoint.denominator == 1 else float(endpoint)
             messages.append(
-                f"{question.question_name}: the slider offers {value}, outside the "
-                f"question's {side} of {bound}. Adjust the slider {side} or review "
+                f"{question.question_name}: the {slider.type} offers {value}, outside the "
+                f"question's {side} of {bound}. Adjust the {slider.type} {side} or review "
                 "the questionnaire's answer bounds."
             )
     return messages
@@ -2238,9 +2300,16 @@ def validate_humanize_schema(
             validated_entry,
             shuffles_columns=question_name in (survey.questions_to_randomize or []),
         )
+        _validate_stars_format(
+            question_name,
+            q,
+            validated_entry,
+            reverses_scale=question_name
+            in (survey.scale_direction_randomization or {}).get("questions", ()),
+        )
         _validate_attention_check_sampling(question_name, q, validated_entry)
         if warnings is not None and isinstance(validated_entry, NumericalHumanizeSchema):
-            if isinstance(validated_entry.format, NumericalFormatSliderSchema):
+            if isinstance(validated_entry.format, NumericalScaleFormatSchema):
                 warnings.extend(_slider_answer_warnings(q, validated_entry.format))
 
     # Paging by group is a claim about the survey's structure, not about any one

@@ -1104,8 +1104,8 @@ def register(humanize: click.Group) -> None:
     @click.option("--presentation", type=click.Choice(["question", "group"]), help="Display one question or one question group per page.")
     @click.option("--optional", "optional_questions", multiple=True, help="Question to mark optional. Repeat or use 'all'.")
     @click.option("--required", "required_questions", multiple=True, help="Question to mark required. Repeat or use 'all'.")
-    @click.option("--format", "format_specs", multiple=True, help="QUESTION=radio|dropdown|input. Repeat for multiple questions.")
-    @click.option("--slider", "slider_specs", multiple=True, help="QUESTION:MIN:MAX:STEP numerical slider config.")
+    @click.option("--format", "format_specs", multiple=True, help="QUESTION=radio|dropdown|stars|input|thermometer|gauge. Repeat for multiple questions.")
+    @click.option("--slider", "slider_specs", multiple=True, help="QUESTION:MIN:MAX:STEP numerical slider config. With --format thermometer or gauge, sets that format's bounds.")
     @click.option("--comment", "comment_specs", multiple=True, help="QUESTION=LABEL comment field. Repeat for multiple questions.")
     @click.option("--select-exact-answer", "exact_answer_specs", multiple=True, help="QUESTION=ANSWER multiple-choice attention check.")
     @click.option("--interview-mode", "interview_mode_specs", multiple=True, help="QUESTION=text|voice|both.")
@@ -2383,8 +2383,8 @@ def register(humanize: click.Group) -> None:
     @click.option("--validate/--no-validate", "validate_schema", default=True, help="Validate locally when --survey is provided.")
     @click.option("--optional", "optional_questions", multiple=True, help="Question to mark optional. Repeat or use 'all'.")
     @click.option("--required", "required_questions", multiple=True, help="Question to mark required. Repeat or use 'all'.")
-    @click.option("--format", "format_specs", multiple=True, help="QUESTION=radio|dropdown|input. Repeat for multiple questions.")
-    @click.option("--slider", "slider_specs", multiple=True, help="QUESTION:MIN:MAX:STEP numerical slider config.")
+    @click.option("--format", "format_specs", multiple=True, help="QUESTION=radio|dropdown|stars|input|thermometer|gauge. Repeat for multiple questions.")
+    @click.option("--slider", "slider_specs", multiple=True, help="QUESTION:MIN:MAX:STEP numerical slider config. With --format thermometer or gauge, sets that format's bounds.")
     @click.option("--comment", "comment_specs", multiple=True, help="QUESTION=LABEL comment field. Repeat for multiple questions.")
     @click.option("--select-exact-answer", "exact_answer_specs", multiple=True, help="QUESTION=ANSWER multiple-choice attention check.")
     @click.option("--interview-mode", "interview_mode_specs", multiple=True, help="QUESTION=text|voice|both.")
@@ -3807,14 +3807,27 @@ def register(humanize: click.Group) -> None:
             # Only valid on an optional question
             entry.pop("request_response", None)
 
+        rating_formats: dict[str, str] = {}
         for question_name, format_type in _parse_key_value_specs(format_specs, "--format"):
-            if format_type not in {"radio", "dropdown", "input"}:
-                _humanize_usage_error("--format values must be radio, dropdown, or input.")
-            _question_entry(questions, question_name)["format"] = {"type": format_type}
+            rating_formats.pop(question_name, None)
+            if format_type not in {"radio", "dropdown", "stars", "input", "thermometer", "gauge"}:
+                _humanize_usage_error(
+                    "--format values must be radio, dropdown, stars, input, thermometer, or gauge."
+                )
+            entry = _question_entry(questions, question_name)
+            new_format = {"type": format_type}
+            if format_type in {"thermometer", "gauge"}:
+                # These share the slider's bounds, so changing the look keeps them.
+                previous = entry.get("format") or {}
+                new_format.update(
+                    {key: previous[key] for key in ("min", "max", "step") if key in previous}
+                )
+                rating_formats[question_name] = format_type
+            entry["format"] = new_format
 
         for question_name, min_value, max_value, step in _parse_slider_specs(slider_specs):
             _question_entry(questions, question_name)["format"] = {
-                "type": "slider",
+                "type": rating_formats.get(question_name, "slider"),
                 "min": min_value,
                 "max": max_value,
                 "step": step,
