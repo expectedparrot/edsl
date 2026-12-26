@@ -372,14 +372,6 @@ def register(group):
                 raise ValueError(
                     f"Remove {name!r} from the option-randomization policy before replacing it with a question without choices."
                 )
-            if (
-                name in survey.questions_to_randomize
-                and replacement.question_type == "linear_scale"
-                and original.question_type != "linear_scale"
-            ):
-                raise ValueError(
-                    f"Remove {name!r} from the option-randomization policy before replacing it with a linear scale, whose options can't be shuffled."
-                )
             return replace_question(survey, name, replacement)
 
         edit(survey_path, output, apply)
