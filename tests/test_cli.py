@@ -3070,6 +3070,45 @@ class TestAuthStatus:
         assert "authenticated" in data
         assert "api_key_source" in data
         assert data["api_key_source"] in ("environment", "stored", "none")
+        assert data["key_status"] in ("valid", "rejected", "missing", "unchecked")
+
+    @pytest.mark.parametrize("status_code, key_status, authenticated", [
+        (200, "valid", True),
+        (401, "rejected", False),
+        (503, "unchecked", True),
+        (None, "unchecked", True),
+    ])
+    def test_auth_status_reports_server_answer(
+        self, monkeypatch, status_code, key_status, authenticated
+    ):
+        import requests
+        from edsl.coop import Coop
+
+        def respond(self, **_kwargs):
+            if status_code is None:
+                raise requests.ConnectionError("offline")
+            response = requests.Response()
+            response.status_code = status_code
+            response._content = json.dumps(
+                {"username": "maya"} if status_code == 200
+                else {"detail": "The API key you provided is invalid."
+                      if status_code == 401 else "Unavailable"}
+            ).encode()
+            return response
+
+        def no_login(*_args, **_kwargs):
+            pytest.fail("auth status must not wait for a browser login")
+
+        monkeypatch.setenv("EXPECTED_PARROT_API_KEY", "ep_test_key")
+        monkeypatch.setattr(Coop, "_send_server_request", respond)
+        monkeypatch.setattr(Coop, "_poll_for_api_key", no_login)
+        result = CliRunner().invoke(cli_module.app, ["auth", "status"])
+
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        assert data["key_status"] == key_status
+        assert data["authenticated"] is authenticated
+        assert data["username"] == ("maya" if status_code == 200 else None)
 
 
 class TestAuthBalance:

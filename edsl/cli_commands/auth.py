@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import sys
 import webbrowser
 
@@ -64,36 +65,39 @@ def register(app: click.Group, auth: click.Group) -> None:
 
     @auth.command("status")
     def auth_status():
-        """Check authentication status."""
+        """Check whether an Expected Parrot key is configured and accepted.
+
+        key_status is valid, rejected, missing, or unchecked. Unchecked means
+        a key is configured but the server could not confirm it.
+        """
         import os
 
-        env_key = os.environ.get("EXPECTED_PARROT_API_KEY", "")
-        has_key = bool(env_key)
-
+        has_key = bool(os.environ.get("EXPECTED_PARROT_API_KEY", ""))
         data = {
             "authenticated": has_key,
             "api_key_source": "environment" if has_key else "none",
+            "key_status": "unchecked" if has_key else "missing",
         }
 
-        # Try to get username if authenticated
         if has_key:
+            from edsl.coop import Coop
+            from edsl.coop.exceptions import CoopServerResponseError
+
+            data["username"] = None
             try:
-                from edsl.coop import Coop
-                # Suppress any stdout from Coop internals
-                import io
-                old_stdout = sys.stdout
-                sys.stdout = io.StringIO()
-                try:
-                    coop_client = Coop()
-                    profile = coop_client.get_profile()
-                finally:
-                    sys.stdout = old_stdout
-                if hasattr(profile, 'get'):
-                    data["username"] = profile.get("username", None)
-                elif hasattr(profile, 'username'):
-                    data["username"] = profile.username
+                # Interactive clients answer a rejected key by waiting for a
+                # browser login, whose link this command would not show.
+                with contextlib.redirect_stdout(io.StringIO()):
+                    profile = Coop(interactive=False).get_profile()
+                data["username"] = profile.get("username")
+                data["key_status"] = "valid"
+            except CoopServerResponseError as exc:
+                if exc.status_code == 401:
+                    data["authenticated"] = False
+                    data["key_status"] = "rejected"
             except Exception:
-                data["username"] = None
+                # Offline work continues with a key that could not be checked.
+                pass
 
         output(data)
 

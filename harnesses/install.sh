@@ -218,7 +218,14 @@ else
       exit 1
     fi
   fi
-  printf 'No Expected Parrot key is configured. Starting browser login...\n'
+  if [[ "$auth_status" == *'"key_status": "rejected"'* ]]; then
+    printf 'Expected Parrot did not accept your saved key. Starting browser login...\n'
+    if [[ -n "${EXPECTED_PARROT_API_KEY:-}" ]]; then
+      printf 'Your shell also sets EXPECTED_PARROT_API_KEY. Remove or update it, or other folders will keep using the old key.\n'
+    fi
+  else
+    printf 'No Expected Parrot key is configured. Starting browser login...\n'
+  fi
   "$edsl_cli" auth login
 fi
 
