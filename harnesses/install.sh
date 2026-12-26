@@ -238,6 +238,24 @@ else
     exit 1
   fi
   if [[ "$auth_status" == *'"key_status": "rejected"'* ]]; then
+    # Login replaces a key that came from a project .env, so keep the new one out of git.
+    env_file=$(printf '%s' "$auth_status" | "$edsl_env/bin/python" -c '
+import json, os, sys
+path = json.load(sys.stdin)["data"].get("api_key_path") or ""
+print(path if os.path.basename(path) == ".env" else "")
+')
+    env_dir=$(dirname "$env_file")
+    if [[ -n "$env_file" ]] && git -C "$env_dir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+      if git -C "$env_dir" ls-files --error-unmatch -- .env >/dev/null 2>&1; then
+        printf 'Expected Parrot did not accept the key in %s, and git tracks that file. Remove EXPECTED_PARROT_API_KEY from it and rerun setup.\n' "$env_file" >&2
+        exit 1
+      fi
+      if ! git -C "$env_dir" check-ignore -q -- .env; then
+        exclude_file=$(cd "$env_dir" && git rev-parse --path-format=absolute --git-path info/exclude)
+        mkdir -p "$(dirname "$exclude_file")"
+        printf '\n.env\n' >> "$exclude_file"
+      fi
+    fi
     printf 'Expected Parrot did not accept your saved key. Starting browser login...\n'
     if [[ -n "${EXPECTED_PARROT_API_KEY:-}" ]]; then
       printf 'Your shell sets EXPECTED_PARROT_API_KEY, which overrides the key you sign in with. Remove it from your shell afterwards.\n'

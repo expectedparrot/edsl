@@ -78,6 +78,9 @@ def test_key_is_only_used_for_its_site(account):
     account.ep("auth", "login", "--api_key", "account-key")
     assert account.key(EXPECTED_PARROT_URL=OTHER_SITE) == "None"
     assert account.key(f"Coop(url='{OTHER_SITE}').api_key") == "None"
+    # A saved key is found for its site even when the default site has none.
+    code = f"Coop(url='{SITE}').api_key"
+    assert account.key(code, EXPECTED_PARROT_URL=OTHER_SITE) == "account-key"
     # A child process that uses another site does not inherit the key.
     child = (
         "import os, subprocess, sys, edsl; os.environ['EXPECTED_PARROT_URL'] = "

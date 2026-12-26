@@ -29,9 +29,10 @@ class ExpectedParrotKeyHandler:
         Returns:
             str: The Expected Parrot API key, or None if not found.
         """
-        if url and account_key.in_use():
+        api_key = os.getenv(account_key.KEY_VAR)
+        if url and (not api_key or account_key.in_use()):
             return account_key.load(url)
-        return os.getenv(account_key.KEY_VAR)
+        return api_key
 
     def get_key_source(self) -> tuple[str, Optional[str]]:
         """Return "environment", "stored" or "none", and the file holding the key, if any."""

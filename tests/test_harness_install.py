@@ -126,3 +126,39 @@ def test_claude_version_check_does_not_need_python(tmp_path, version, accepted):
     )
     assert result.returncode == (71 if accepted else 1), result.stdout + result.stderr
     assert ("requires Claude Code" in result.stderr) is not accepted
+
+
+@pytest.mark.parametrize("tracked", [True, False])
+def test_login_keeps_a_replaced_env_key_out_of_git(tmp_path, tracked):
+    script = Path(__file__).resolve().parents[1] / "harnesses/install.sh"
+    repo = tmp_path / "repo"
+    below = repo / "analysis"
+    below.mkdir(parents=True)
+    (repo / ".env").write_text("EXPECTED_PARROT_API_KEY=old\n")
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    if tracked:
+        subprocess.run(["git", "-C", str(repo), "add", "-f", ".env"], check=True)
+    binaries = tmp_path / "bin"
+    for name in ("codex", "curl", "uv"):
+        _executable(binaries / name, "#!/bin/sh\nexit 0\n")
+    environment = below / ".edsl-venv/bin"
+    _executable(environment / "python", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    status = json.dumps({"status": "ok", "data": {
+        "authenticated": False, "key_status": "rejected", "api_key_path": str(repo / ".env"),
+    }}, indent=2)
+    _executable(environment / "ep", f"""#!/bin/sh
+[ "$2" = status ] && cat <<'JSON' && exit 0
+{status}
+JSON
+[ "$2" = login ] && exit 72
+exit 1
+""")
+    result = subprocess.run(
+        ["/bin/bash", str(script), "codex", "--setup", "project"],
+        cwd=below, env=dict(os.environ, PATH=f"{binaries}:/usr/bin:/bin"),
+        capture_output=True, text=True,
+    )
+    # 72 means the login started.
+    assert result.returncode == (1 if tracked else 72), result.stdout + result.stderr
+    ignored = subprocess.run(["git", "-C", str(repo), "check-ignore", "-q", ".env"]).returncode == 0
+    assert ignored is not tracked
