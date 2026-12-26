@@ -1776,7 +1776,6 @@ def _validate_stars_format(
     question: QuestionBase,
     question_schema: BaseModel,
     *,
-    shuffles_options: bool,
     reverses_scale: bool,
 ) -> None:
     """Refuse stars for a scale that a count of stars would misrepresent."""
@@ -1802,11 +1801,6 @@ def _validate_stars_format(
             f"Question {question_name!r} has its scale direction randomized, which the "
             "stars format can't show. Remove it from randomize_scale_direction() or use "
             "another format."
-        )
-    if shuffles_options:
-        raise HumanizeSchemaValidationError(
-            f"Question {question_name!r} shuffles its options, which the stars format "
-            "can't show. Remove it from questions_to_randomize or use another format."
         )
 
 
@@ -2310,7 +2304,6 @@ def validate_humanize_schema(
             question_name,
             q,
             validated_entry,
-            shuffles_options=question_name in (survey.questions_to_randomize or []),
             reverses_scale=question_name
             in (survey.scale_direction_randomization or {}).get("questions", ()),
         )

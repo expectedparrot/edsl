@@ -69,10 +69,49 @@ def test_scale_direction_rejects_non_scales_duplicate_targets_and_conflicts():
     )
     with pytest.raises(SurveyError, match="cannot contain duplicates"):
         Survey([scale]).randomize_scale_direction("rating", "rating")
+    both = Survey([scale]).randomize_scale_direction("rating").to_dict()
+    both["questions_to_randomize"] = ["rating"]
     with pytest.raises(SurveyError, match="ordinary option shuffling"):
-        Survey([scale], questions_to_randomize=["rating"]).randomize_scale_direction(
-            "rating"
-        )
+        Survey.from_dict(both)
+
+
+def _scale_and_choice():
+    return [
+        QuestionLinearScale(
+            question_name="rating",
+            question_text="Rate it.",
+            question_options=[1, 2, 3],
+        ),
+        QuestionMultipleChoice(
+            question_name="choice",
+            question_text="Choose.",
+            question_options=["A", "B"],
+        ),
+    ]
+
+
+def test_linear_scale_options_cannot_be_shuffled():
+    message = r"can't be shuffled.*'rating'.*randomize_scale_direction"
+    with pytest.raises(SurveyError, match=message):
+        Survey(_scale_and_choice(), questions_to_randomize=["choice", "rating"])
+    survey = Survey(_scale_and_choice(), questions_to_randomize=["choice"])
+    with pytest.raises(SurveyError, match=message):
+        survey.questions_to_randomize = ["choice", "rating"]
+    assert survey.questions_to_randomize == ["choice"]
+
+
+def test_saved_survey_with_a_shuffled_scale_still_loads_and_edits():
+    saved = Survey(_scale_and_choice()).to_dict()
+    saved["questions_to_randomize"] = ["rating", "choice"]
+    survey = Survey.from_dict(saved)
+    assert survey.questions_to_randomize == ["rating", "choice"]
+    assert survey.to_dict()["questions_to_randomize"] == ["rating", "choice"]
+    assert survey.subset("rating").questions_to_randomize == ["rating"]
+    survey.delete_question("choice")
+    assert survey.questions_to_randomize == ["rating"]
+    survey.questions_to_randomize = []
+    with pytest.raises(SurveyError, match="can't be shuffled"):
+        survey.questions_to_randomize = ["rating"]
 
 
 def test_scale_direction_policy_tracks_survey_edits():

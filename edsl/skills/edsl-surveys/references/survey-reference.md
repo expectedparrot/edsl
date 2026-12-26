@@ -775,8 +775,9 @@ q = QuestionMarkdown(
 Pass `questions_to_randomize` to the `Survey` constructor to shuffle the order of
 answer options per respondent (controls for position bias). This works for **any
 question type that has options** — multiple choice, checkbox, rank, top-k, etc. —
-not just multiple choice. `questions_to_randomize` takes `question_name` values,
-not variable names.
+not just multiple choice. The exception is a linear scale, which is refused: use
+`randomize_scale_direction()` instead. `questions_to_randomize` takes
+`question_name` values, not variable names.
 
 ```python
 from edsl import QuestionMultipleChoice, QuestionCheckBox, QuestionRank, Survey

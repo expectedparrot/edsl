@@ -133,7 +133,7 @@ Slider, thermometer and gauge formats (numerical only) support `min`, `max`, and
 Use `{"type": "stars"}` for a star rating on a `linear_scale`. Its options must
 count up from 0 or 1 to at most 10, such as `[1, 2, 3, 4, 5]`, and be written out
 in the question rather than piped. `option_labels` appear under their stars. The
-question can't be in `randomize_scale_direction()` or `questions_to_randomize`.
+question can't be in `randomize_scale_direction()`.
 
 For a matrix, `format` controls whether respondents see the full grid, one row
 at a time, cards to sort, or scales between two opposites:

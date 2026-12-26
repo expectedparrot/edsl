@@ -1796,7 +1796,6 @@ class Survey(Base):
             memory_plan=memory_plan,
             rule_collection=rule_collection,
             question_groups=data["question_groups"],
-            questions_to_randomize=questions_to_randomize,
             name=name,
             options_to_pin=options_to_pin,
             scale_direction_randomization=scale_direction_randomization,
@@ -1804,8 +1803,27 @@ class Survey(Base):
             question_order=question_order,
             _internal_copy=_internal_copy,
         )
+        survey._restore_questions_to_randomize(questions_to_randomize)
 
         return survey
+
+    def _restore_questions_to_randomize(self, names: Optional[List[str]]) -> None:
+        """Set option shuffling from a saved survey, which may shuffle a linear scale.
+
+        New surveys can't, but older ones and their results still have to load.
+        """
+        # The descriptor only refuses a scale that isn't already shuffled
+        self.__dict__["_questions_to_randomize"] = [
+            q.question_name
+            for q in self.questions
+            if q.question_type == "linear_scale"
+        ]
+        self.questions_to_randomize = names
+        if self._scale_direction_randomization is not None:
+            # The constructor checked this policy before the shuffles were set
+            self._validate_scale_direction_randomization(
+                self._scale_direction_randomization
+            )
 
     @classmethod
     def from_qsf(
@@ -4406,7 +4424,7 @@ class Survey(Base):
                 name for name in self.questions_to_randomize if name in selected_names
             ]
             if relevant_randomization:
-                new_survey.questions_to_randomize = relevant_randomization
+                new_survey._restore_questions_to_randomize(relevant_randomization)
 
         scale_policy = self.scale_direction_randomization
         if scale_policy is not None:
