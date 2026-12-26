@@ -494,6 +494,7 @@ class TestValidateHumanizeSchemaGeneral:
             {"format": {"type": "table"}},
             {"format": {"type": "carousel"}},
             {"format": {"type": "drag_and_drop"}},
+            {"format": {"type": "bipolar"}},
             # A preselection matrix accepts, so this fails only if checkbox
             # matrix gains the field.
             {
@@ -507,7 +508,7 @@ class TestValidateHumanizeSchemaGeneral:
                 }
             },
         ],
-        ids=["table", "carousel", "drag_and_drop", "preselection"],
+        ids=["table", "carousel", "drag_and_drop", "bipolar", "preselection"],
     )
     def test_checkbox_matrix_has_none_of_matrixs_display_settings(self, setting):
         """A table only for now, with nothing checked to start."""
@@ -543,6 +544,7 @@ class TestValidateHumanizeSchemaGeneral:
             {"type": "drag_and_drop", "columns": 2},
             {"type": "drag_and_drop", "stack": True},
             {"type": "table", "one_by_one": True},
+            {"type": "bipolar", "one_by_one": True},
         ],
     )
     def test_matrix_refuses_unknown_format_settings(self, matrix_format):
@@ -564,12 +566,65 @@ class TestValidateHumanizeSchemaGeneral:
         for other in ("table", "carousel"):
             self._validate_matrix_format({"type": other}, cell_labels=cell_labels)
 
+    @staticmethod
+    def _validate_bipolar(cell_labels, shuffled=(), **settings):
+        question = QuestionMatrix(
+            **{
+                "question_name": "service",
+                "question_text": "Rate each one",
+                "question_items": ["speed", "care"],
+                "question_options": ["1", "2", "3"],
+                "cell_labels": cell_labels,
+                **settings,
+            }
+        )
+        validate_humanize_schema(
+            Survey([question], questions_to_randomize=list(shuffled)),
+            {"questions": {"service": {"format": {"type": "bipolar"}}}},
+        )
+
+    BIPOLAR_ENDS = {
+        "speed": {"1": "Slow", "3": "Fast"},
+        "care": {"1": "Careless", "3": "Careful"},
+    }
+
+    def test_bipolar_accepts_ends_with_shuffled_rows(self):
+        self._validate_bipolar(self.BIPOLAR_ENDS)
+        self._validate_bipolar(
+            self.BIPOLAR_ENDS,
+            randomize_items=True,
+            item_labels={"speed": "Speed", "care": "Care"},
+        )
+
+    @pytest.mark.parametrize(
+        "cell_labels, settings, message",
+        [
+            (None, {}, "needs cell_labels for the bipolar format"),
+            ({"speed": {"1": "Slow"}, "care": {}}, {}, "'1' and '3' of row 'speed'"),
+            (
+                {"speed": BIPOLAR_ENDS["speed"], "care": {"1": " ", "3": "Careful"}},
+                {},
+                "of row 'care'",
+            ),
+            (
+                {**BIPOLAR_ENDS, "speed": {"1": "Slow", "2": "OK", "3": "Fast"}},
+                {},
+                "between the ends of row 'speed'",
+            ),
+            (BIPOLAR_ENDS, {"shuffled": ["service"]}, "shuffles its columns"),
+        ],
+    )
+    def test_bipolar_refuses_what_it_cannot_show(self, cell_labels, settings, message):
+        with pytest.raises(HumanizeSchemaValidationError, match=message):
+            self._validate_bipolar(cell_labels, **settings)
+
     def test_matrix_format_defaults(self):
         model = QUESTION_TYPE_TO_HUMANIZE_CLASS["matrix"]
         for matrix_format, stored in [
             (None, {"type": "table"}),
             ({"type": "carousel"}, {"type": "carousel", "advance_on_select": True}),
             ({"type": "drag_and_drop"}, {"type": "drag_and_drop", "one_by_one": False}),
+            ({"type": "bipolar"}, {"type": "bipolar"}),
         ]:
             config = {} if matrix_format is None else {"format": matrix_format}
             assert model.model_validate(config).format.model_dump() == stored

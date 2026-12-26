@@ -975,6 +975,52 @@ number on wider screens:
 }
 ```
   </Tab>
+  <Tab title="Bipolar">
+    When humanize format is `bipolar`, each row is a scale between two opposites:
+
+```html
+<div class="edsl-question edsl-matrix-question">
+  <div class="edsl-question-text">How was the service?</div>
+  <div class="edsl-matrix-bipolar">
+    <!-- one per row -->
+    <div class="edsl-matrix-bipolar-row">
+     <fieldset>
+      <!-- shown only when the row has a label -->
+      <legend class="edsl-matrix-bipolar-heading">
+        <span class="edsl-option-content">
+          <span class="edsl-option-text">Speed of service</span>
+        </span>
+      </legend>
+      <!-- left out when there are only two options -->
+      <div class="edsl-matrix-bipolar-ends">
+        <label class="edsl-matrix-bipolar-end">Slow</label>
+        <label class="edsl-matrix-bipolar-end">Fast</label>
+      </div>
+      <div class="edsl-matrix-bipolar-scale">
+        <!-- one per option -->
+        <label class="edsl-matrix-bipolar-point">
+          <span class="edsl-radio-control" data-unchecked>
+            <input class="edsl-radio" type="radio" value="1" />
+            <span class="edsl-radio-indicator" data-unchecked></span>
+          </span>
+          <span>
+            <span class="edsl-option-content">
+              <span class="edsl-option-text">1</span>
+            </span>
+          </span>
+        </label>
+        <!-- … -->
+      </div>
+     </fieldset>
+    </div>
+    <!-- … -->
+  </div>
+  <p class="edsl-error">…</p>
+</div>
+```
+
+The chosen `edsl-matrix-bipolar-point` has `data-checked`.
+  </Tab>
 </Tabs>
 
 ### Multiple choice

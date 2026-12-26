@@ -131,7 +131,7 @@ schema = {
 Slider format (numerical only) supports `min`, `max`, and `step` (all floats, validated: min < max, step > 0).
 
 For a matrix, `format` controls whether respondents see the full grid, one row
-at a time, or cards to sort:
+at a time, cards to sort, or scales between two opposites:
 
 ```python
 schema = {
@@ -152,6 +152,12 @@ respondents move into a box for its column. Add `"one_by_one": True` for long
 lists, to show only the next card to place. Answers have the same form as the
 table's. It shows `item_labels` and `column_labels`, but a matrix with
 `cell_labels` is refused.
+
+Use `{"type": "bipolar"}` when each row runs between its own two opposites, such
+as slow to fast. Give the ends as `cell_labels` for the first and last column:
+`{"speed": {"1": "Slow", "5": "Fast"}}`. Every row needs both ends and no text in
+between, and the question can't be in `questions_to_randomize`. Row keys are not
+shown, so add `item_labels` if rows need headings.
 
 ### Check numerical slider answers
 
@@ -354,7 +360,7 @@ See the support matrix below for exceptions.
 | `likert_five` | yes | radio/dropdown | — |
 | `linear_scale` | yes | radio/dropdown | — |
 | `list` | yes | — | — |
-| `matrix` | yes | table/carousel/drag_and_drop | — |
+| `matrix` | yes | table/carousel/drag_and_drop/bipolar | — |
 | `multiple_choice` | yes | radio/dropdown | `select_exact_answer` |
 | `multiple_choice_with_other` | yes | — | — |
 | `numerical` | yes | input/slider | — |

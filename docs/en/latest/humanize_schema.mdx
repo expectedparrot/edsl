@@ -182,7 +182,7 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
   - **MC-style** (`likert_five`, `linear_scale`, `multiple_choice`, `yes_no`): `"radio"` (list of radio buttons) or `"dropdown"` (single `<select>`). Default is `"radio"`. Use `{"type": "radio"}` or `{"type": "dropdown"}`.
   - **Numerical** (`numerical`): `"input"` (number input field) or `"slider"` (range slider). Default is `"input"`. Use `{"type": "input"}` or `{"type": "slider", "min": 0, "max": 100, "step": 1}`. For slider, `min` must be less than `max`, `step` must be positive and not exceed `(max - min)`.
   - **Numerical range** (`numerical_range`): `"input"` (two number input fields) is the only format and the default. Use `{"type": "input"}`.
-  - **Matrix** (`matrix`): `"table"` (the whole grid at once), `"carousel"` (one item at a time) or `"drag_and_drop"` (items as cards to sort into a box for each option). Default is `"table"`. Use `{"type": "table"}`, `{"type": "carousel"}` or `{"type": "drag_and_drop"}`.
+  - **Matrix** (`matrix`): `"table"` (the whole grid at once), `"carousel"` (one item at a time), `"drag_and_drop"` (items as cards to sort into a box for each option) or `"bipolar"` (each item a scale between two opposites). Default is `"table"`. Use `{"type": "table"}`, `{"type": "carousel"}`, `{"type": "drag_and_drop"}` or `{"type": "bipolar"}`.
 
   `dropdown` questions always use their searchable option picker and do not support `format`. Other question types do not support `format`.
 
@@ -204,6 +204,27 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
     </ParamField>
 
     As many boxes are shown side by side as fit. To choose the number yourself, use [custom CSS](/en/latest/custom_css#matrix).
+  </Expandable>
+
+  <Expandable title="matrix bipolar scales">
+    Each row is a scale between two opposites, such as "Slow" and "Fast". Write them as the row's `cell_labels` for the first and last column:
+
+    ```python
+    QuestionMatrix(
+        question_name="service",
+        question_text="How was the service?",
+        question_items=["speed", "care"],
+        question_options=["1", "2", "3", "4", "5"],
+        cell_labels={
+            "speed": {"1": "Slow", "5": "Fast"},
+            "care": {"1": "Careless", "5": "Careful"},
+        },
+    )
+    ```
+
+    Answers have the same form as a table's: `{"speed": "4", "care": "2"}`. Row keys are not shown; use `item_labels` to put a heading above each row. With only two columns, each box shows its own label.
+
+    Every row needs text at both ends and none in between. The columns can't be shuffled with `questions_to_randomize`, but the rows can be with `randomize_items`.
   </Expandable>
 </ParamField>
 

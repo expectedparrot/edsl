@@ -64,10 +64,12 @@ def check_labels(setting: str, labels: Any, keys: Any) -> dict[str, str]:
 
 
 def check_cell_labels(labels: Any, items: Any, options: Any) -> dict[str, dict[str, str]]:
-    """Return a copy of ``labels`` after checking it covers every cell of a fixed grid.
+    """Return a copy of ``labels`` with every cell of a fixed grid, blank if left out.
 
     >>> check_cell_labels({"speed": {"1": "Slow", "2": "Fast"}}, ["speed"], ["1", "2"])
     {'speed': {'1': 'Slow', '2': 'Fast'}}
+    >>> check_cell_labels({"speed": {"3": "Fast"}}, ["speed"], ["1", "2", "3"])
+    {'speed': {'1': '', '2': '', '3': 'Fast'}}
     """
     if not (
         isinstance(items, list)
@@ -82,16 +84,19 @@ def check_cell_labels(labels: Any, items: Any, options: Any) -> dict[str, dict[s
         or set(labels) != set(items)
         or not all(
             isinstance(row, dict)
-            and set(row) == set(options)
+            and set(row) <= set(options)
             and all(isinstance(text, str) for text in row.values())
             for row in labels.values()
         )
     ):
         raise QuestionCreationValidationError(
-            "cell_labels must map every row key to a text label for each column key, "
+            "cell_labels must map every row key to text labels by column key, "
             'for example {"speed": {"1": "Slow", "2": "Fast"}}.'
         )
-    return {item: dict(row) for item, row in labels.items()}
+    return {
+        item: {option: row.get(option, "") for option in options}
+        for item, row in labels.items()
+    }
 
 
 def _visible(setting: str, labels: dict, keys: list) -> dict:
