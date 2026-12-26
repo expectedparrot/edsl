@@ -982,27 +982,36 @@ number on wider screens:
 <div class="edsl-question edsl-matrix-question">
   <div class="edsl-question-text">How was the service?</div>
   <div class="edsl-matrix-bipolar">
+   <div>
+    <!-- hidden below 768px -->
+    <div class="edsl-matrix-bipolar-header">
+      <!-- one per option, between empty corner cells -->
+      <span class="edsl-matrix-bipolar-column">
+        <span class="edsl-option-content">
+          <span class="edsl-option-text">1</span>
+        </span>
+      </span>
+      <!-- … -->
+    </div>
     <!-- one per row -->
     <div class="edsl-matrix-bipolar-row">
-     <fieldset>
-      <!-- shown only when the row has a label -->
-      <legend class="edsl-matrix-bipolar-heading">
+      <!-- only when the question has item_labels -->
+      <div class="edsl-matrix-bipolar-heading">
         <span class="edsl-option-content">
           <span class="edsl-option-text">Speed of service</span>
         </span>
-      </legend>
-      <!-- left out when there are only two options -->
-      <div class="edsl-matrix-bipolar-ends">
-        <label class="edsl-matrix-bipolar-end">Slow</label>
-        <label class="edsl-matrix-bipolar-end">Fast</label>
       </div>
+      <label class="edsl-matrix-bipolar-end">Slow</label>
       <div class="edsl-matrix-bipolar-scale">
         <!-- one per option -->
         <label class="edsl-matrix-bipolar-point">
-          <span class="edsl-radio-control" data-unchecked>
-            <input class="edsl-radio" type="radio" value="1" />
-            <span class="edsl-radio-indicator" data-unchecked></span>
+          <span>
+            <span class="edsl-radio-control" data-unchecked>
+              <input class="edsl-radio" type="radio" value="1" />
+              <span class="edsl-radio-indicator" data-unchecked></span>
+            </span>
           </span>
+          <!-- shown below 768px -->
           <span>
             <span class="edsl-option-content">
               <span class="edsl-option-text">1</span>
@@ -1011,13 +1020,16 @@ number on wider screens:
         </label>
         <!-- … -->
       </div>
-     </fieldset>
+      <label class="edsl-matrix-bipolar-end">Fast</label>
     </div>
     <!-- … -->
+   </div>
   </div>
   <p class="edsl-error">…</p>
 </div>
 ```
+
+Below 768px, the two ends sit above the points instead of beside them.
 
 The chosen `edsl-matrix-bipolar-point` has `data-checked`.
   </Tab>
