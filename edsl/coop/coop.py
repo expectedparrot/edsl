@@ -2991,10 +2991,16 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
             agent_list_uuid = agent_list_details.get("uuid")
         else:
             agent_list_uuid = None
+        from .suggested_alias import suggested_alias
+
         survey_details = self.push(
             object=survey,
             description=survey_description,
-            alias=survey_alias,
+            alias=(
+                suggested_alias(human_survey_name)
+                if survey_alias is None
+                else survey_alias
+            ),
             visibility=survey_visibility,
         )
         survey_uuid = survey_details.get("uuid")
