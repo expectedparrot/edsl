@@ -30,7 +30,9 @@ For common tasks, skip search. To read one overview, use `ep skills show NAME --
 | Email survey respondents, or get response alerts, transcripts or AI summaries | `edsl-human-survey-notifications` |
 | Print a survey or collect scanned responses | `edsl-human-survey-paper` |
 | Print a quiz from a Job and read scans into local Results | `edsl-paper-scans` |
-| Rake respondent weights to population margins | `edsl-results` |
+| Grade recorded answers with a key or rubric | `edsl-results-scoring` |
+| Compare predictions to references or measure rater agreement | `edsl-results-classification` |
+| Rake respondent weights to population margins or check a weighted mean | `edsl-results-weighting` |
 | Audit assignments, exposure or response denominators | `edsl-results-validation` |
 | Summarize or export saved responses | `edsl-results` |
 | Write a report, memo or article about a study | `edsl-reports` |

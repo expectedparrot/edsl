@@ -66,6 +66,9 @@ run `ep skills show NAME --reference SKILL.md`.
 | Ask a model or run a saved job | `edsl-run` | `ep run --help` |
 | Import a respondent CSV | `edsl-agent-lists` | `ep agents create --help` |
 | Create a human survey link | `edsl-human-survey` | `ep humanize create --help` |
+| Grade responses with an answer key | `edsl-results-scoring` | `ep results score --help` |
+| Compare categorical predictions or raters | `edsl-results-classification` | `ep results classification --help`, `ep results agreement --help` |
+| Calibrate or diagnose survey weights | `edsl-results-weighting` | `ep results rake --help`, `ep results weights --help` |
 | Summarize or export saved answers | `edsl-results` | `ep results select --help` |
 
 Use help to resolve missing flags, schemas before constructing serialized JSON,
