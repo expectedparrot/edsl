@@ -48,9 +48,11 @@ def results_to_true_skill_ranked_list(
         ScenarioList ordered best-to-worst according to TrueSkill ranking.
     """
     if not TRUESKILL_AVAILABLE:
+        from edsl.utilities.optional_packages import install_command
+
         raise ImportError(
             "The trueskill library is required for this function. "
-            "Install it with: pip install trueskill"
+            f"Install it with: {install_command('trueskill')}"
         )
 
     if not option_fields or len(option_fields) < 2:

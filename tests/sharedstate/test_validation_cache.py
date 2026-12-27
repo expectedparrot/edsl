@@ -1,5 +1,7 @@
 """Identical machine definitions are validated once per process."""
 
+from dataclasses import replace
+
 import pytest
 
 from edsl import QuestionNumerical, Survey
@@ -69,6 +71,15 @@ def test_list_constant_does_not_validate_decoded_tuple():
     assert decoded.to_dict() == machine.to_dict()
     with pytest.raises(MachineValidationError, match="tuple"):
         decoded.validate()
+
+
+def test_invalid_checks_cannot_reuse_a_valid_definition():
+    counter().validate()
+    machine = replace(
+        counter(), checks=[{"cases": [], "invariant": "missing_view"}]
+    )
+    with pytest.raises(MachineValidationError, match="named machine view"):
+        machine.validate()
 
 
 def test_literal_dict_does_not_validate_expression():

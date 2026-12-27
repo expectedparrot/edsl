@@ -62,6 +62,11 @@ def resolve_question_data(
             resolved, answer_dict, scenario, item_randomization_seed
         )
 
+    if resolved.get("question_type") in ("matrix", "checkbox_matrix"):
+        from ..questions.matrix_labels import keep_visible_labels
+
+        keep_visible_labels(resolved)
+
     if _is_template(resolved.get("prices")):
         resolved["prices"] = _as_prices(
             JobService._resolve_question_options(
@@ -136,4 +141,8 @@ def resolve_question_for_validation(
         resolved["question_options"] = job_service._resolve_interview_options(
             question_data, interview_def, answer_dict, scenario
         )
+        if resolved.get("question_type") in ("matrix", "checkbox_matrix"):
+            from ..questions.matrix_labels import keep_visible_labels
+
+            keep_visible_labels(resolved)
     return resolved

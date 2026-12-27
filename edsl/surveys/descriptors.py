@@ -131,6 +131,7 @@ class QuestionsToRandomizeDescriptor(BaseDescriptor):
     1. The value is a list (or None, which is converted to [])
     2. All items in the list are strings
     3. All question names exist in the survey
+    4. No linear scale is included, since its options only mean something in order
     """
 
     def __get__(self, instance, owner):
@@ -181,6 +182,19 @@ class QuestionsToRandomizeDescriptor(BaseDescriptor):
                     raise SurveyQuestionsToRandomizeError(
                         "QuestionDistribution does not support option randomization."
                     )
+
+            scales = [
+                question.question_name
+                for question in instance._questions
+                if question.question_type == "linear_scale"
+                and question.question_name in value
+            ]
+            if scales:
+                raise SurveyQuestionsToRandomizeError(
+                    "A linear scale's options can't be shuffled. Remove these from "
+                    f"questions_to_randomize: {scales}. To vary which end comes "
+                    "first, use randomize_scale_direction()."
+                )
 
             for question_name in value:
                 if question_name not in question_names_in_survey:

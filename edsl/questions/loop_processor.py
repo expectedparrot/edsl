@@ -83,6 +83,12 @@ class LoopProcessor:
         if isinstance(value, list):
             return self._process_list(value, scenario)
 
+        if key == "cell_labels":
+            return {
+                row: self._process_dict(cells, scenario)
+                for row, cells in value.items()
+            }
+
         if isinstance(value, dict):
             return self._process_dict(value, scenario)
 
@@ -324,6 +330,12 @@ class LongSurveyLoopProcessor:
 
         if isinstance(value, list):
             return self._process_list(value, scenario, scenario_index)
+
+        if key == "cell_labels":
+            return {
+                row: self._process_dict(cells, scenario, scenario_index)
+                for row, cells in value.items()
+            }
 
         if isinstance(value, dict):
             return self._process_dict(value, scenario, scenario_index)

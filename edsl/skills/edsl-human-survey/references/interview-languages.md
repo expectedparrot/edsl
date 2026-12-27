@@ -50,7 +50,7 @@ Supported `language` ids for `QuestionInterview`, shared by both `voice_intervie
 
 ## Multilingual mode
 
-`multilingual` lets the interviewer detect and match the respondent's language — spoken during the call for voice mode, written for text mode. Prefer it when respondents may use different languages or you are unsure which single language to set. For a homogeneous audience, a specific language id is clearer for analysis and guide alignment.
+`multilingual` lets the interviewer detect and match the respondent's language — spoken during the call for voice mode, written for text mode. Recommend it for new interviews unless the study calls for a specific language. Set it explicitly for each enabled mode. An omitted or blank language falls back to English. See the [example for both modes](question-interview.md).
 
 This native `language`/`multilingual` config applies to `QuestionInterview` only. **Structured** questions have no built-in language setting, but their `question_text` supports Jinja `{% if %}`, so a question's wording can branch on a prior answer (a language choice being one option) — see **edsl:edsl-surveys** ("Jinja if/then for per-answer wording").
 

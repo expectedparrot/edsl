@@ -508,6 +508,11 @@ class QuestionBaseGenMixin:
             except Exception:
                 pass
 
+        if self.question_type in ("matrix", "checkbox_matrix"):
+            from .matrix_labels import keep_visible_labels
+
+            keep_visible_labels(rendered_dict)
+
         # Numerical bounds must retain their native type after template
         # substitution. The regular string renderer intentionally returns text,
         # but question descriptors reject resolved values such as "12".
@@ -580,8 +585,22 @@ class QuestionBaseGenMixin:
             exclude_components = ["question_name", "question_type"]
 
         d = copy.deepcopy(self.to_dict(add_edsl_version=False))
+        # The keys of labeled matrix rows and columns are identifiers, not display text.
+        keys = set()
+        if d.get("item_labels") or d.get("cell_labels"):
+            keys.add("question_items")
+        if d.get("column_labels") or d.get("cell_labels"):
+            keys.add("question_options")
         for key, value in d.items():
             if key in exclude_components or key in ("permissive", "choice_fields"):
+                continue
+            if key in keys and isinstance(value, list):
+                continue
+            if key == "cell_labels":
+                d[key] = {
+                    row: {column: func(label) for column, label in cells.items()}
+                    for row, cells in value.items()
+                }
                 continue
             if isinstance(value, dict):
                 for k, v in value.items():

@@ -31,9 +31,9 @@ class OpenAIEmbeddingService(EmbeddingService):
         try:
             from openai import AsyncOpenAI, DefaultAioHttpClient
         except ImportError as e:
-            raise ImportError(
-                "The openai package is required. Install with `pip install edsl[inference]`."
-            ) from e
+            from edsl.utilities.optional_packages import missing_package
+
+            raise missing_package("OpenAI embeddings", "edsl[inference]", e) from e
 
         params = {"model": model, "input": inputs, "encoding_format": "float"}
         params.update({k: v for k, v in parameters.items() if v is not None})
@@ -68,8 +68,10 @@ class SentenceTransformersEmbeddingService(EmbeddingService):
             try:
                 from sentence_transformers import SentenceTransformer
             except ImportError as e:
-                raise ImportError(
-                    "The sentence-transformers package is required. Install with `pip install edsl[agent_building]`."
+                from edsl.utilities.optional_packages import missing_package
+
+                raise missing_package(
+                    "Local embeddings", "edsl[agent_building]", e
                 ) from e
 
             if model not in self._model_cache:

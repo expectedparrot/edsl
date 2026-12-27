@@ -694,7 +694,12 @@ class ExecutionWorker:
 
         error_str = str(error).lower()
 
-        if "timeout" in error_str:
+        # OpenAI's says "Request timed out."; asyncio's and httpx's can be empty.
+        if (
+            "timeout" in type(error).__name__.lower()
+            or "timeout" in error_str
+            or "timed out" in error_str
+        ):
             return "network_timeout"
         elif "rate" in error_str or "429" in error_str:
             return "rate_limit"

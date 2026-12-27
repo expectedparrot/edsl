@@ -10,7 +10,7 @@ export default function registerSurveyPreview(pi: ExtensionAPI, ep = "ep") {
         description: "Display a saved EDSL survey directly to the user as a Markdown questionnaire.",
         promptSnippet: "Show the saved EDSL questionnaire in the conversation.",
         promptGuidelines: [
-            "When the user asks to see an EDSL survey, finish the requested edits, then call edsl_preview_survey alone as the final action.",
+            "When the user asks to see, show, or preview an EDSL survey, finish the requested edits, then call edsl_preview_survey alone as the final action. Do not use ep ask, which makes the user answer the survey.",
         ],
         parameters: Type.Object({
             path: Type.String({ description: "Path to the saved survey in the current project." }),

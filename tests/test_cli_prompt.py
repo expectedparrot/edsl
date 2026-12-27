@@ -2,6 +2,7 @@
 
 import gzip
 import json
+import re
 
 import pytest
 from click.testing import CliRunner
@@ -267,3 +268,28 @@ def test_schema_shows_prompt():
     result, out = invoke("schema", "show", "--class", "Prompt")
     assert result.exit_code == 0, result.output
     assert out["data"]["example"]["edsl_class_name"] == "Prompt"
+
+
+@pytest.mark.parametrize("filename", ["launch_plan.json", "launch_plan.txt"])
+def test_push_names_a_file_after_itself(tmp_path, monkeypatch, filename):
+    path = write_json(tmp_path / filename, {"text": TEXT, "class_name": "Prompt"})
+    aliases = []
+
+    class FakeCoop:
+        def __init__(self, url=None):
+            pass
+
+        def push(self, obj, **kwargs):
+            aliases.append(kwargs["alias"])
+            return {"uuid": "created-uuid"}
+
+    import edsl.coop as coop_module
+
+    monkeypatch.setattr(coop_module, "Coop", FakeCoop)
+
+    for options in ([], ["--alias", "mine"]):
+        result, _ = invoke("push", str(path), *options)
+        assert result.exit_code == 0, result.output
+
+    assert re.fullmatch("launch-plan-[0-9a-f]{8}", aliases[0])
+    assert aliases[1] == "mine"
