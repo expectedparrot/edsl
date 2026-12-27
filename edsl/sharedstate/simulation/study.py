@@ -1,7 +1,7 @@
-"""Compile a reviewed sequence of private, finite choices to ordinary EDSL machines."""
+"""Causal studies of private decisions or measurements from simulation plans."""
 
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field as dataclass_field
 import json
 import math
 import re
@@ -81,16 +81,18 @@ def _unique(pairs):
 
 @dataclass(frozen=True)
 class CausalStudy(_Serializable):
-    """Reviewable study, independent of the model(s) that play its roles.
+    """Reviewable study, independent of the mechanism that generates its data.
 
-    Each decision reads only named facts and publishes a numeric outcome.
-    The causal graph can be sparser than this information flow.
+    Use decisions to generate a sequence of participant questions, or outcomes
+    to measure an existing simulation. In the latter case the plan itself
+    specifies all actors, their information and the schedule.
     """
 
     text: str
     treatments: dict
-    decisions: list
+    decisions: list = dataclass_field(default_factory=list)
     proposal: dict | None = None
+    outcomes: list = dataclass_field(default_factory=list)
 
     @classmethod
     def propose(cls, text, *, model, cache=False):
@@ -107,27 +109,36 @@ class CausalStudy(_Serializable):
         return cls(text, **body, proposal=dict(job=job, response=raw))
 
     def __post_init__(self):
-        for name in ("treatments", "decisions", "proposal"):
+        for name in ("treatments", "decisions", "proposal", "outcomes"):
             object.__setattr__(self, name, deepcopy(getattr(self, name)))
         self._validate()
 
     def _validate(self):
-        gaps = self.draft_issues(self.text, self.treatments, self.decisions)
+        gaps = self.draft_issues(
+            self.text, self.treatments, self.decisions, self.outcomes
+        )
         if gaps:
             raise ValueError(f"Incomplete study {gaps}")
         # Reuse the causal compiler to check the complete equations.
         self.scm
 
     @staticmethod
-    def draft_issues(text, treatments, decisions):
+    def draft_issues(text, treatments, decisions, outcomes=()):
         """Reject invalid edits and list pieces still missing from a partial design."""
         _plain(text)
         if not isinstance(treatments, dict) or not isinstance(decisions, list):
             raise ValueError("Supply treatments and an ordered list of decisions")
+        if not isinstance(outcomes, (list, tuple)):
+            raise ValueError("Supply an ordered list of simulation outcomes")
+        if decisions and outcomes:
+            raise ValueError(
+                "Choose decisions or simulation outcomes. For a simulation with "
+                "participant decisions, record those decisions in the supplied plan."
+            )
         gaps = []
         if not treatments:
             gaps.append({"code": "MISSING_TREATMENT"})
-        if not decisions:
+        if not decisions and not outcomes:
             gaps.append({"code": "MISSING_DECISION"})
         available = set(treatments)
         used = set()
@@ -142,53 +153,53 @@ class CausalStudy(_Serializable):
                 or len({_number(v) for v in levels}) != len(levels)
             ):
                 raise ValueError(f"Supply distinct numeric treatment levels for {name}")
-        for d in decisions:
-            _keys(
-                d,
-                (
-                    "actor",
-                    "name",
-                    "description",
-                    "question",
-                    "observes",
-                    "options",
-                    "parents",
-                ),
-            )
+        fields = {"name", "description", "parents"}
+        if decisions:
+            fields.update(("actor", "question", "observes", "options"))
+        for d in decisions or outcomes:
+            _keys(d, fields)
             name = d["name"]
             _identifier(name)
-            _identifier(d["actor"])
             _plain(d["description"])
-            _plain(d["question"])
             if name in available:
                 raise ValueError(f"Repeated study variable {name}")
-            visible = d["observes"]
-            if (
-                not isinstance(visible, list)
-                or not all(isinstance(k, str) for k in visible)
-                or len(set(visible)) != len(visible)
-                or set(visible) - available
-            ):
-                raise ValueError(
-                    f"{name} must observe distinct treatments or earlier decisions"
-                )
-            if not isinstance(d["parents"], dict) or d["parents"].keys() - set(visible):
-                raise ValueError(f"{name} lists an unobserved direct cause")
+            parents = d["parents"]
+            if decisions:
+                _identifier(d["actor"])
+                _plain(d["question"])
+                visible = d["observes"]
+                if (
+                    not isinstance(visible, list)
+                    or not all(isinstance(k, str) for k in visible)
+                    or len(set(visible)) != len(visible)
+                    or set(visible) - available
+                ):
+                    raise ValueError(
+                        f"{name} must observe distinct treatments or earlier decisions"
+                    )
+                if not isinstance(parents, dict) or parents.keys() - set(visible):
+                    raise ValueError(f"{name} lists an unobserved direct cause")
+                options = d["options"]
+                if not isinstance(options, dict) or len(options) < 2:
+                    raise ValueError(f"Supply at least two options for {name}")
+                for label in options:
+                    _plain(label)
+                if len({_number(v) for v in options.values()}) != len(options):
+                    raise ValueError(f"{name} needs distinct numeric scores")
+                used.update(visible)
+            else:
+                if not isinstance(parents, dict) or parents.keys() - available:
+                    raise ValueError(
+                        f"{name} needs treatments or earlier outcomes as parents"
+                    )
+                used.update(parents)
             if any(
-                v not in ("positive", "negative", "unknown")
-                for v in d["parents"].values()
+                v not in ("positive", "negative", "unknown") for v in parents.values()
             ):
                 raise ValueError(f"Invalid path direction for {name}")
-            if not d["parents"]:
-                gaps.append({"code": "MISSING_PARENT", "decision": name})
-            options = d["options"]
-            if not isinstance(options, dict) or len(options) < 2:
-                raise ValueError(f"Supply at least two options for {name}")
-            for label in options:
-                _plain(label)
-            if len({_number(v) for v in options.values()}) != len(options):
-                raise ValueError(f"{name} needs distinct numeric scores")
-            used.update(visible)
+            if not parents:
+                kind = "decision" if decisions else "outcome"
+                gaps.append({"code": "MISSING_PARENT", kind: name})
             available.add(name)
         for name in sorted(treatments.keys() - used):
             gaps.append({"code": "UNUSED_TREATMENT", "treatment": name})
@@ -196,15 +207,25 @@ class CausalStudy(_Serializable):
 
     @property
     def scm(self):
+        measures = self.outcomes or self.decisions
         descriptions = {k: t["description"] for k, t in self.treatments.items()}
-        descriptions.update({d["name"]: d["description"] for d in self.decisions})
+        descriptions.update({d["name"]: d["description"] for d in measures})
         h = Hypothesis(
             self.text,
             vary={k: t["levels"] for k, t in self.treatments.items()},
-            measure=[d["name"] for d in self.decisions],
+            measure=[d["name"] for d in measures],
             descriptions=descriptions,
         )
-        return h.scm({d["name"]: d["parents"] for d in self.decisions})
+        return h.scm({d["name"]: d["parents"] for d in measures})
+
+    def bind(self, simulation):
+        """Cross a simulation's parameters with the study grid, keeping its schedule."""
+        self._validate()
+        if not self.outcomes:
+            raise ValueError(
+                "Use simulation outcomes for bind, or design a decision study with a model"
+            )
+        return self.scm.design(simulation)
 
     @property
     def run_count(self):
@@ -230,6 +251,7 @@ class CausalStudy(_Serializable):
                 treatments=self.treatments,
                 decisions=self.decisions,
                 proposal=self.proposal,
+                **({"outcomes": self.outcomes} if self.outcomes else {}),
             )
         )
 
@@ -238,7 +260,11 @@ class CausalStudy(_Serializable):
         if data.get("type") != "causal_study" or data.get("version") != 1:
             raise ValueError("Expected a version 1 causal study")
         return cls(
-            data["text"], data["treatments"], data["decisions"], data.get("proposal")
+            data["text"],
+            data["treatments"],
+            data["decisions"],
+            data.get("proposal"),
+            outcomes=data.get("outcomes", []),
         )
 
     def intervene(self, name, *, levels=None):
@@ -265,9 +291,9 @@ class CausalStudy(_Serializable):
         treatments = {k: t for k, t in self.treatments.items() if k in needed}
         treatments[name] = dict(
             description=decision["description"],
-            levels=list(decision["options"].values())
-            if levels is None
-            else list(levels),
+            levels=(
+                list(decision["options"].values()) if levels is None else list(levels)
+            ),
         )
         return CausalStudy(
             self.text,
@@ -301,6 +327,10 @@ class CausalStudy(_Serializable):
     def design(self, model):
         """Lower to QuestionMultipleChoice, Ask, Call, View and Param bindings."""
         self._validate()
+        if self.outcomes:
+            raise ValueError(
+                "Use bind(simulation) for a study with simulation outcomes"
+            )
         scm = self.scm
         roles = {d["actor"] for d in self.decisions}
         if isinstance(model, dict) and model.keys() != roles:

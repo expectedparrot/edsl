@@ -200,3 +200,108 @@ def test_role_models_intervention_run_and_fit(draft):
     assert invoke(
         "causal", "validate", "assigned.json", "--expect-visible", "reply", "gift"
     )["ready"]
+
+
+def test_measure_simulation_without_model_calls(tmp_path, monkeypatch):
+    from edsl.sharedstate.simulation.decisions import Decisions
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(Decisions, "_infer", lambda *a, **kw: pytest.fail("inference"))
+
+    def step(command, *args, **kwargs):
+        return invoke("causal", command, "supply.json", *args, **kwargs)
+
+    step("init", "--hypothesis", "More sellers increase quantity and lower price.")
+    step("treatment", "sellers", "--levels", "25,50,100,200")
+    first_output = step("outcome", "quantity", "--description", "Units traded")
+    assert {"code": "MISSING_PARENT", "outcome": "quantity"} in first_output["issues"]
+    step("path", "sellers", "quantity", "--sign", "positive")
+    step("outcome", "price", "--parent", "sellers", "negative")
+    info = step("validate", "--expect-runs", "4", "--scm", "model.json")
+    assert info["outcomes"] == ["quantity", "price"]
+    assert not info["decisions"] and info["participant_decisions"] == 0
+    study = CausalStudy.from_json(Path("supply.json").read_text())
+    assert study.scm == SCM.from_json(Path("model.json").read_text())
+    assert step("show")["design"] == study.to_dict()
+    invoke("state", "plan", "--example", "double_auction", "-o", "auction.json")
+    source = Path("auction.json").read_bytes()
+    step("bind", "auction.json", "--expect-runs", "3", exit_code=5)
+    assert not Path("supply.plan.json").exists()
+    output = step("bind", "auction.json", "--repetitions", "2", "--expect-runs", "8")
+    assert output["runs"] == 8 and output["cells"] == 4
+    assert Path("auction.json").read_bytes() == source
+    bound = Path("supply.plan.json").read_bytes()
+    step("bind", "auction.json", exit_code=1)
+    assert Path("supply.plan.json").read_bytes() == bound
+    invoke("state", "run-plan", "supply.plan.json", "-o", "runs.json")
+    fitted = step("fit", "runs.json", "--cells", "-o", "fit.json")
+    assert fitted["covariance"] == "CR1 by seed"
+    assert len(fitted["cells"]) == 4 and all(c["runs"] == 2 for c in fitted["cells"])
+    assert fitted["effects"][0]["estimate"] > 0
+    assert fitted["effects"][1]["estimate"] < 0
+    # A false prediction must never change the simulation machinery.
+    step("path", "sellers", "price", "--sign", "positive")
+    step("bind", "auction.json", "--repetitions", "2", "-o", "opposite.json")
+    assert Path("opposite.json").read_bytes() == bound
+    step("preview", exit_code=5)
+    step("plan", "--model", "test", "-o", "bad.json", exit_code=5)
+    assert not Path("bad.json").exists()
+
+
+def test_outcome_draft_errors_and_edits(draft):
+    draft("outcome", "orders", "--parent", "subsidy", "positive")
+    draft("outcome", "price", "--parent", "orders", "unknown")
+    old = Path("trial.json").read_bytes()
+    for cmd in [
+        ("outcome", "subsidy"),
+        ("path", "price", "orders", "--sign", "negative"),
+        ("path", "missing", "price", "--sign", "positive"),
+        ("path", "price", "price", "--sign", "positive"),
+        ("remove", "orders"),
+        ("decision", "fake"),
+    ]:
+        draft(*cmd, exit_code=5)
+        assert Path("trial.json").read_bytes() == old
+    invoke("state", "plan", "--example", "posted_price", "-o", "other.json")
+    assert "Unbound" in draft("bind", "other.json", exit_code=5)["message"]
+    assert not Path("trial.plan.json").exists()
+    assert not draft("path", "orders", "price", "--sign", "omit")["ready"]
+    assert draft("remove", "price")["ready"]
+
+
+def test_compare_saved_experiments(draft):
+    from edsl.sharedstate import CausalComparison, SimulationResults
+
+    draft("outcome", "gift", "--parent", "subsidy", "positive")
+    for name, rate in (("left", 1), ("right", -1)):
+        rows = [
+            {"param.subsidy": x, "seed": s, "gift": s + x * rate, "rejections": 0}
+            for x in range(4)
+            for s in (1, 2)
+        ]
+        Path(name).write_text(
+            SimulationResults(dict(runs=rows, events=[], rounds=[])).to_json()
+        )
+    args = [
+        "--runs",
+        "L",
+        "left",
+        "--runs",
+        "R",
+        "right",
+        "--treatment",
+        "subsidy",
+        "--baseline",
+        "1",
+    ]
+    info = draft("compare", *args, "--patterns", "-o", "output.json")
+    assert info["seeds"] == 2 and info["reference"] == "L"
+    assert info["summary"][-1]["difference"] == -4
+    comp = CausalComparison.from_json(Path("output.json").read_text())
+    assert info["summary"] == comp.summary.to_dicts()
+    assert info["patterns"] == comp.patterns.to_dicts()
+    draft("compare", *args, "-o", "output.html")
+    assert Path("output.html").read_text() == comp.html()
+    draft("compare", *args, "--runs", "L", "right", "-o", "bad.json", exit_code=5)
+    assert not Path("bad.json").exists()
+    draft("compare", *args, "-o", "output.json", exit_code=1)

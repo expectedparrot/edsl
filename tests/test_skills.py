@@ -178,6 +178,10 @@ def test_skills_search_indexes_worked_example_references():
     "query,expected",
     [
         ("process simulation", "edsl-simulations"),
+        ("paired experiments", "edsl-simulations"),
+        ("compare mechanisms", "edsl-simulations"),
+        ("measure saved simulation results", "edsl-simulations"),
+        ("joint outcomes", "edsl-simulations"),
         ("GMM", "edsl-simulations"),
         ("cross-validation", "edsl-simulations"),
         ("generative agents", "edsl-simulations"),
@@ -213,6 +217,41 @@ def test_process_guide_runs_from_installed_skill(tmp_path):
         assert one["rejections"] == two["rejections"] == 0
         assert len(one["abandoned"]) > 0 and not two["abandoned"]
         assert len(one["completed"]) + len(one["abandoned"]) == len(two["completed"])
+
+
+def test_installed_paired_guide_reproduces_joint_counts(tmp_path, monkeypatch):
+    from edsl.__main__ import app
+    from edsl.sharedstate import CausalComparison
+
+    runner = CliRunner()
+    monkeypatch.chdir(tmp_path)
+    name = "edsl-simulations"
+    installed = runner.invoke(
+        skills_command, ["install", "--skill", name, "--target", str(tmp_path)]
+    )
+    assert installed.exit_code == 0, installed.output
+    path = tmp_path / name / "references" / "paired-experiments.md"
+    guide = path.read_text(encoding="utf-8")
+    pilot = guide.split("```python\n", 1)[1].split("```", 1)[0]
+    exec(compile(pilot, str(path), "exec"), {})
+    saved = CausalComparison.from_json(Path("comparison.json").read_text())
+    command = guide.split("```bash\n")[-1].split("```", 1)[0].replace("\\\n", " ")
+    ep, *args = shlex.split(command)
+    assert ep == "ep"
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    response = json.loads(result.output)
+    assert response["status"] == "ok" and not response["warnings"]
+    data = response["data"]
+    assert data["seeds"] == len(saved.seeds) == 4
+    assert Path("paired.html").is_file()
+    patterns = data["patterns"]
+    for level in (0.5, 0.75, 1.0):
+        for model in ("Simultaneous", "Random order"):
+            group = [r for r in patterns if r["model"] == model and r["level"] == level]
+            assert sum(r["count"] for r in group) == data["seeds"]
+            if model == "Simultaneous":
+                assert all(r["directions"]["drift"] == "unchanged" for r in group)
 
 
 def test_simpy_search_and_installed_plan_guides(tmp_path):

@@ -17,7 +17,9 @@ Start with one serialized machine and a short trace of real commands. For author
 
 For authoring discrete-event simulations and SimPy ports, start with `edsl:edsl-simulations`. Use `ep state plan plan.json` for a saved Simulation. `ep state run-plan plan.json --backend rust -o tables.json` runs the complete schedule and parameter grid. Compare against `--backend python`. Plans with `Ask` require the Python EDSL host. Use `ep state run-plan` or `plan.run(backend="rust")` for live decisions and `--replay tables.json` for offline playback. For plans without `Ask`, use `ep state compile plan.json --target native -o experiment` for a standalone executable that writes the result tables to stdout once. Check the exit code. Plans support native and rust source targets. The server and Wasm targets below apply to individual machines or bundles.
 
-For trusted plans, use `plan.compile(optimize=True)` in Python to request typed Rust. The CLI commands above use the general scheduler. Check the generated executable with `--require-typed` to catch runtime fallback. See [typed plans and event queues](references/typed-plans.md) for a runnable parity check, worker timing and the conditions for compiling a sorted sequence into a heap.
+For trusted plans, request typed Rust with `ep state run-plan plan.json --backend rust --optimize -o optimized.json` or `plan.compile(optimize=True)`. The default uses the general scheduler. Check the generated executable with `--require-typed` to catch runtime fallback. See [typed plans and event queues](references/typed-plans.md) for a runnable parity check, worker timing and the conditions for compiling a sorted sequence into a heap.
+
+For derived outcomes, [check the measured plan](references/typed-plans.md#derived-outcomes) before benchmarking. To analyze existing saved runs without compiling, use `ep skills show edsl-simulations --reference references/paired-experiments.md`.
 
 ## Compile and inspect
 

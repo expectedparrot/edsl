@@ -16,6 +16,30 @@ from edsl.cli_shared import (
 )
 
 
+def _measurement_option(flag, *, required=False):
+    return click.option(
+        flag,
+        "measure",
+        multiple=True,
+        required=required,
+        type=(str, click.Choice(["count", "sum", "mean", "median"]), str),
+        metavar="NAME OP COLUMN",
+        help="Summarize a recorded collection with count, sum, mean or median. Repeatable.",
+    )
+
+
+def _measurements(specs):
+    from edsl.sharedstate import field, reduce
+
+    expressions = {}
+    for name, op, column in specs:
+        if name in expressions:
+            raise ValueError(f"Duplicate measurement: {name}")
+        source = field(column)
+        expressions[name] = source.length() if op == "count" else reduce(op, source)
+    return expressions
+
+
 def _load_machine(path: str):
     from edsl.sharedstate import Machine
 
@@ -163,17 +187,20 @@ def register(app: click.Group, results: click.Group) -> None:
     @click.argument(
         "path", required=False, type=click.Path(exists=True, dir_okay=False)
     )
-    @click.option("--example", type=click.Choice(["opinions", "epidemic", "market", "schelling"]))
+    @click.option("--example", type=click.Choice([
+        "opinions", "epidemic", "market", "schelling", "double_auction", "posted_price"
+    ]))
     @click.option(
         "--grid", help="JSON object of parameter names to lists, or a JSON file."
     )
+    @_measurement_option("--measure")
     @click.option("--repetitions", type=click.IntRange(min=1))
     @click.option("--seed", type=click.IntRange(min=0))
     @click.option("--max-rounds", type=click.IntRange(min=1))
     @click.option("--trace/--no-trace", default=None)
     @click.option("--history/--no-history", default=None)
     @click.option("-o", "--output", "destination", type=click.Path(dir_okay=False))
-    def state_plan(path, example, grid, destination, **settings):
+    def state_plan(path, example, grid, measure, destination, **settings):
         """Check or configure a simulation plan without executing it."""
         from dataclasses import replace
         from edsl.cli_shared import load_json_object
@@ -191,12 +218,18 @@ def register(app: click.Group, results: click.Group) -> None:
                 from edsl.examples.shared_state.schelling import schelling
 
                 plan = schelling(seed=settings["seed"] if settings["seed"] is not None else 42)
+            elif example in ("double_auction", "posted_price"):
+                from edsl.examples.shared_state.supply_auction import market
+
+                plan = market(posted_price=50 if example == "posted_price" else None)
             elif example:
                 plan = getattr(simulation_plans, example)()
             else:
                 plan = Simulation.from_dict(read_json_file(path))
             if grid is not None:
                 plan = plan.grid(**load_json_object(grid))
+            if measure:
+                plan = plan.measure(**_measurements(measure))
             plan = replace(plan, **{k: v for k, v in settings.items() if v is not None})
             if destination:
                 with open(destination, "x", encoding="utf-8") as stream:
@@ -208,8 +241,38 @@ def register(app: click.Group, results: click.Group) -> None:
         output(
             {
                 "runs": plan.run_count,
+                "measurements": list(plan.measurements),
                 "machines": list(plan.machines),
                 "max_rounds": plan.max_rounds,
+                "path": destination,
+            }
+        )
+
+    @state_group.command("measure")
+    @click.argument("path", type=click.Path(exists=True, dir_okay=False))
+    @_measurement_option("--add", required=True)
+    @click.option(
+        "-o", "--output", "destination", required=True, type=click.Path(dir_okay=False)
+    )
+    def state_measure(path, measure, destination):
+        """Add columns to saved simulation tables offline without running the plan."""
+        from pathlib import Path
+        from edsl.sharedstate import SimulationResults
+
+        try:
+            results = SimulationResults.from_json(Path(path).read_text(encoding="utf-8"))
+            expressions = _measurements(measure)
+            saved = results.measure(**expressions).to_json()
+            with open(destination, "x", encoding="utf-8") as stream:
+                stream.write(saved)
+        except (TypeError, ValueError) as exc:
+            error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
+        except OSError as exc:
+            error("FILE_ERROR", str(exc), exit_code=EXIT_ERROR)
+        output(
+            {
+                "runs": len(results.rows["runs"]),
+                "measurements": list(expressions),
                 "path": destination,
             }
         )
@@ -230,7 +293,11 @@ def register(app: click.Group, results: click.Group) -> None:
         type=click.Path(exists=True, dir_okay=False),
         help="Use the decisions in saved simulation results without model calls.",
     )
-    def state_run_plan(path, backend, destination, replay):
+    @click.option(
+        "--optimize", is_flag=True,
+        help="Specialize a trusted plan with the Rust compiler when supported.",
+    )
+    def state_run_plan(path, backend, destination, replay, optimize):
         """Run a saved Simulation grid locally and save its JSON tables."""
         from pathlib import Path
         from edsl.sharedstate import Simulation, SimulationResults
@@ -244,7 +311,7 @@ def register(app: click.Group, results: click.Group) -> None:
                 if replay
                 else None
             )
-            result = plan.run(backend=backend, replay=previous)
+            result = plan.run(backend=backend, replay=previous, optimize=optimize)
             with open(destination, "x", encoding="utf-8") as stream:
                 stream.write(result.to_json())
         except (TypeError, ValueError) as exc:

@@ -8,7 +8,8 @@ from math import prod
 
 from edsl._data_contracts import validate_data
 
-from ..dsl import Machine
+from ..dsl import Expr, Machine, decode, encode
+from . import measurements as derived
 from ..refs import AnswerRef
 from ..resources import Budget, ExecutionLimits
 
@@ -318,6 +319,7 @@ class Simulation:
     seed: int = 0
     history: bool | None = None
     trace: bool = False
+    measurements: dict[str, Expr] = field(default_factory=dict, kw_only=True)
     processes: InitVar[dict | None] = None
     resources: InitVar[dict | None] = None
     population: InitVar[object] = None
@@ -368,6 +370,20 @@ class Simulation:
         """Return a new plan crossing the supplied axes with existing ones."""
         return replace(self, axes={**self.axes, **axes})
 
+    def measure(self, **expressions):
+        """Append derived columns to recorded rows without scheduling any steps.
+
+        Each expression sees only the explicit record via field(name), and
+        current_value("round") or current_value("seed"). Measurements are
+        simultaneous, so one measurement cannot depend on another.
+        """
+        if duplicates := self.measurements.keys() & expressions.keys():
+            raise ValueError(f"Duplicate measurements: {sorted(duplicates)}")
+        return replace(self, measurements={**self.measurements, **expressions})
+
+    def _measurement_machine(self):
+        return derived.observer(self.record, self.measurements, self.machines)
+
     def replicate(self, n: int):
         """Set the number of consecutive trial seeds per parameter cell."""
         return replace(self, repetitions=n)
@@ -379,22 +395,22 @@ class Simulation:
             raise ValueError("Expected a nonnegative signed 64-bit seed range")
         if type(self.history) is not bool or type(self.trace) is not bool:
             raise ValueError("history and trace must be Boolean")
-        for group in (self.machines, self.record, self.parameters, self.axes):
+        for group in (
+            self.machines,
+            self.record,
+            self.parameters,
+            self.axes,
+        ):
             if not isinstance(group, dict) or not all(
                 isinstance(k, str) and k.isidentifier() for k in group
             ):
                 raise ValueError("Expected a mapping with identifier keys")
-        reserved = {
-            "run_id",
-            "round",
-            "replicate",
-            "seed",
-            "rejections",
-            "stop_reason",
-            "member_index",
-        }
-        if collisions := self.record.keys() & reserved:
+        if collisions := self.record.keys() & derived.RESERVED:
             raise ValueError(f"Reserved result columns: {sorted(collisions)}")
+        if not isinstance(self.measurements, dict):
+            raise ValueError("Measurements must be a mapping")
+        if self.measurements:
+            derived.validate(self.record, self.measurements)
         if not self.machines:
             raise ValueError("A simulation requires machines")
         for name in self.machines:
@@ -629,6 +645,9 @@ class Simulation:
             raise ValueError(f"Unused parameters: {sorted(unused)}")
 
     def outputs(self):
+        return {**self.raw_outputs(), **self.measurements}
+
+    def raw_outputs(self):
         if self.record:
             return self.record
         return {
@@ -670,6 +689,8 @@ class Simulation:
                 )
             },
         }
+        if self.measurements:
+            data["measurements"] = encode(self.measurements)
         return json.loads(json.dumps(data, allow_nan=False))
 
     def to_json(self):
@@ -696,6 +717,10 @@ class Simulation:
             if body["until"] is not None:
                 body["until"] = _decode(body["until"])
             body["record"] = {k: _decode(v) for k, v in body["record"].items()}
+            if "measurements" in body:
+                body["measurements"] = {
+                    k: decode(v) for k, v in body["measurements"].items()
+                }
             return cls(machines=machines, **body)
         except (AttributeError, TypeError, KeyError, IndexError) as exc:
             raise ValueError(f"Malformed simulation plan: {exc}") from exc

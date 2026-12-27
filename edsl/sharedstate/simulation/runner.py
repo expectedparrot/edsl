@@ -41,6 +41,34 @@ class SimulationResults:
     def decisions(self):
         return self._table(self.rows.get("decisions", []))
 
+    def measure(self, **expressions):
+        """Derive columns offline from saved runs and any saved round history.
+
+        No simulation or inference runs. Events and decision logs are retained.
+        """
+        from .measurements import RESERVED, validate
+
+        runs = self.rows["runs"]
+        if not runs:
+            raise ValueError("Expected saved trial rows")
+        columns = {k for k in runs[0] if k.isidentifier() and k not in RESERVED}
+        observer = validate(columns, expressions)
+        runtime = default_runtime()
+        rows = dict(self.rows)
+        for table in ("runs", "rounds"):
+            rows[table] = []
+            for i, row in enumerate(self.rows[table]):
+                try:
+                    if expressions.keys() & row.keys():
+                        raise ValueError("Measurement overwrites a saved column")
+                    values = {k: row[k] for k in columns}
+                    current = {"round": row["round"], "seed": str(row["seed"])}
+                    extra = runtime.render_view(observer, values, current=current)
+                except (ArithmeticError, TypeError, ValueError, KeyError) as exc:
+                    raise ValueError(f"Cannot measure {table} row {i}: {exc}") from exc
+                rows[table].append({**row, **extra})
+        return SimulationResults(rows)
+
     def decision_support(self, *others):
         """Group identical Ask inputs across runs and count distinct replies.
 
@@ -448,18 +476,24 @@ class _Trial:
             else:
                 self.group([step])
 
-    def run(self):
+    def run(self, observer):
         self.execute(self.plan.setup)
-        outputs = self.plan.outputs()
+        outputs = self.plan.raw_outputs()
         while True:
             done = self.plan.until is not None and self.condition(self.plan.until)
             last = done or self.round == self.plan.max_rounds
             if self.plan.history or last:
+                values = {key: self.read(v) for key, v in outputs.items()}
+                if observer is not None:
+                    current = {"round": self.round, "seed": str(self.meta["seed"])}
+                    values.update(
+                        self.runtime.render_view(observer, values, current=current)
+                    )
                 row = {
                     **self.meta,
                     "round": self.round,
                     "rejections": self.rejections,
-                    **{key: self.read(v) for key, v in outputs.items()},
+                    **values,
                 }
                 if self.plan.history:
                     self.rows["rounds"].append(row)
@@ -498,6 +532,7 @@ def _simulate(plan, decisions, frames=None):
     # Initial expressions see only the definition, with no member, parameter
     # or trial context. Reuse the template, never a member's working state.
     prepared = {k: runtime._prepare_simulation(plan.machine(k)) for k in plan.machines}
+    observer = plan._measurement_machine() if plan.measurements else None
     keys = sorted(plan.axes)
     for values in product(*(plan.axes[k] for k in keys)):
         params = {**plan.parameters, **dict(zip(keys, values))}
@@ -512,7 +547,7 @@ def _simulate(plan, decisions, frames=None):
                 plan, runtime, prepared, params, meta, rows, decisions, frames
             )
             try:
-                trial.run()
+                trial.run(observer)
             except (ValueError, TypeError, ArithmeticError) as exc:
                 raise ValueError(
                     f"Run {meta['run_id']} round {trial.round} step {trial.step}: {exc}"

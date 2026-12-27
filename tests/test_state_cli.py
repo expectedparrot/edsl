@@ -172,3 +172,57 @@ def test_explore_booking_and_replay_cli(tmp_path):
     )
     assert result.exit_code == 5
     assert json.loads(result.output)["error"]["code"] == "VALIDATION_ERROR"
+
+
+def test_state_plan_measurements(tmp_path):
+    from edsl.sharedstate import Simulation
+
+    path = tmp_path / "measured.json"
+    args = [
+        "state",
+        "plan",
+        "--example",
+        "opinions",
+        "--measure",
+        "size",
+        "count",
+        "opinions",
+    ]
+    runner = CliRunner()
+    result = runner.invoke(
+        app, args + ["--measure", "avg", "mean", "opinions", "-o", str(path)]
+    )
+    assert result.exit_code == 0, result.output
+    response = json.loads(result.output)
+    assert response["status"] == "ok" and not response["warnings"]
+    assert response["data"]["measurements"] == ["size", "avg"]
+    row = Simulation.from_json(path.read_text()).run().rows["runs"][0]
+    assert row["size"] == 4 and row["avg"] == row["mean"]
+    for name, source in [("size", "opinions"), ("avg", "private")]:
+        bad = runner.invoke(app, args + ["--measure", name, "count", source])
+        assert bad.exit_code == 5, bad.output
+        assert json.loads(bad.output)["status"] == "error"
+
+
+def test_state_measure_offline_preserves_logs(tmp_path):
+    from edsl.examples.shared_state.simulation_plans import opinions
+    from edsl.sharedstate import SimulationResults
+
+    result = opinions().run()
+    result.rows["decisions"] = [{"answer": "sensitive reply"}]
+    source = tmp_path / "original.json"
+    source.write_text(result.to_json())
+    dest = tmp_path / "offline.json"
+    runner = CliRunner()
+    cmd = ["state", "measure", str(source), "-o", str(dest), "--add", "size", "count"]
+    bad = runner.invoke(app, cmd + ["absent"])
+    assert bad.exit_code == 5 and not dest.exists()
+    added = runner.invoke(app, cmd + ["opinions"])
+    assert added.exit_code == 0, added.output
+    assert "sensitive reply" not in added.output
+    assert json.loads(added.output)["data"]["measurements"] == ["size"]
+    measured = SimulationResults.from_json(dest.read_text())
+    assert all(r["size"] == 4 for r in measured.rows["rounds"] + measured.rows["runs"])
+    assert measured.rows["decisions"] == result.rows["decisions"]
+    assert source.read_text() == result.to_json()
+    assert runner.invoke(app, cmd + ["opinions"]).exit_code == 1

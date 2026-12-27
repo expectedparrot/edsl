@@ -1,6 +1,9 @@
 # Social science hypotheses and structural causal models
 
 For a coding agent leading the design, use the [incremental CLI guide](causal-cli.md).
+For changes between specific treatment levels, derived outcomes or differences
+between mechanisms, use [paired experiments](paired-experiments.md).
+Use the fitted SCM below to estimate structural equations.
 
 Choose interventions, their levels, the unit of analysis and measurable
 outcomes before running subjects. The hypothesis defines the experiment.

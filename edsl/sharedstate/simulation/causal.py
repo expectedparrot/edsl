@@ -234,12 +234,18 @@ class SCM(_Serializable):
         """Bind causes to Param names and outcomes to explicit result columns."""
         vary = self.hypothesis.vary
         unknown = vary.keys() - simulation.parameters.keys() - simulation.axes.keys()
-        missing = self.paths.keys() - simulation.outputs().keys()
+        outputs = simulation.outputs()
+        missing = self.paths.keys() - outputs.keys()
         extra = simulation.axes.keys() - vary.keys()
         if unknown or missing or extra:
             raise ValueError(
                 f"Unbound treatments {sorted(unknown)}, missing outcomes {sorted(missing)}, extra grid axes {sorted(extra)}"
             )
+        for name in self.paths:
+            if outputs[name].op == "views":
+                raise ValueError(
+                    f"{name} is a population column. Record a numeric summary per run."
+                )
         return simulation.grid(**vary)
 
     def fit(self, observations, *, allow_partial=False):
@@ -251,16 +257,41 @@ class SCM(_Serializable):
         from edsl.dataset import Dataset
         from .causal_fit import estimate
 
-        h = self.hypothesis
-
         if isinstance(observations, Dataset):
             observations = observations.to_dicts(remove_prefix=False)
         if not isinstance(observations, SimulationResults):
             return estimate(self, list(observations), allow_partial=allow_partial)
+        rows, seeds = self._grid(observations)
+        return estimate(
+            self,
+            rows,
+            clusters=seeds if len(set(seeds)) > 1 else None,
+            allow_partial=allow_partial,
+        )
+
+    def compare(self, runs, *, treatment, baseline=None, tolerance=0, history=False):
+        """Compare each treatment level to the baseline within matched seeds.
+
+        Pass a mapping of model labels to SimulationResults. The first model
+        is the reference for differences in changes. Other axes stay fixed.
+        These are total changes, including any paths through other outcomes.
+        Set history=True to include the measured outcomes at every round.
+        """
+        from .causal_comparison import CausalComparison
+
+        return CausalComparison.build(
+            self, runs, treatment, baseline, tolerance, history
+        )
+
+    def _grid(self, observations):
+        """Validate the full factorial design before fitting or pairing runs."""
+        h = self.hypothesis
         rows = []
         seeds = []
         cells = {}
         for run in observations.rows["runs"]:
+            if type(run.get("seed")) is not int or run["seed"] < 0:
+                raise ValueError("Expected a nonnegative integer trial seed")
             if run["rejections"]:
                 raise ValueError("Rejected commands in simulation results")
             if (
@@ -281,9 +312,4 @@ class SCM(_Serializable):
             cells.get(cell) != unique for cell in product(*h.vary.values())
         ):
             raise ValueError("Expected a complete treatment grid with matching seeds")
-        return estimate(
-            self,
-            rows,
-            clusters=seeds if len(unique) > 1 else None,
-            allow_partial=allow_partial,
-        )
+        return rows, seeds

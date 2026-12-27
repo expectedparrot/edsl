@@ -190,8 +190,24 @@ def _generate(plan):
     }
     _constants(design)
     record = "\n".join(
-        f"row[{_quote(k)}]={_read(v)};" for k, v in plan.outputs().items()
+        f"row[{_quote(k)}]={_read(v)};" for k, v in plan.raw_outputs().items()
     )
+    if plan.measurements:
+        name = _quote(plan._measurement_machine().name)
+        # A wide record can exceed the recursion limit of serde_json's
+        # token-by-token macro expansion. Copy only public columns at runtime.
+        inputs = ",".join(_quote(k) for k in plan.record)
+        record += f"""
+        let mut request=json!({{
+            "op":"render_view", "machine":{name}, "state":{{}},
+            "current":{{"round":s.round,"seed":s.seed}}
+        }});
+        for key in [{inputs}] {{request["state"][key]=row[key].clone();}}
+        let measures=edsl_machine::run(&request)?;
+        for (key,value) in measures.as_object().ok_or("Invalid measurements")? {{
+            row[key.as_str()]=value.clone();
+        }}
+        """
     return f"""
 const HAS_ASK: bool = {str(_has_ask(plan.setup) or _has_ask(plan.schedule)).lower()};
 const TRACE: bool = {str(plan.trace).lower()};
@@ -214,9 +230,11 @@ fn record(s:&mut Trial,row:&mut V) -> R<()> {{ {record} Ok(()) }}
 
 class _Project(RustCompiler):
     def __init__(self, plan, target, optimize, *, equilibrium=None):
-        super().__init__(
-            SharedState(**{k: plan.machine(k) for k in plan.machines}), target=target
-        )
+        machines = {k: plan.machine(k) for k in plan.machines}
+        if plan.measurements:
+            observer = plan._measurement_machine()
+            machines[observer.name] = observer
+        super().__init__(SharedState(**machines), target=target)
         from .typed import specialize
 
         typed = specialize(plan) if optimize else None
@@ -279,7 +297,7 @@ class SimulationCompiler:
         self.is_typed = self._project.is_typed
         self._hosted = _has_ask(plan.setup) or _has_ask(plan.schedule)
         self._seed, self._repetitions = plan.seed, plan.repetitions
-        self.names = self._project.names
+        self.names = tuple(plan.machines)
         self.native_modules = self._project.native_modules
 
     def write(self, directory):

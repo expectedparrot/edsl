@@ -25,6 +25,11 @@ for row in trials:
     print(row["param.weight"], row["seed"], row["stop_reason"], row["rejections"])
 ```
 
+To compare simultaneous and sequential updates under the same treatment grid,
+follow the [paired experiment](paired-experiments.md). Preserve the seed,
+check stopping reasons and record round history for a synchronized replay.
+The zero-weight cell above never converges because nobody moves.
+
 ## Adapt the design
 
 - Put independent actor state in a `Population` and shared rules in a named `Machine`. Use `Each` for a population and `Call` for a singleton. Choose simultaneous updates when everyone should observe the same starting state. Sequential updates let later actors observe earlier actions.

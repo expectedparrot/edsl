@@ -60,10 +60,16 @@ across staffing levels, even if the order of service changes. Fixed
 durations give identical outcomes on every replication.
 
 ```python
+from edsl.sharedstate import field
+
 sampled = bank(Process.randint(1, 6))
-design = sampled.grid(tellers=[1, 2, 3, 4]).replicate(1000)
+measured = sampled.measure(
+    served=field("completed").length(), left=field("abandoned").length()
+)
+design = measured.grid(tellers=[1, 2, 3, 4]).replicate(1000)
 results = design.run(backend="rust", optimize=True)
 assert len(results.rows["runs"]) == 4000
+assert all(r["served"] + r["left"] == len(customers) for r in results.rows["runs"])
 ```
 
 The capacity parameter defaults to the resource name plus `s`. Use
@@ -72,6 +78,10 @@ Replications use consecutive seeds starting at the plan seed for each
 grid cell. Use `optimize=True` on trusted plans with the Rust toolchain
 installed. The example in `examples/simpy_models/process_bank.py`
 uses 12 customers and writes the plan, trial rows and staffing summary.
+
+Already have saved runs? Use [offline measurement and paired comparisons](paired-experiments.md)
+to count departures by seed without rerunning the queue. In this example each
+customer either completes service or leaves, so the two counts are dependent.
 
 ### Reading the event logs
 

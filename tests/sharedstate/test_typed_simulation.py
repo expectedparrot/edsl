@@ -47,7 +47,7 @@ def test_opt_in_and_general_fallback(tmp_path):
     optimized = plan.compile(optimize=True)
     assert optimized.is_typed
     assert not replace(plan, trace=True).compile(optimize=True).is_typed
-    assert not transfer(guard=True).compile(optimize=True).is_typed
+    assert transfer(guard=True).compile(optimize=True).is_typed
     assert Simulation.from_json(plan.to_json()).compile(optimize=True).is_typed
     optimized.write(tmp_path / "project")
     source = (tmp_path / "project" / "src" / "plan.rs").read_text()
@@ -67,6 +67,7 @@ rust = pytest.mark.skipif(
     "plan",
     [
         transfer(),
+        transfer(guard=True),
         epidemic().grid(chance=[0, 50, 100]),
         replace(opinions().grid(weight=[0.0, 0.5, 1.0]), history=False),
         opinions("sequential"),

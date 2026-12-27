@@ -34,6 +34,8 @@ _SIMPLE = set(
 _REDUCERS = {
     "count_by",
     "sum",
+    "mean",
+    "median",
     "latest_by",
     "sort_records",
     "count_equal",
@@ -189,7 +191,8 @@ class _Emitter:
         if op == "record":
             return emit(kw)
         if op == "reduce":
-            return f"{args[0]}({emit(args[1])}, {emit(kw)})?"
+            context = "c, " if args[0] in ("mean", "median") else ""
+            return f"{args[0]}({context}{emit(args[1])}, {emit(kw)})?"
         if op == "neural_network":
             # The validated coefficients are static f64 slices. Only the feature
             # expressions cross the JSON value boundary on each prediction.

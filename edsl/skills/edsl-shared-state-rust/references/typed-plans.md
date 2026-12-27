@@ -44,6 +44,31 @@ flag turns that fallback into an error for the tested inputs. Keep the
 default general path for untrusted plans or interpreter work limits. Plans
 with `Ask` need the Python host and cannot use this worker.
 
+## Derived outcomes
+
+Check typed execution after adding measurements. Use named record columns.
+For example, the bundled opinions plan records a list of opinions, so you can
+calculate its average at recording time without changing the schedule.
+
+```bash
+ep state plan --example opinions --measure average mean opinions -o opinions.measured.json
+ep state run-plan opinions.measured.json --backend rust --optimize -o opinions.measured.runs.json
+```
+
+Use `opinions.measured.json` in place of `queue.json` in the executable check above.
+The event calendar example uses automatic columns such as `server.waits`.
+To measure those values in a plan, first give the view a name with
+`record={"waits": View("server", "waits")}` on the original Simulation.
+Include the other views you want to keep in that mapping.
+
+The Rust compiler supports numeric sums, means and medians. For Boolean
+indicators, use a sum for the count and a mean for the share. An empty mean
+or median returns null. An empty collection at round zero can trigger runtime
+fallback when history is enabled. Integer medians can return either an integer
+or a float, so they use the general compiler. Compare original event IDs,
+seed assignments, counts and stopping reasons exactly. For floating aggregates
+allow a justified rounding tolerance and inspect larger differences.
+
 ## Event queues and timing
 
 - Use a consistent record layout and value type across all events.

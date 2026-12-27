@@ -660,8 +660,37 @@ pub fn count_equal(v: V, opts: V) -> R<V> {
             .count(),
     ))
 }
+// Boolean indicators count as 0 or 1, so their mean is a share.
+fn indicator(value: &V) -> V {
+    match value {
+        V::Bool(b) => V::from(i64::from(*b)),
+        _ => value.clone(),
+    }
+}
 pub fn sum(v: V, _: V) -> R<V> {
-    array(&v)?.iter().cloned().try_fold(json!(0), add)
+    array(&v)?.iter().map(indicator).try_fold(json!(0), add)
+}
+pub fn mean(c: &Context, v: V, _: V) -> R<V> {
+    let n = array(&v)?.len();
+    if n == 0 {
+        return Ok(V::Null);
+    }
+    c.budget.charge_by(n)?;
+    divide(sum(v, V::Null)?, V::from(n))
+}
+pub fn median(c: &Context, v: V, _: V) -> R<V> {
+    let n = array(&v)?.len();
+    if n == 0 {
+        return Ok(V::Null);
+    }
+    // Reuse the bounded stable sort, including exact mixed numeric comparison.
+    let sorted = sort_items(c, v, false, |value| Ok(indicator(value)))?;
+    let mid = n / 2;
+    if n % 2 == 1 {
+        return Ok(sorted[mid].clone());
+    }
+    let pair = add(indicator(&sorted[mid - 1]), indicator(&sorted[mid]))?;
+    divide(pair, V::from(2))
 }
 pub fn max(v: V, _: V) -> R<V> {
     let mut best = None;

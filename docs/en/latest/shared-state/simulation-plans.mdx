@@ -837,6 +837,232 @@ the peer response equation cannot be estimated from the original design.
 For the coding agent's guide run
 `ep skills show edsl-simulations --reference references/causal-cli.md`.
 
+### Test one hypothesis under different market rules
+
+What happens when more sellers can enter a market? Treat the whole market
+as one observation. Keep the buyers fixed, admit more one-unit sellers
+and measure units traded and the price per unit. Both measurements come
+from the exchange. Neither is a question for a participant.
+
+```bash
+ep causal init supply.json --hypothesis "With demand fixed, admitting more sellers increases trades and lowers the market price."
+ep causal treatment supply.json sellers --levels 25,50,100,200 --description "Number of one-unit sellers admitted"
+ep causal outcome supply.json quantity --description "Units traded"
+ep causal outcome supply.json price --description "Transaction price in dollars"
+ep causal path supply.json sellers quantity --sign positive
+ep causal path supply.json sellers price --sign negative
+ep causal validate supply.json --expect-runs 4 --scm supply.scm.json
+```
+
+The study is complete, but it has no rule that sets a price. Supply that
+rule in an ordinary EDSL simulation. The two examples below share the same
+100 buyers and pool of 200 sellers. Each buyer bids their private value
+and each seller asks their private cost, drawn independently from the
+integers 1 through 100. Each trial seed preserves these draws across
+seller counts and institutions. Admit the first N sellers before sorting.
+
+- **Double auction.** Rank bids from highest to lowest and asks from
+  lowest to highest. Trade one unit per pair while the bid covers the ask.
+  Choose the midpoint of the price interval at which the winners accept and
+  no excluded trader strictly prefers to trade. This clears the submitted
+  orders. Truthful bidding is assumed.
+- **Posted price.** Only buyers bidding at least $50 and sellers asking
+  at most $50 trade. The shorter side determines volume. Rank orders on
+  the longer side to ration access. The price is fixed by construction.
+
+The study's treatment names must match the plan's parameters or grid axes.
+Each outcome must be a final numeric record column. Use `decision` for a
+study that generates questions, or `outcome` to measure a supplied plan.
+If a plan already includes participant decisions, expose any relevant
+answers as record columns. They can then be measured like other outcomes.
+
+```bash
+for rule in double_auction posted_price; do
+  ep state plan --example "$rule" -o "$rule.json"
+  ep causal bind supply.json "$rule.json" --repetitions 1000 --expect-runs 4000 -o "$rule.plan.json"
+  ep state run-plan "$rule.plan.json" --backend rust --optimize -o "$rule.runs.json"
+  ep causal fit supply.json "$rule.runs.json" --cells -o "$rule.fit.json"
+done
+```
+
+Use new output paths for each run. `bind` applies the treatment grid while
+preserving the source plan's machines, schedule, initial seed and fixed
+parameters. It keeps the plan's repetition count unless overridden. Validation
+counts treatment combinations. Binding counts all runs including replications.
+The signs stay in the study, so changing a prediction leaves the execution
+plan unchanged. Use `--optimize` only on trusted plans.
+
+The same binding is available in Python.
+
+```python
+from pathlib import Path
+from edsl.sharedstate import CausalStudy
+from edsl.examples.shared_state.supply_auction import market
+
+study = CausalStudy.from_json(Path("supply.json").read_text())
+plan = study.bind(market()).replicate(1000)
+runs = plan.run(backend="rust", optimize=True)
+fit = study.scm.fit(runs)
+print(fit.effects.to_dicts())
+```
+
+In the example, the mean auction price falls from $80.19 to $33.76 as
+the seller count rises from 25 to 200. Mean volume increases from 20.11
+to 67.04 units. At the posted price the corresponding volumes are 12.48
+and 51.00. The fixed price illustrates how the institution limits the
+hypothesis. These are simulated effects conditional on the rules.
+
+Inspect the `--cells` response for nonlinear changes. The fitted slope
+summarizes a linear relationship over the whole grid. Standard errors
+cluster on the shared seed when trials are replicated. A market without
+a trade has no transaction price. The example rejects settlement in that
+case and fitting stops, so define an appropriate measurement policy before
+studying thin markets.
+
+### Compare paired experiments
+
+Suppose four people start with opinions of 0, 0.25, 0.75 and 1. Each moves
+a fraction of the distance toward the group mean. Does putting more weight
+on the group speed up agreement while preserving its starting mean?
+
+The same individual rule gives two different answers. In a simultaneous
+round, everyone responds to the same mean. The four adjustments sum to zero.
+In a randomly ordered round, the first speaker changes the mean seen by the
+next speaker. A shift in either direction can persist until agreement.
+
+Run the example from a writable directory with Rust installed. It saves
+the study, both plans, results, a portable comparison and an interactive
+`index.html` in `artifacts/paired-opinions`. To rebuild the report from
+saved results, use the following commands.
+
+```bash
+python -m edsl.examples.shared_state.paired_opinions
+cd artifacts/paired-opinions
+ep causal compare study.json --treatment weight --baseline 0.25 \
+  --runs "Simultaneous" simultaneous.runs.json \
+  --runs "Random order" random.runs.json \
+  --history --patterns --tolerance 1e-10 -o paired.html
+```
+
+Compare weight 1 with 0.25. Under random order the mean final opinion
+across 1,000 seeds is about 0.50 at both settings. Yet the mean **absolute
+distance** from 0.50 grows from 0.0051 to 0.0695. Opposite shifts cancel
+in the first statistic. Choose **Largest disagreement** and step through
+seed 435 to see how early moves accumulate. Choose **Lower 20** for the
+exceptions. In **Which changes happened together?**, select any group and
+switch between drift, rounds and mean. The same seeds stay selected.
+All 1,000 random-order pairs got faster, but only 20 got closer to the
+starting mean. The `--patterns` option includes these joint counts in JSON
+on stdout.
+
+Under simultaneous updating the mean stays at 0.50 for every
+weight. Repeating this deterministic schedule adds no independent evidence.
+
+#### Add measurements without changing the simulation
+
+`Simulation.measure` uses the same expressions as a machine view. It adds
+columns when EDSL records a row, including round zero with history enabled.
+It leaves the schedule, stopping rule and random draws intact. Measurements
+read the original named `record` columns, the round and the seed. They cannot
+read private machine state or another derived column.
+
+```python
+from edsl.examples.shared_state.simulation_plans import opinions
+from edsl.sharedstate import choose, current_value, field
+
+delta = field("mean") - 0.5
+plan = opinions("random").measure(
+    drift=choose(delta < 0, delta * -1.0, delta),
+    rounds=current_value("round"),
+)
+```
+
+This also works with process plans. A queue may record every completed
+and abandoned request. Turn the lists into two numeric outcomes for a
+study and keep the original rows for inspection. To reproduce this example
+from the repository root, run `python -m examples.simpy_models.process_bank`
+and change into `artifacts/simpy_models/process_bank`. The example saves
+`plan.json` and `results.json`.
+
+```bash
+ep state plan plan.json --measure served count completed \
+  --measure left count abandoned -o measured.json
+```
+
+The CLI supports `count`, `sum`, `mean` and `median`. Means and medians of
+empty lists are null. Define a meaningful empty-case policy in the plan
+before comparing numeric outcomes.
+
+If the results already exist, use the same expressions offline. EDSL reads
+the saved rows and writes a new file without calling models or rerunning
+the schedule. The new file retains any decision logs and event traces.
+
+```bash
+ep state measure results.json --add served count completed \
+  --add left count abandoned -o measured.runs.json
+
+ep causal init capacity.json --hypothesis "More tellers reduce abandonment."
+ep causal treatment capacity.json tellers --levels 1,2,3,4 --description "Tellers"
+ep causal outcome capacity.json left --parent tellers negative --description "Left before service"
+ep causal outcome capacity.json served --parent tellers positive --description "Completed service"
+ep causal compare capacity.json --treatment tellers --baseline 2 \
+  --runs Queue measured.runs.json --patterns -o queue.html
+```
+
+Select three tellers in the report. For the 12 simulated arrivals, 985 of
+1,000 pairs have fewer departures before service. In the remaining 15 pairs
+the count is unchanged. The two outcomes are mechanically linked because
+every arrival either leaves or completes service.
+
+In Python, use `results.measure(left=field("abandoned").length())`. A
+measurement can use only information present in the saved rows. Missing
+round histories cannot be recovered from terminal outcomes.
+
+#### Read a paired change
+
+```python
+from edsl.examples.shared_state.paired_opinions import deliberation, study
+
+design = study()
+runs = {}
+for mode in ("simultaneous", "random"):
+    plan = design.bind(deliberation(mode)).replicate(100)
+    runs[mode] = plan.run(backend="rust", optimize=True)
+
+comparison = design.scm.compare(
+    runs, treatment="weight", baseline=0.25, tolerance=1e-10, history=True
+)
+print(comparison.summary.to_dicts())
+print(comparison.patterns.to_dicts())
+print(comparison.pairs.to_dicts()[0])
+comparison.report("paired.html")
+```
+
+`comparison.patterns` counts combinations of changes observed in the same
+trial. Read the `directions` mapping and `share` together to answer questions
+such as how often an intervention improved both outcomes at once.
+
+For each seed, subtract the baseline outcome from the alternative with
+all other treatments fixed. The gap between mechanisms subtracts the first
+model's change from each other model's change for that seed. These are
+total changes through all pathways. A direct sign alone may be insufficient
+to predict a total change when there are mediators.
+
+- All models need the same complete grid and seeds, finite measurements
+  and zero rejected commands. Check stopping reasons separately. Matching
+  seed IDs does not guarantee that two schedules use the same random draws.
+- Standard errors use the sample deviation of paired changes divided by the
+  square root of the number of seeds. They describe Monte Carlo uncertainty
+  under independent seeds and are unavailable for a single pair.
+- Tolerance controls only the lower, unchanged and higher counts. A single
+  change against the predicted direction can help explain a mechanism.
+  It cannot refute a prediction about an average.
+- Save a `.json` comparison to reopen it with `CausalComparison.from_json`.
+  Both formats include seed IDs and individual declared outcomes. Add
+  `--history` only for complete histories. Inspect the data before sharing.
+  The report's rerun commands require the original plan and any inference
+  dependencies it uses.
+
 ### Draft an experiment from a verbal hypothesis
 
 `CausalStudy.propose` asks an EDSL model for an experimental design using
@@ -1593,8 +1819,10 @@ Mixed numeric expressions can store integer-valued quantities as floating
 point. Check representative results before running a large grid.
 
 The compiler retains the general scheduler for unsupported plans, including
-tracing, external decisions, explicit rejections, heterogeneous collections,
-`Pair`, and `Lookup`. If a runtime assumption fails, the executable discards
+tracing, external decisions, explicit `reject` effects, heterogeneous collections,
+`Pair`, and `Lookup`. Unconditional `require` effects can be specialized. A
+failed assertion returns to the general scheduler to preserve the rejection.
+If a runtime assumption fails, the executable discards
 the partial tables and restarts on the general path. Pass `--require-typed` to
 the built executable to make such a fallback fail instead. Pass `--timing` to
 write the simulation time in seconds to stderr. This interval includes

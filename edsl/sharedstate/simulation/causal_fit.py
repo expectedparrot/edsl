@@ -122,6 +122,11 @@ def estimate(scm, rows, clusters=None, *, allow_partial=False):
                 raise ValueError(message)
             equations[y] = {"error": message}
             continue
+        # With an intercept, a constant outcome has exactly zero slopes.
+        # Roundoff from least squares can otherwise suggest a signed effect
+        # even when a market holds its posted price fixed in every run.
+        if np.all(target == target[0]):
+            beta[0], beta[1:] = target[0], 0.0
         residual = target - x @ beta
         # Each row's influence on all coefficients, avoiding X'X inversion.
         inverse = np.linalg.pinv(x)

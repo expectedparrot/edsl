@@ -421,11 +421,34 @@ class Lower:
                     col.ty,
                     f"{{let mut rows={col.own()}; rows.sort_by(|a,b| {order}); rows}}",
                 )
-            need(t in (INT, FLOAT) and not kw)
-            if a[0] == "sum":
-                acc = "acc.checked_add(*val)" if t == INT else "finite(acc+*val)"
-                return Value(t, f"({col.code}).iter().try_fold(0{t}, |acc,val| {acc})?")
-            need(a[0] == "max")
+            need(not kw)
+            if a[0] in ("sum", "mean"):
+                need(t in (BOOL, INT, FLOAT))
+                if t == BOOL:
+                    t = INT
+                    total = ".iter().filter(|v| **v).count() as i64"
+                else:
+                    acc = "acc.checked_add(*val)" if t == INT else "finite(acc+*val)"
+                    total = f".iter().try_fold(0{t}, |acc,val| {acc})?"
+                if a[0] == "sum":
+                    return Value(t, f"({col.code}){total}")
+                # An empty mean is null. Delegate the trial to the JSON path.
+                return Value(
+                    FLOAT,
+                    f"{{let xs=&({col.code}); if xs.is_empty() {{return None;}} "
+                    f"finite((xs{total} as f64) / xs.len() as f64)?}}",
+                )
+            if a[0] == "median":
+                # Integer medians can return an integer or a float depending on
+                # parity. Leave that dynamic result to the general compiler.
+                need(t == FLOAT)
+                return Value(
+                    FLOAT,
+                    f"{{let mut xs={col.own()}; if xs.is_empty() {{return None;}} "
+                    "xs.sort_by(f64::total_cmp); let mid=xs.len()/2; "
+                    "if xs.len()%2==1 {xs[mid]} else {finite((xs[mid-1]+xs[mid])/2.0)?}}",
+                )
+            need(a[0] == "max" and t in (INT, FLOAT))
             return Value(t, f"({col.code}).iter().copied().reduce({t}::max)?")
         if op == "within_radius":
             ty, iterator = self.nearby(x, env)
@@ -1113,6 +1136,13 @@ class Lower:
         for ei, effect in enumerate(cmd.effects):
             k = effect.target
             op = effect.op
+            if op == "assert" and "when" not in effect.options:
+                # A failed assertion must preserve the rejection code and roll
+                # back the command. Defer that trial to the general executor.
+                guard = self.expr(effect.args[0], env)
+                need(resolve(guard.ty) == BOOL)
+                pre.append(f"if !({guard.code}) {{return None;}}")
+                continue
             need(op in ("put", "set", "append") and not effect.options.get("once"))
             ty = self.fields[name][k]
             pos = list(self.fields[name]).index(k)
@@ -1375,9 +1405,12 @@ class Lower:
             v = self.read(plan.until)
             need(resolve(v.ty) == BOOL)
             done = v.code
-        output_code, record = columns(
-            {k: self.read(src) for k, src in plan.outputs().items()}
-        )
+        outputs = {k: self.read(src) for k, src in plan.raw_outputs().items()}
+        if plan.measurements:
+            env = {"name": None, "index": "0"}
+            env.update({("state", k): v for k, v in outputs.items()})
+            outputs.update({k: self.expr(x, env) for k, x in plan.measurements.items()})
+        output_code, record = columns(outputs)
         self.decls.append(output_code)
         for var, ty in self.empty_vectors:
             self.init.append(f"let {var}:{rust(ty)}=Vec::new();")

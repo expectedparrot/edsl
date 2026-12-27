@@ -6,6 +6,7 @@ from .memory import MemoryStream
 from .study import CausalStudy
 from .causal import Hypothesis, SCM
 from .causal_fit import FittedSCM
+from .causal_comparison import CausalComparison
 from .moments import GMM, GMMResults, Moment
 from .equilibrium import (
     FixedPoint,
@@ -73,6 +74,7 @@ __all__ = [
     "Hypothesis",
     "SCM",
     "FittedSCM",
+    "CausalComparison",
     "CalibrationPlan",
     "CrossValidation",
     "CrossValidationResults",
