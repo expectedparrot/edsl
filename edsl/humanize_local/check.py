@@ -3,7 +3,8 @@
 Opens the local survey in headless Chromium as one or more respondents, visits
 every page they reach, and reports what a person would otherwise have to watch
 for: hook errors, code the page blocks, ep.log problems, console errors, and
-hooks that logged nothing. Each page is screenshotted.
+hooks that logged nothing. Each page is screenshotted. Settings the local page can't
+show are warnings.
 
 Respondents advance in turns, one page each, so they read shared state the
 others have written, as concurrent respondents would. Answers are EDSL's
@@ -62,21 +63,25 @@ def run_check(
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as exc:
+        from edsl.utilities.optional_packages import playwright_command
+
         raise CheckUnavailable(
-            "--check needs Playwright: pip install playwright && playwright install chromium"
+            f"--check needs Playwright. Install it with: {playwright_command()}"
         ) from exc
 
     answers = answers or {}
     shots = Path(screenshots) if screenshots else run.output_dir / "check"
     shots.mkdir(parents=True, exist_ok=True)
     pages_report: list[dict] = []
-    warnings: list[str] = []
+    warnings: list[str] = run.not_shown()
 
     with sync_playwright() as p:
         try:
             browser = p.chromium.launch(channel=channel) if channel else p.chromium.launch()
         except Exception as exc:
-            raise CheckUnavailable(f"Couldn't start Chromium ({exc}). Run: playwright install chromium") from exc
+            from edsl.utilities.optional_packages import browser_command
+
+            raise CheckUnavailable(f"Couldn't start Chromium ({exc}). Run: {browser_command()}") from exc
         people = []
         for index in range(respondents):
             context = browser.new_context(viewport={"width": 1280, "height": 900})

@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EDSL · Shared state API</title>
+<style>
+*{box-sizing:border-box}
+body{margin:auto;max-width:990px;padding:3rem 1.25rem;background:#f6f7fa;color:#15283d;font:16px/1.5 system-ui,sans-serif}
+header{display:flex;justify-content:space-between;align-items:center;color:#276354;font-weight:650}
+h1{font-size:clamp(24px,4vw,36px);line-height:1.25;overflow-wrap:anywhere}
+label{display:block;font-weight:600;font-size:14px;margin:.8rem 0 .3rem}
+form,.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+input,textarea,button{border:1px solid #bac6d0;border-radius:6px;font:inherit;padding:.65rem .85rem}
+input{min-width:200px;flex:1}
+textarea,input,pre,code{font:14px/1.55 ui-monospace,monospace;overflow-wrap:anywhere}
+textarea{display:block;width:100%;resize:vertical}
+button{background:#126452;color:white;font-weight:600;cursor:pointer;border:0}
+button:hover{background:#0b4539}
+button:disabled{opacity:.6;cursor:wait}
+details{margin:1rem 0;background:white;border-radius:8px;border:1px solid #d4dce4}
+summary{cursor:pointer;padding:1rem;overflow-wrap:anywhere}
+summary b{display:inline-block;font-size:13px;color:#2c519b;min-width:56px}
+summary b.get{color:#126452}
+article{padding:0 1rem 1rem;border-top:1px solid #e2e7ee}
+pre{padding:1rem;color:#e5f2f8;background:#162c40;white-space:pre-wrap;border-radius:6px;max-height:440px;overflow:auto}
+small,p{color:#465c71}
+#message{color:#9a372d}
+</style>
+<header>EDSL &nbsp; / &nbsp; Shared state <small>OpenAPI 3.1</small></header>
+<h1 id="title">Explore the API</h1>
+<p>Enter the server token to load the machine definition and try requests. Commands change the selected session.</p>
+<label for="secret">Bearer token</label>
+<form id="login"><input id="secret" type="password" autocomplete="off" required><button>Load API</button></form>
+<p id="message" role="alert"></p>
+<main hidden>
+<button id="download">Download openapi.json</button>
+<label for="session">Session ID</label>
+<div class="row"><input id="session" placeholder="Create a session below or paste an ID"></div>
+<label for="context">Current context · JSON object</label>
+<textarea id="context" rows="2" spellcheck="false">{}</textarea>
+<section id="routes"></section>
+</main>
+<script>
+"use strict";
+const select = selector => document.querySelector(selector);
+const display = value => JSON.stringify(value, null, 2);
+function add(parent, tag, content) {
+  const node = document.createElement(tag);
+  node.textContent = content;
+  parent.append(node);
+  return node;
+}
+function sample(schema) {
+  if (schema.enum) return schema.enum[0];
+  if (schema.anyOf) return sample(schema.anyOf[0]);
+  if (schema.type === 'object')
+    return Object.fromEntries(Object.entries(schema.properties || {}).map(([k,v]) => [k,sample(v)]));
+  if (schema.type === 'boolean') return false;
+  if (schema.type === 'array') return schema.items.enum || [];
+  if (schema.type === 'integer' || schema.type === 'number') return schema.minimum ?? Math.min(0, schema.maximum ?? 0);
+  return '';
+}
+function headers() {
+  return {Authorization:'Bearer '+select('#secret').value};
+}
+function render(path, method, operation) {
+  const card = add(select('#routes'), 'details', '');
+  const summary = add(card, 'summary', '');
+  add(summary, 'b', method.toUpperCase()).className = method;
+  add(summary, 'code', path);
+  const body = add(card,'article','');
+  add(body,'p',operation.summary);
+  if (operation.description) add(body,'p',operation.description);
+  const contract = add(body,'details','');
+  add(contract,'summary','Request and response schemas');
+  add(contract,'pre',display(operation));
+  let editor;
+  if (operation.requestBody) {
+    const schema = operation.requestBody.content['application/json'].schema;
+    add(body,'label','Command inputs');
+    editor = add(body,'textarea',display(sample(schema)));
+    editor.setAttribute('aria-label',operation.summary+' inputs');
+    editor.rows = 6;
+    editor.spellcheck = false;
+  }
+  const create = path === '/sessions';
+  card.open = create;
+  const button = add(body,'button',create ? 'Create session' : 'Send request');
+  const result = add(body,'pre','');
+  result.hidden = true;
+  button.onclick = async () => {
+    result.hidden = false;
+    button.disabled = true;
+    try {
+      const id = select('#session').value.trim();
+      if (!create && !/^[0-9a-f-]{36}$/.test(id)) throw Error('Create or enter a session ID first.');
+      const options = {method,headers:headers()};
+      if (operation.parameters.some(p=>p.name==='X-EDSL-Current')) {
+        const value = JSON.stringify(JSON.parse(select('#context').value));
+        options.headers['X-EDSL-Current'] = value.replace(/[^\x20-\x7e]/g, c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'));
+      }
+      if (editor) {
+        options.headers['Content-Type'] = 'application/json';
+        options.body = editor.value;
+      }
+      const response = await fetch(path.replace('{id}',id),options);
+      const raw = await response.text();
+      result.textContent = response.status+' '+raw;
+      const data = JSON.parse(raw);
+      result.textContent = response.status+' '+display(data);
+      if (create && response.ok) select('#session').value = data.id;
+    } catch (error) {result.textContent = error.message;}
+    finally {button.disabled = false;}
+  };
+}
+select('#login').onsubmit = async event => {
+  event.preventDefault();
+  select('#message').textContent = '';
+  select('main').hidden = true;
+  try {
+    const response = await fetch('/openapi.json',{headers:headers()});
+    if (!response.ok) throw Error('Unable to load API. Check your server token.');
+    const spec = await response.json();
+    select('#title').textContent = spec.info.title;
+    select('#download').onclick = () => {
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(new Blob([display(spec)],{type:'application/json'}));
+      link.download = 'openapi.json';
+      link.click();
+      setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+    };
+    select('#routes').replaceChildren();
+    for (const [path,item] of Object.entries(spec.paths))
+      for (const [method,operation] of Object.entries(item)) render(path,method,operation);
+    select('main').hidden = false;
+  } catch (error) {select('#message').textContent = error.message;}
+};
+</script>
+</html>

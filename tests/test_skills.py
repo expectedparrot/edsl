@@ -181,6 +181,106 @@ def test_skills_search_indexes_worked_example_references():
     assert shared_state["snippet"]["path"] == "references/examples.md"
 
 
+@pytest.mark.parametrize(
+    "query,expected",
+    [
+        ("process simulation", "edsl-simulations"),
+        ("paired experiments", "edsl-simulations"),
+        ("compare mechanisms", "edsl-simulations"),
+        ("measure saved simulation results", "edsl-simulations"),
+        ("joint outcomes", "edsl-simulations"),
+        ("GMM", "edsl-simulations"),
+        ("cross-validation", "edsl-simulations"),
+        ("generative agents", "edsl-simulations"),
+        ("structural causal models", "edsl-simulations"),
+        ("SimPy", "edsl-simulations"),
+        ("discrete events", "edsl-simulations"),
+        ("survey quotas", "edsl-shared-state"),
+        ("live poll results", "edsl-shared-state"),
+        ("compile simulation plans", "edsl-shared-state-rust"),
+    ],
+)
+def test_simulation_and_survey_skill_routing(query, expected):
+    result = CliRunner().invoke(skills_command, ["search", query, "--limit", "1"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["data"]["results"][0]["name"] == expected
+
+
+def test_process_guide_runs_from_installed_skill(tmp_path):
+    runner = CliRunner()
+    name = "edsl-simulations"
+    result = runner.invoke(
+        skills_command, ["install", "--skill", name, "--target", str(tmp_path)]
+    )
+    assert result.exit_code == 0, result.output
+    bundle = tmp_path / name
+    for path in ("SKILL.md", "references/processes.md"):
+        guide = (bundle / path).read_text(encoding="utf-8")
+        # The first example in each guide is self-contained and needs no Cargo.
+        code = guide.split("```python\n", 1)[1].split("```", 1)[0]
+        scope = {}
+        exec(compile(code, str(bundle / path), "exec"), scope)
+        one, two = scope["rows"]
+        assert one["rejections"] == two["rejections"] == 0
+        assert len(one["abandoned"]) > 0 and not two["abandoned"]
+        assert len(one["completed"]) + len(one["abandoned"]) == len(two["completed"])
+
+
+def test_installed_paired_guide_reproduces_joint_counts(tmp_path, monkeypatch):
+    from edsl.__main__ import app
+    from edsl.sharedstate import CausalComparison
+
+    runner = CliRunner()
+    monkeypatch.chdir(tmp_path)
+    name = "edsl-simulations"
+    installed = runner.invoke(
+        skills_command, ["install", "--skill", name, "--target", str(tmp_path)]
+    )
+    assert installed.exit_code == 0, installed.output
+    path = tmp_path / name / "references" / "paired-experiments.md"
+    guide = path.read_text(encoding="utf-8")
+    pilot = guide.split("```python\n", 1)[1].split("```", 1)[0]
+    exec(compile(pilot, str(path), "exec"), {})
+    saved = CausalComparison.from_json(Path("comparison.json").read_text())
+    command = guide.split("```bash\n")[-1].split("```", 1)[0].replace("\\\n", " ")
+    ep, *args = shlex.split(command)
+    assert ep == "ep"
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    response = json.loads(result.output)
+    assert response["status"] == "ok" and not response["warnings"]
+    data = response["data"]
+    assert data["seeds"] == len(saved.seeds) == 4
+    assert Path("paired.html").is_file()
+    patterns = data["patterns"]
+    for level in (0.5, 0.75, 1.0):
+        for model in ("Simultaneous", "Random order"):
+            group = [r for r in patterns if r["model"] == model and r["level"] == level]
+            assert sum(r["count"] for r in group) == data["seeds"]
+            if model == "Simultaneous":
+                assert all(r["directions"]["drift"] == "unchanged" for r in group)
+
+
+def test_simpy_search_and_installed_plan_guides(tmp_path):
+    runner = CliRunner()
+    result = runner.invoke(skills_command, ["search", "SimPy", "--snippets"])
+    assert result.exit_code == 0, result.output
+    hits = {row["name"] for row in json.loads(result.stdout)["data"]["results"]}
+    for name, path in [
+        ("edsl-simulations", "references/discrete-events.md"),
+        ("edsl-shared-state-rust", "references/typed-plans.md"),
+    ]:
+        assert name in hits
+        shown = runner.invoke(skills_command, ["show", name, "--reference", path, "--json"])
+        assert shown.exit_code == 0, shown.output
+        guide = json.loads(shown.stdout)["data"]["files"][0]["content"]
+        installed = runner.invoke(
+            skills_command, ["install", "--skill", name, "--target", str(tmp_path)]
+        )
+        assert installed.exit_code == 0, installed.output
+        assert (tmp_path / name / path).read_text(encoding="utf-8") == guide
+
+
 def test_skills_search_discovers_public_packages_by_method():
     runner = CliRunner()
     for query in ("MaxDiff", "best-worst scaling", "green"):
@@ -618,3 +718,43 @@ def test_top_level_index_lists_guide():
 
     index = json.loads(CliRunner().invoke(cli_module.app, []).output)
     assert "guide" in index["data"]["commands"]
+
+
+@pytest.mark.parametrize("link", [False, True])
+def test_install_replaces_links_to_another_edsl(tmp_path, link):
+    from edsl.skills.cli import SKILLS_ROOT
+
+    target = tmp_path / "skills"
+    target.mkdir()
+    # The other environment may be gone, which leaves dangling links.
+    other = tmp_path / "old-venv/lib/python3.12/site-packages/edsl/skills"
+    for name in ("expectedparrot", "edsl-surveys"):
+        (target / name).symlink_to(other / name, target_is_directory=True)
+    unrelated = tmp_path / "team/skills/edsl-notes"
+    (target / "edsl-notes").symlink_to(unrelated, target_is_directory=True)
+    result = CliRunner().invoke(skills_command, [
+        "install", "--target", str(target), "--skill", "expectedparrot", *(["--link"] if link else [])
+    ])
+    assert result.exit_code == 0, result.output
+    removed = json.loads(result.output)["data"]["removed_links"]
+    # Copying removes the other linked skills too; linking changes only what was asked for.
+    expected = ["expectedparrot"] if link else ["edsl-surveys", "expectedparrot"]
+    assert removed == {str(target / name): str(other / name) for name in expected}
+    assert (target / "expectedparrot/SKILL.md").is_file()
+    assert (target / "expectedparrot").is_symlink() is link
+    if link:
+        assert (target / "expectedparrot").readlink() == SKILLS_ROOT / "expectedparrot"
+    assert (target / "edsl-notes").readlink() == unrelated
+
+
+def test_bundled_skill_links_resolve():
+    from edsl.skills.check_links import check
+
+    assert check() == []
+
+
+def test_link_checker_skips_only_fenced_examples():
+    from edsl.skills.check_links import _links
+
+    text = "[a](a.md)\n\n  ```markdown\n  ![x](x.png)\n  ```\n\n[b](b.md)\n"
+    assert _links(text) == ["a.md", "b.md"]

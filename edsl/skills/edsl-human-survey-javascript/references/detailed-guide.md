@@ -171,7 +171,7 @@ info@expectedparrot.com.
     `ep results event-summary`, `ep results state` and `ep results sql` then
     work as on fielded data, so analysis code can be written before fielding.
   - **Automated check.** `--check` visits every page in headless Chromium (needs
-    Playwright: `pip install playwright && playwright install chromium`). It reports
+    Playwright; if it is missing, the error gives the command to install it). It reports
     hook errors, blocked code, dropped `ep.log` events, console errors and hooks that
     logged nothing, screenshots each page, and exits non-zero on problems. Run this
     before asking a person to test. `--respondents 3` runs respondents in turns so they
@@ -197,8 +197,12 @@ info@expectedparrot.com.
     ep humanize serve-local survey.ep --schema humanize.json --answers answers.json \
       --compare-hosted "https://.../respond/human-surveys/<uuid>"
     ```
-  - **Not covered:** question types the offline renderer lacks, grouped pages,
-    timing limits, assistants and respondent links.
+  - **Not covered:** question types the offline renderer lacks, question formats
+    other than the default (such as sliders, dropdowns and matrix carousels), matrix
+    `item_labels`, `column_labels` and `cell_labels`, grouped pages, timing limits,
+    assistants and respondent links. A question with one of these formats or labels
+    appears in its default layout, with a warning when the run starts, in `--check`
+    and in the side panel. Check its layout with `ep humanize preview`.
 - **Runway previews don't run scripts** (see `edsl:edsl-human-survey-preview`). Check
   layout there, and test behaviour locally or on the live survey.
 - After deploying, have the researcher open `info["preview_url"]` with the browser's

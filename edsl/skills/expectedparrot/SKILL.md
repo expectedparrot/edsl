@@ -14,12 +14,18 @@ For common tasks, skip search. To read one overview, use `ep skills show NAME --
 | Task | Skill or command |
 | --- | --- |
 | Create or edit a questionnaire | `edsl-surveys` |
+| Let the user edit a survey online | `ep edit SURVEY.ep`, then `ep pull SURVEY.ep` when they finish |
 | Audit a draft questionnaire in Markdown or text | `ep surveys review-draft DRAFT` |
 | Audit a saved `.ep` questionnaire and select edits | `ep surveys audit SURVEY`, then `edsl-surveys` |
 | Ask a model or run a saved job | `edsl-run` |
 | Simulate respondents with different traits | `edsl-agent-lists` |
 | Have LLMs classify or rate many items | `edsl-judgment-evaluations` |
 | Import a respondent CSV | `edsl-agent-lists` |
+| Share quotas, assignments or live results across survey respondents | `edsl-shared-state` |
+| Build a causal experiment step by step from a hypothesis | `ep skills show edsl-simulations --reference references/causal-cli.md` |
+| Measure saved simulation runs, compare mechanisms or inspect joint outcomes across seeds | `edsl-simulations` |
+| Model queues, timed processes or interacting agents in a standalone experiment | `edsl-simulations` |
+| Compile machines or benchmark a Rust simulation | `edsl-shared-state-rust` |
 | Create a human survey link | `edsl-human-survey` |
 | Email survey respondents, or get response alerts, transcripts or AI summaries | `edsl-human-survey-notifications` |
 | Print a survey or collect scanned responses | `edsl-human-survey-paper` |
@@ -27,8 +33,21 @@ For common tasks, skip search. To read one overview, use `ep skills show NAME --
 | Rake respondent weights to population margins | `edsl-results` |
 | Audit assignments, exposure or response denominators | `edsl-results-validation` |
 | Summarize or export saved responses | `edsl-results` |
+| Write a report, memo or article about a study | `edsl-reports` |
 | Count fieldworker backups or recover their interviews | `ep surveys offline-inventory BACKUP.json`, then `edsl-offline-surveys` |
 | Organize a study or hand it off to a colleague | `edsl-study-files` |
+
+## Keep every survey in an `.ep` file
+
+Always save a survey as an `.ep` package before you run, publish or print it, and publish from that file. If a script builds it, end the script with `survey.git.save("survey.ep")`. From then on the `.ep` file is the survey. Rerunning the script would discard later edits, so change the file instead. It keeps every version, and the user can edit it online:
+
+1. `ep edit survey.ep` pushes it and opens the online editor. Send the user the returned `editor_url` too, and ask them to say when they are done. `--no-browser` only returns the link.
+2. `ep pull survey.ep` brings their changes into the same file. Do this before any other change to it. If both copies changed, the online one wins and the local one stays only in `ep log survey.ep`.
+3. Show the user what changed with `ep surveys diff survey.ep --from-ref COMMIT`, where COMMIT is the newest one `ep log survey.ep` listed before the pull.
+
+Make your own edits to the same file with `ep surveys update-question` and related commands. When the user asks to edit a survey, offer both ways. The online editor can't open surveys with shared state, so edit those only in the file. Publishing makes a separate copy, so these edits don't reach a live survey. Publishing again (see `edsl:edsl-human-survey`) creates a new link, and responses to the old link stay separate. Tell the user before they edit a live survey.
+
+For saved responses, generate every report from the source files with `ep results sql` or a script. Never put observed rows or computed totals into the script as literals. Pandas may not be installed, so in Python read answers with `Results.load("results.ep").select("answer.*").to_dicts()`, not `to_pandas()`.
 
 ## Leave work others can use
 

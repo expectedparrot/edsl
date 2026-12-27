@@ -216,7 +216,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         If not provided explicitly, it will attempt to obtain an API key from:
         1. The api_key parameter
         2. The class-level _class_api_key (if set via Coop._class_api_key = "key")
-        3. Environment variables or stored location in user's config directory
+        3. The project's .env, the environment, or the key saved by signing in
 
         Parameters:
             api_key (str, optional): API key for authentication with Expected Parrot.
@@ -227,8 +227,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
             interactive (bool): Allow browser login on an invalid API key. Disable for automation.
 
         Notes:
-            - The API key is stored in the EXPECTED_PARROT_API_KEY environment variable
-              or in a platform-specific config directory
+            - A key saved by signing in is only used for the site it was saved for
             - The URL is determined based on whether it's a production, staging,
               or development environment
             - The api_url for actual API endpoints is derived from the base URL
@@ -241,12 +240,14 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         """
         self.interactive = interactive
         self.ep_key_handler = ExpectedParrotKeyHandler()
+        self.url = url or CONFIG.EXPECTED_PARROT_URL
         # Priority: instance parameter > class-level setting > environment/stored
         self.api_key = (
-            api_key or self._class_api_key or self.ep_key_handler.get_ep_api_key()
+            api_key
+            or self._class_api_key
+            or self.ep_key_handler.get_ep_api_key(self.url)
         )
 
-        self.url = url or CONFIG.EXPECTED_PARROT_URL
         if self.url.endswith("/"):
             self.url = self.url[:-1]
         if "chickapi.expectedparrot" in self.url:
@@ -591,8 +592,8 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
                 print("\n✨ API key retrieved.")
                 self._logger.info("API key successfully retrieved via login")
 
-                self.ep_key_handler.store_ep_api_key(api_key)
-                print("\n✨ API key stored in .env file.")
+                saved_to = self.ep_key_handler.store_ep_api_key(api_key)
+                print(f"\n✨ API key saved to {saved_to}")
                 print("Rerun your code to try again with a valid API key.")
                 return
 
@@ -2990,10 +2991,16 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
             agent_list_uuid = agent_list_details.get("uuid")
         else:
             agent_list_uuid = None
+        from .suggested_alias import suggested_alias
+
         survey_details = self.push(
             object=survey,
             description=survey_description,
-            alias=survey_alias,
+            alias=(
+                suggested_alias(human_survey_name)
+                if survey_alias is None
+                else survey_alias
+            ),
             visibility=survey_visibility,
         )
         survey_uuid = survey_details.get("uuid")
@@ -3146,7 +3153,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         Get a QR code for a human survey's respondent URL.
 
         Generates the QR code locally using the optional ``qrcode`` dependency
-        (``pip install "edsl[full]"`` or ``pip install "qrcode[pil]"``).
+        (``pip install "qrcode[pil]"``).
 
         Parameters:
             human_survey_uuid: UUID of the human survey.
@@ -3164,11 +3171,11 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
 
         try:
             import qrcode  # noqa: F401
-        except ImportError:
-            raise ImportError(
-                "qrcode library is required for QR code generation. "
-                'Install it with: pip install "edsl[full]" or pip install "qrcode[pil]"'
-            )
+            import PIL  # noqa: F401
+        except ImportError as exc:
+            from ..utilities.optional_packages import missing_package
+
+            raise missing_package("Making a QR code", "qrcode[pil]", exc) from exc
 
         from ..scenarios.contrib.qr_code import QRCode
 
@@ -8494,9 +8501,9 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
 
         from .ep_key_handling import ExpectedParrotKeyHandler
 
-        ExpectedParrotKeyHandler().store_ep_api_key(api_key)
+        saved_to = ExpectedParrotKeyHandler().store_ep_api_key(api_key)
         load_dotenv()
-        print("\n✨ API key retrieved and stored in .env file.")
+        print(f"\n✨ API key retrieved and saved to {saved_to}")
 
     def login_streamlit(self, timeout: int = 120):
         """
@@ -8506,8 +8513,8 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         login link and status updates directly in the Streamlit UI.  The method
         will automatically poll the Expected Parrot server for the API-key
         associated with the generated auth-token and, once received, store it
-        via ``ExpectedParrotKeyHandler`` and write it to the local ``.env``
-        file so subsequent sessions pick it up automatically.
+        via ``ExpectedParrotKeyHandler`` so subsequent sessions pick it up
+        automatically.
 
         Parameters
         ----------
@@ -8524,9 +8531,9 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
             import streamlit as st
             from streamlit.runtime.scriptrunner import get_script_run_ctx
         except ModuleNotFoundError as exc:
-            raise ImportError(
-                "Streamlit is required for `login_streamlit`. Install it with `pip install streamlit`."
-            ) from exc
+            from ..utilities.optional_packages import missing_package
+
+            raise missing_package("`login_streamlit`", "streamlit", exc) from exc
 
         # Ensure we are actually running inside a Streamlit script. If not, give a
         # clear error message instead of crashing when `st.experimental_rerun` is
@@ -8937,9 +8944,8 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         renders the login link and status updates inside a Gradio UI.  It will
         poll the Expected Parrot server for the API-key associated with a newly
         generated auth-token and, once received, store it via
-        :pyclass:`~edsl.coop.ep_key_handling.ExpectedParrotKeyHandler` as well as
-        in the local ``.env`` file so subsequent sessions pick it up
-        automatically.
+        :pyclass:`~edsl.coop.ep_key_handling.ExpectedParrotKeyHandler` so
+        subsequent sessions pick it up automatically.
 
         Parameters
         ----------
@@ -8970,9 +8976,9 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         try:
             import gradio as gr
         except ModuleNotFoundError as exc:
-            raise ImportError(
-                "Gradio is required for `login_gradio`. Install it with `pip install gradio`."
-            ) from exc
+            from ..utilities.optional_packages import missing_package
+
+            raise missing_package("`login_gradio`", "gradio", exc) from exc
 
         import secrets
         from dotenv import load_dotenv

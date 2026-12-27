@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 import threading
 import weakref
+from copy import deepcopy
 
 from .dsl import Expr, Machine
 from .dsl_runtime import CommandResult, DSLValidationError
@@ -20,17 +21,21 @@ from .model import SharedState
 
 _ASSETS = Path(__file__).with_name("rust")
 _FILES = ("Cargo.toml", "Cargo.lock", "main.rs", "lib.rs", "runtime.rs", "session.rs")
+_SERVER_FILES = ("server.toml", "server.lock", "server.rs", "storage.rs", "docs.html")
 _WASM = "wasm32-unknown-unknown"
 # The general emitter uses generated identifiers and quotes user names as strings.
 _SIMPLE = set(
     """
     absolute add append_value at casefold contains divide drop_first exp first get
+    sqrt sin cos floor log atan2 power without_key
     length logsumexp multiply put_value remove_value strip subtract take values
 """.split()
 )
 _REDUCERS = {
     "count_by",
     "sum",
+    "mean",
+    "median",
     "latest_by",
     "sort_records",
     "count_equal",
@@ -48,9 +53,9 @@ _EXPRESSIONS = (
     | _COMPARE.keys()
     | set(
         """
-    ref record type reduce equals not_equals and or if not let fold iterate map_items
-    filter_items map_sequence concat minimum seeded_integer seeded_order decimal_units
-    round_ratio map_of
+    indexed_get ref record type reduce equals not_equals and or if not let fold iterate map_items
+    filter_items sort_items map_sequence concat minimum seeded_integer seeded_order splitmix_integer splitmix_shuffle within_radius decimal_units
+    round_ratio map_of neural_network
 """.split()
     )
 )
@@ -162,6 +167,11 @@ class _Emitter:
         op, args, kw = node.op, node.args, node.kwargs
         if op == "ref":
             return f'c.lookup({_quote(kw["namespace"])}, {_quote(kw["name"])}, &{emit(kw.get("default"))})?.clone()'
+        if op == "indexed_get":
+            source, key, default = args
+            ns = source.kwargs["namespace"]
+            name = source.kwargs["name"]
+            return f"get(c.lookup({_quote(ns)}, {_quote(name)}, &V::Null)?, V::from(text(&{emit(key)})?), {emit(default)})?"
         if op == "get":
             source, key, default = args
             if (
@@ -181,13 +191,35 @@ class _Emitter:
         if op == "record":
             return emit(kw)
         if op == "reduce":
-            return f"{args[0]}({emit(args[1])}, {emit(kw)})?"
+            context = "c, " if args[0] in ("mean", "median") else ""
+            return f"{args[0]}({context}{emit(args[1])}, {emit(kw)})?"
+        if op == "neural_network":
+            # The validated coefficients are static f64 slices. Only the feature
+            # expressions cross the JSON value boundary on each prediction.
+            layers = []
+            for layer in kw["layers"]:
+                weights = ",".join(
+                    repr(float(w)) for row in layer["weights"] for w in row
+                )
+                bias = ",".join(repr(float(b)) for b in layer["bias"])
+                activation = _quote(layer["activation"])
+                layers.append(
+                    f"DenseLayer {{ weights: &[{weights}], bias: &[{bias}], activation: {activation} }}"
+                )
+            features = ", ".join(map(emit, args))
+            return f"neural_network(c, &[{features}], &[{', '.join(layers)}])?"
         if op == "let":
             return f"""{{
                 let bound = {emit(args[0])};
                 let c = &c.bind({_quote(kw["name"])}, &bound);
                 {emit(kw["body"])}
             }}"""
+        if op == "sort_items":
+            reverse = "true" if kw.get("descending", False) else "false"
+            return f"""sort_items(c, {emit(args[0])}, {reverse}, |item| {{
+                let c = &c.bind({_quote(kw["item"])}, item);
+                Ok({emit(kw["key"])})
+            }})?"""
         if op in ("map_sequence", "filter_items", "map_items"):
             if op == "map_items":
                 return f"""{{
@@ -264,7 +296,15 @@ class _Emitter:
             return f"V::Bool(compare(&{a[0]}, &{a[1]})?.{_COMPARE[op]}())"
         if op in ("minimum", "concat", "map_of"):
             return f"{op}(vec![{', '.join(a)}])?"
-        if op in ("seeded_order", "seeded_integer", "decimal_units", "round_ratio"):
+        if op in (
+            "seeded_order",
+            "seeded_integer",
+            "splitmix_integer",
+            "splitmix_shuffle",
+            "within_radius",
+            "decimal_units",
+            "round_ratio",
+        ):
             a.append(emit(kw))
         elif op not in _SIMPLE:
             raise ValueError(f"Unsupported Rust operator {op!r}")
@@ -399,6 +439,9 @@ class RustCompiler:
             else {definition.name: definition}
         )
         self.names = tuple(machines)
+        # Freeze the HTTP contract alongside the generated code, even if the
+        # author later edits the original machine's input maps.
+        self._machines = deepcopy(machines)
         from .rust_native import specialize
 
         self.native_modules = {}
@@ -470,8 +513,14 @@ fn run_one(request: &V) -> R<V> {{
         """Machine-specific Rust source. The support functions live in runtime.rs."""
         return self._source
 
-    def write(self, directory) -> Path:
+    def _server_spec(self):
+        from .server_schema import openapi
+
+        return json.dumps(openapi(self._machines), allow_nan=False).encode()
+
+    def write(self, directory, *, server=False) -> Path:
         """Write a new Cargo project without overwriting existing files."""
+        spec = self._server_spec() if server else None
         root = Path(directory)
         root.mkdir(parents=True, exist_ok=True)
         if any(root.iterdir()):
@@ -483,6 +532,14 @@ fn run_one(request: &V) -> R<V> {{
                 _ASSETS / name, (src if name.endswith(".rs") else root) / name
             )
         (src / "machines.rs").write_text(self.source(), encoding="utf-8")
+        if server:
+            with (root / "Cargo.toml").open("ab") as manifest:
+                manifest.write(b"\n" + (_ASSETS / "server.toml").read_bytes())
+            shutil.copyfile(_ASSETS / "server.lock", root / "Cargo.lock")
+            shutil.copyfile(_ASSETS / "server.rs", src / "main.rs")
+            for name in ("storage.rs", "docs.html"):
+                shutil.copyfile(_ASSETS / name, src / name)
+            (src / "openapi.json").write_bytes(spec)
         return root
 
     def _cache_path(self, target, cache_dir):
@@ -531,6 +588,10 @@ fn run_one(request: &V) -> R<V> {{
         )
         for name in _FILES:
             key.update(hashlib.sha256((_ASSETS / name).read_bytes()).digest())
+        if target == "server":
+            for name in _SERVER_FILES:
+                key.update(hashlib.sha256((_ASSETS / name).read_bytes()).digest())
+            key.update(self._server_spec())
         key.update(self.source().encode())
         return root / (key.hexdigest() + (".wasm" if target == "wasm" else _EXE))
 
@@ -546,8 +607,8 @@ fn run_one(request: &V) -> R<V> {{
             return path
 
     def _build(self, output, target, cache, cache_dir):
-        if target not in ("native", "wasm"):
-            raise ValueError("target must be native or wasm")
+        if target not in ("native", "wasm", "server"):
+            raise ValueError("target must be native, wasm or server")
         path = Path(output).absolute() if output is not None else None
         if path is not None:
             if path.exists():
@@ -577,7 +638,7 @@ fn run_one(request: &V) -> R<V> {{
                 if self._temp is None:
                     self._temp = tempfile.TemporaryDirectory(prefix="edsl-machine-")
                 path = Path(self._temp.name) / (
-                    "machine.wasm" if target == "wasm" else "machine" + _EXE
+                    "machine.wasm" if target == "wasm" else target + _EXE
                 )
             if not path.exists():
                 self._cargo_build(path, target)
@@ -585,7 +646,7 @@ fn run_one(request: &V) -> R<V> {{
 
     def _cargo_build(self, path, target):
         with tempfile.TemporaryDirectory(prefix="edsl-build-") as tmp:
-            root = self.write(tmp)
+            root = self.write(tmp, server=target == "server")
             args = ["cargo", "build", "--locked", "--release", "--target-dir", "target"]
             if target == "wasm":
                 args += ["--lib", "--target", _WASM]
@@ -599,7 +660,7 @@ fn run_one(request: &V) -> R<V> {{
             result = subprocess.run(args, cwd=root, capture_output=True, text=True)
             if result.returncode:
                 raise RuntimeError(f"Cargo build failed: {result.stderr.strip()}")
-            if target == "native":
+            if target in ("native", "server"):
                 # Cargo's configured build target can add a target-specific directory.
                 executables = [
                     msg["executable"]
@@ -619,7 +680,7 @@ fn run_one(request: &V) -> R<V> {{
     def _copy_artifact(artifact, path, target):
         with artifact.open("rb") as src, path.open("xb") as dst:
             shutil.copyfileobj(src, dst)
-        if target == "native":
+        if target != "wasm":
             path.chmod(artifact.stat().st_mode & 0o777)
 
     def _active(self, worker):

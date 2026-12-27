@@ -16,7 +16,7 @@ ep humanize create --survey survey.ep --schema web.json --name "Feedback"
 ep humanize schema get UUID
 ```
 
-Use saved question names. Omit the schema for default settings. Verify deployed settings with the returned UUID. The creation receipt supplies separate respondent, preview and management URLs. Preview a local draft with `ep humanize preview --survey survey.ep --schema web.json`. Revise existing settings with `schema create --base-schema current.json`.
+Publish from an `.ep` file, not from a survey that exists only in a script, so the user can edit it online with `ep edit survey.ep`. Use saved question names. Omit the schema for default settings. Verify deployed settings with the returned UUID. The creation receipt supplies separate respondent, preview and management URLs. Preview a local draft with `ep humanize preview --survey survey.ep --schema web.json`. Revise existing settings with `schema create --base-schema current.json`.
 
 Invitations require a delivery. Check `ep humanize email-access` before relying on email. For invitations, answer alerts and webhooks, see `edsl:edsl-human-survey-notifications`.
 

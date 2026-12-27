@@ -103,14 +103,23 @@ Use `--setup` if you want to choose the installation scope explicitly.
 
 For example, `bash harnesses/install.sh antigravity --setup project --launch` sets up the current project and opens Antigravity. It supports macOS, Linux, and WSL.
 
-Linked skills (`full` and `project`) track updates in their chosen environment. Rerun the same installer command after an upgrade to pick up new or retired skills, then start a fresh agent session. If a destination already holds a copy or a link to another environment, the installer identifies the conflict. Move the conflicting entries outside the discovery directory before retrying. Older user-level copies may also appear alongside project skills.
+Linked skills (`full` and `project`) track updates in their chosen environment. Rerun the same installer command after an upgrade to pick up new or retired skills, then start a fresh agent session. The installer replaces links to EDSL skills in another environment, and lists where they pointed under `removed_links`. If a destination holds anything else it cannot update, such as a copy where it would add a link, the installer identifies the conflict. Move the conflicting entries outside the discovery directory before retrying. Older user-level copies may also appear alongside project skills.
 
 The installer installs or updates EDSL from GitHub (`main` by default, or
-`EDSL_REQUIREMENT` when supplied). It installs base EDSL; provider SDKs can be
-added with `edsl[inference]` in that same environment when needed for direct
-provider calls. The installer runs `ep auth status` and, if
+`EDSL_REQUIREMENT` when supplied). EDSL needs Python 3.10–3.13. Without `uv` or a
+supported Python, the installer downloads a private copy of `uv` to
+`~/.local/share/edsl/uv`, which fetches Python 3.12. It installs
+`edsl[agent]`, which covers printing and scanning, QR codes, spreadsheet and Word
+exports, charts, local survey review and browser screenshots. It also downloads
+the small headless browser that Playwright uses, and continues without it if that
+fails. Provider SDKs, notebook tools and other extras stay optional: the error for a missing package gives the command that
+adds it to that environment. A custom `EDSL_REQUIREMENT` is used as given, so
+include `[agent]` in it for the same features. `pip install edsl` still installs
+only the base package. The installer runs `ep auth status` and, if
 `data.authenticated` is false, starts `ep auth login`. Complete the Expected
-Parrot sign-in in your browser. For an existing installation, run
+Parrot sign-in in your browser. The key is saved for your user account, so it
+works in every directory. A key in a project's `.env` or in
+`EXPECTED_PARROT_API_KEY` takes precedence. For an existing installation, run
 `ep auth status`, use `ep auth login` if needed, and check the status again
 before reporting that cloud access is ready. Never print API keys. This is
 separate from model-provider credentials: direct inference with a provider

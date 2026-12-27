@@ -410,8 +410,8 @@ def register(humanize: click.Group) -> None:
             output(
                 {
                     "object_type": type(filters).__name__,
-                    "filter_count": len(filters) if hasattr(filters, "__len__") else None,
-                    "filters": jsonable(filters.to_list() if hasattr(filters, "to_list") else filters),
+                    "filter_count": len(filters),
+                    "filters": [jsonable(f.to_dict(add_edsl_version=False)) for f in filters],
                 }
             )
         except SystemExit:
@@ -979,7 +979,7 @@ def register(humanize: click.Group) -> None:
                 server.shutdown()
             report["output_dir"] = str(folder)
             (folder / "compare.json").write_text(json.dumps(report, indent=2))
-            output(report, warnings=report.pop("notes"))
+            output(report, warnings=run.not_shown() + report.pop("notes"))
             if not report["same"]:
                 sys.exit(EXIT_VALIDATION)
             return
@@ -1026,7 +1026,8 @@ def register(humanize: click.Group) -> None:
                   suggestion="The first run downloads Expected Parrot's respondent renderer; connect once, then it's cached.",
                   exit_code=EXIT_ERROR)
         output({"url": server.url, **run.describe(),
-                "stop": "Press Ctrl-C to stop; completed responses are then saved to results.ep."})
+                "stop": "Press Ctrl-C to stop; completed responses are then saved to results.ep."},
+               warnings=run.not_shown())
         sys.stdout.flush()  # the command keeps running; callers read the URL now
         import signal
 
@@ -1034,6 +1035,8 @@ def register(humanize: click.Group) -> None:
             raise KeyboardInterrupt
 
         signal.signal(signal.SIGTERM, _stop)  # stop the same way as Ctrl-C
+        # A script's background job starts with Ctrl-C ignored.
+        signal.signal(signal.SIGINT, _stop)
         try:
             while True:
                 time.sleep(3600)
@@ -1101,8 +1104,8 @@ def register(humanize: click.Group) -> None:
     @click.option("--presentation", type=click.Choice(["question", "group"]), help="Display one question or one question group per page.")
     @click.option("--optional", "optional_questions", multiple=True, help="Question to mark optional. Repeat or use 'all'.")
     @click.option("--required", "required_questions", multiple=True, help="Question to mark required. Repeat or use 'all'.")
-    @click.option("--format", "format_specs", multiple=True, help="QUESTION=radio|dropdown|input. Repeat for multiple questions.")
-    @click.option("--slider", "slider_specs", multiple=True, help="QUESTION:MIN:MAX:STEP numerical slider config.")
+    @click.option("--format", "format_specs", multiple=True, help="QUESTION=radio|dropdown|stars|input|thermometer|gauge. Repeat for multiple questions.")
+    @click.option("--slider", "slider_specs", multiple=True, help="QUESTION:MIN:MAX:STEP numerical slider config. With --format thermometer or gauge, sets that format's bounds.")
     @click.option("--comment", "comment_specs", multiple=True, help="QUESTION=LABEL comment field. Repeat for multiple questions.")
     @click.option("--select-exact-answer", "exact_answer_specs", multiple=True, help="QUESTION=ANSWER multiple-choice attention check.")
     @click.option("--interview-mode", "interview_mode_specs", multiple=True, help="QUESTION=text|voice|both.")
@@ -1380,7 +1383,6 @@ def register(humanize: click.Group) -> None:
             error(
                 "DEPENDENCY_ERROR",
                 str(e),
-                suggestion='Install QR support with pip install "edsl[full]" or pip install "qrcode[pil]".',
                 exit_code=EXIT_ERROR,
             )
         except SystemExit:
@@ -1482,7 +1484,6 @@ def register(humanize: click.Group) -> None:
             error(
                 "DEPENDENCY_ERROR",
                 str(e),
-                suggestion='Install QR support with pip install "edsl[full]" or pip install "qrcode[pil]".',
                 exit_code=EXIT_ERROR,
             )
         except SystemExit:
@@ -2380,8 +2381,8 @@ def register(humanize: click.Group) -> None:
     @click.option("--validate/--no-validate", "validate_schema", default=True, help="Validate locally when --survey is provided.")
     @click.option("--optional", "optional_questions", multiple=True, help="Question to mark optional. Repeat or use 'all'.")
     @click.option("--required", "required_questions", multiple=True, help="Question to mark required. Repeat or use 'all'.")
-    @click.option("--format", "format_specs", multiple=True, help="QUESTION=radio|dropdown|input. Repeat for multiple questions.")
-    @click.option("--slider", "slider_specs", multiple=True, help="QUESTION:MIN:MAX:STEP numerical slider config.")
+    @click.option("--format", "format_specs", multiple=True, help="QUESTION=radio|dropdown|stars|input|thermometer|gauge. Repeat for multiple questions.")
+    @click.option("--slider", "slider_specs", multiple=True, help="QUESTION:MIN:MAX:STEP numerical slider config. With --format thermometer or gauge, sets that format's bounds.")
     @click.option("--comment", "comment_specs", multiple=True, help="QUESTION=LABEL comment field. Repeat for multiple questions.")
     @click.option("--select-exact-answer", "exact_answer_specs", multiple=True, help="QUESTION=ANSWER multiple-choice attention check.")
     @click.option("--interview-mode", "interview_mode_specs", multiple=True, help="QUESTION=text|voice|both.")
@@ -2534,6 +2535,11 @@ def register(humanize: click.Group) -> None:
                 back_button=back_button,
                 no_back_past_questions=no_back_past_questions,
             )
+            # The server merges this into the stored settings, so a stored
+            # request_response has to be turned off, not left out.
+            for entry in (schema.get("questions") or {}).values():
+                if isinstance(entry, dict) and entry.get("optional") is False:
+                    entry.setdefault("request_response", False)
             if survey is not None and validate_schema:
                 _validate_humanize_schema(survey, _schema_for_local_validation(schema), survey_path)
 
@@ -3794,16 +3800,32 @@ def register(humanize: click.Group) -> None:
         for question_name in _expand_question_names(optional_questions, survey):
             _question_entry(questions, question_name)["optional"] = True
         for question_name in _expand_question_names(required_questions, survey):
-            _question_entry(questions, question_name)["optional"] = False
+            entry = _question_entry(questions, question_name)
+            entry["optional"] = False
+            # Only valid on an optional question
+            entry.pop("request_response", None)
 
+        rating_formats: dict[str, str] = {}
         for question_name, format_type in _parse_key_value_specs(format_specs, "--format"):
-            if format_type not in {"radio", "dropdown", "input"}:
-                _humanize_usage_error("--format values must be radio, dropdown, or input.")
-            _question_entry(questions, question_name)["format"] = {"type": format_type}
+            rating_formats.pop(question_name, None)
+            if format_type not in {"radio", "dropdown", "stars", "input", "thermometer", "gauge"}:
+                _humanize_usage_error(
+                    "--format values must be radio, dropdown, stars, input, thermometer, or gauge."
+                )
+            entry = _question_entry(questions, question_name)
+            new_format = {"type": format_type}
+            if format_type in {"thermometer", "gauge"}:
+                # These share the slider's bounds, so changing the look keeps them.
+                previous = entry.get("format") or {}
+                new_format.update(
+                    {key: previous[key] for key in ("min", "max", "step") if key in previous}
+                )
+                rating_formats[question_name] = format_type
+            entry["format"] = new_format
 
         for question_name, min_value, max_value, step in _parse_slider_specs(slider_specs):
             _question_entry(questions, question_name)["format"] = {
-                "type": "slider",
+                "type": rating_formats.get(question_name, "slider"),
                 "min": min_value,
                 "max": max_value,
                 "step": step,
@@ -4367,14 +4389,19 @@ def register(humanize: click.Group) -> None:
         fragment the server merges into the stored logo. Validating it here
         would reject it for the source and alt that the stored logo already
         supplies, so it is left out of the copy.
+
+        Likewise, request_response without optional relies on the stored question
+        being optional. The copy assumes it is; the server checks the merged result.
         """
-        branding = (schema.get("survey") or {}).get("branding") or {}
+        partial = json.loads(json.dumps(schema))
+        branding = (partial.get("survey") or {}).get("branding") or {}
         logo = branding.get("logo") or {}
         if logo and "source" not in logo:
-            partial = json.loads(json.dumps(schema))
             partial["survey"].pop("branding", None)
-            return partial
-        return schema
+        for entry in (partial.get("questions") or {}).values():
+            if isinstance(entry, dict) and entry.get("request_response"):
+                entry.setdefault("optional", True)
+        return partial
 
 
     def _save_edsl_object(obj, output_path: str) -> dict:

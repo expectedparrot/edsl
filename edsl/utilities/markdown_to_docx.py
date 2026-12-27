@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import tempfile
 
+from .pandoc import pandoc_path
+
 
 class MarkdownToDocx:
     def __init__(self, markdown_content: str, filename: Optional[str] = None):
@@ -20,7 +22,7 @@ class MarkdownToDocx:
     def _check_pandoc(self):
         """Check if pandoc is installed and accessible."""
         try:
-            subprocess.run(["pandoc", "--version"], capture_output=True, check=True)
+            subprocess.run([pandoc_path(), "--version"], capture_output=True, check=True)
         except (subprocess.CalledProcessError, FileNotFoundError):
             raise RuntimeError(
                 "Pandoc is not installed or not found in PATH. "
@@ -47,7 +49,7 @@ class MarkdownToDocx:
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
         # Build pandoc command
-        cmd = ["pandoc", "-f", "markdown", "-t", "docx", "-o", str(output_path)]
+        cmd = [pandoc_path(), "-f", "markdown", "-t", "docx", "-o", str(output_path)]
 
         # Add reference doc if provided
         if "reference_doc" in options:
@@ -112,7 +114,7 @@ class MarkdownToDocx:
             bool: True if template was created successfully, False otherwise
         """
         try:
-            cmd = ["pandoc", "--print-default-data-file", "reference.docx"]
+            cmd = [pandoc_path(), "--print-default-data-file", "reference.docx"]
 
             with open(output_path, "wb") as f:
                 subprocess.run(cmd, stdout=f, check=True)

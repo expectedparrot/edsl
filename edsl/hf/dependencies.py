@@ -7,6 +7,6 @@ def require(module):
     try:
         return importlib.import_module(module)
     except ImportError as exc:
-        raise ImportError(
-            f"Hugging Face interchange requires {module}. Install with: pip install 'edsl[hf]'"
-        ) from exc
+        from edsl.utilities.optional_packages import missing_package
+
+        raise missing_package("Hugging Face interchange", "edsl[hf]", exc) from exc
