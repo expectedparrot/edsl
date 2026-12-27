@@ -204,6 +204,39 @@ def test_state_plan_measurements(tmp_path):
         assert json.loads(bad.output)["status"] == "error"
 
 
+def test_state_measure_default_views(tmp_path):
+    from dataclasses import replace
+
+    from edsl.examples.shared_state.simulation_plans import opinions
+    from edsl.sharedstate import SimulationResults
+
+    saved = replace(opinions(), record={}, history=True).run()
+    source = tmp_path / "default.json"
+    source.write_text(saved.to_json())
+    dest = tmp_path / "measured.json"
+    result = CliRunner().invoke(
+        app,
+        [
+            "state",
+            "measure",
+            str(source),
+            "--add",
+            "size",
+            "count",
+            "people.opinion",
+            "-o",
+            str(dest),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    response = json.loads(result.output)
+    assert response["status"] == "ok" and not response["warnings"]
+    measured = SimulationResults.from_json(dest.read_text())
+    for table in ("runs", "rounds"):
+        assert saved.rows[table]
+        assert measured.rows[table] == [dict(row, size=4) for row in saved.rows[table]]
+
+
 def test_state_measure_offline_preserves_logs(tmp_path):
     from edsl.examples.shared_state.simulation_plans import opinions
     from edsl.sharedstate import SimulationResults

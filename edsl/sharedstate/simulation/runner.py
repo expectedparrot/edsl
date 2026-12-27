@@ -46,13 +46,12 @@ class SimulationResults:
 
         No simulation or inference runs. Events and decision logs are retained.
         """
-        from .measurements import RESERVED, validate
+        from .measurements import saved_observer
 
         runs = self.rows["runs"]
         if not runs:
             raise ValueError("Expected saved trial rows")
-        columns = {k for k in runs[0] if k.isidentifier() and k not in RESERVED}
-        observer = validate(columns, expressions)
+        observer, columns = saved_observer(runs[0], expressions)
         runtime = default_runtime()
         rows = dict(self.rows)
         for table in ("runs", "rounds"):
@@ -61,7 +60,7 @@ class SimulationResults:
                 try:
                     if expressions.keys() & row.keys():
                         raise ValueError("Measurement overwrites a saved column")
-                    values = {k: row[k] for k in columns}
+                    values = {name: row[key] for key, name in columns.items()}
                     current = {"round": row["round"], "seed": str(row["seed"])}
                     extra = runtime.render_view(observer, values, current=current)
                 except (ArithmeticError, TypeError, ValueError, KeyError) as exc:

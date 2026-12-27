@@ -1014,9 +1014,12 @@ Select three tellers in the report. For the 12 simulated arrivals, 985 of
 the count is unchanged. The two outcomes are mechanically linked because
 every arrival either leaves or completes service.
 
-In Python, use `results.measure(left=field("abandoned").length())`. A
-measurement can use only information present in the saved rows. Missing
-round histories cannot be recovered from terminal outcomes.
+In Python, use `results.measure(left=field("abandoned").length())`. If the
+plan omitted `record`, use the full saved view name, such as
+`--add size count people.opinion` or
+`results.measure(size=field("people.opinion").length())`. Offline measurements
+can use only information present in the saved rows. Missing round histories
+cannot be recovered from terminal outcomes.
 
 #### Read a paired change
 

@@ -81,6 +81,25 @@ def test_process_measurements_leave_service_draws_intact():
         assert row["left"] == len(row["abandoned"])
 
 
+def test_offline_default_views_bind_only_exact_saved_names():
+    saved = replace(opinions(), record={}).run()
+    size = field("people.opinion").length()
+    for name in ("param.weight", "run_id", "people", "people.missing", "_view0"):
+        with pytest.raises(ValueError):
+            saved.measure(value=field(name))
+
+    # A derived column may share a machine name or an internal field name.
+    measured = saved.measure(people=size, _view0=field("observer.mean"))
+    again = measured.measure(
+        total=field("people") + size,
+        difference=field("_view0") - field("observer.mean"),
+    )
+    assert size.to_dict() == field("people.opinion").length().to_dict()
+    for row in again.rows["runs"] + again.rows["rounds"]:
+        assert row["total"] == 8
+        assert row["difference"] == 0
+
+
 def test_only_explicit_recorded_columns_and_trial_context_are_visible():
     base = opinions()
     with pytest.raises(ValueError, match="explicit record"):

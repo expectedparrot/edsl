@@ -1,5 +1,7 @@
 """Compile derived columns as one read-only view over a recorded row."""
 
+from copy import deepcopy
+
 from ..dsl import Expr, Machine, StateType, choose, current, state_field, walk
 
 
@@ -28,6 +30,36 @@ def observer(record, expressions, machines=()):
     recording = current("round", -1) >= 0
     view = {k: choose(recording, x, None) for k, x in expressions.items()}
     return Machine(name, {}, fields, {}, view)
+
+
+def saved_observer(row, expressions):
+    """Bind flat saved columns to the state fields used by the offline view."""
+    columns = {k: k for k in row if k not in RESERVED and not k.startswith("param.")}
+    # The DSL interprets dots as path separators. Give each machine.view
+    # column a private field name without changing the saved row or caller's Expr.
+    if any("." in k for k in columns):
+        expressions = deepcopy(expressions)
+        refs = [
+            x
+            for x in walk(expressions)
+            if isinstance(x, Expr)
+            and x.op == "ref"
+            and x.kwargs.get("namespace") == "state"
+        ]
+        used = (
+            columns.keys() | expressions.keys() | {x.kwargs.get("name") for x in refs}
+        )
+        for i, key in enumerate(columns):
+            if "." in key:
+                name = f"_view{i}"
+                while name in used:
+                    name += "_"
+                columns[key] = name
+        for ref in refs:
+            key = ref.kwargs.get("name")
+            if key in columns:
+                ref.kwargs["name"] = columns[key]
+    return validate(set(columns.values()), expressions), columns
 
 
 def validate(record, expressions):
