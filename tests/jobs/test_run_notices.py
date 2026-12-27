@@ -63,6 +63,25 @@ def test_quiet_when_nothing_failed(capsys):
     assert capsys.readouterr().err == ""
 
 
+@pytest.mark.parametrize("comment", ["Question skipped.", "Task was skipped."])
+def test_skipped_questions_are_not_failures(comment):
+    skipped = row("a", validated=False)
+    skipped["comments_dict"] = {"q1_comment": comment}
+    assert failed_answers_message(Rows([skipped])) is None
+
+
+def test_piped_cli_output_still_warns(tmp_path):
+    from click.testing import CliRunner
+
+    from edsl.__main__ import app
+
+    path = tmp_path / "job.ep"
+    _failing_job().save(str(path))
+    result = CliRunner().invoke(app, ["run", str(path), "--local", "--output", "-"])
+    assert "1 of 1 answers failed" in result.stderr
+    assert "WARNING" not in result.stdout
+
+
 def test_quiet_for_background_runs_and_when_silenced(capsys):
     rows = Rows([row("a", TIMEOUT)])
     with silence_failed_answers():

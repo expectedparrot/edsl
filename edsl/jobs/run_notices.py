@@ -41,10 +41,21 @@ def _reason(result, name: str) -> str:
     return f"{message} (caused by {', '.join(causes)})" if causes else message
 
 
+def _skipped(result, name: str) -> bool:
+    """Some runs record a question skipped by survey logic only in its comment."""
+    comment = (result.get("comments_dict") or {}).get(f"{name}_comment")
+    return comment in ("Question skipped.", "Task was skipped.")
+
+
 def failed_answers_message(results, job_uuid: Optional[str] = None) -> Optional[str]:
     """Say how many answers failed, for which models and why, or return None."""
     health = results.answer_health()
-    failed = [row for row in health if row["status"] == "failed"]
+    failed = [
+        row
+        for row in health
+        if row["status"] == "failed"
+        and not _skipped(results[row["result_index"]], row["question_name"])
+    ]
     if not failed:
         return None
     groups = Counter(

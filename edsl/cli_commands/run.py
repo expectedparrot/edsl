@@ -227,7 +227,11 @@ def register(app: click.Group) -> None:
                       exit_code=EXIT_VALIDATION)
         envelope_warnings = scenario_field_warnings(job)
         from edsl.config import CONFIG
-        from edsl.jobs.run_notices import failed_answers_message, silence_failed_answers
+        from edsl.jobs.run_notices import (
+            failed_answers_message,
+            notify_failed_answers,
+            silence_failed_answers,
+        )
 
         original_api_timeout = CONFIG.EDSL_API_TIMEOUT
         try:
@@ -321,6 +325,8 @@ def register(app: click.Group) -> None:
             try:
                 saved = save_results(results_obj, output_path or save)
                 if raw_output_written(saved):
+                    # Raw Results fill stdout, so there is no envelope to warn in.
+                    notify_failed_answers(results_obj)
                     return
             except SystemExit:
                 raise
