@@ -469,4 +469,3 @@ _HANDLERS = {
     "claim.validity_end": _end_validity,
     "claim.review": _review,
 }
-

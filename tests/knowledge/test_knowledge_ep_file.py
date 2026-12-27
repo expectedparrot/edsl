@@ -148,3 +148,41 @@ def test_a_failed_write_leaves_the_ep_file_alone(tmp_path: Path) -> None:
     )
     assert result.exit_code != 0
     assert Path(archive).read_bytes() == before
+
+
+def test_rejected_claim_snapshot_stays_out_of_directory_and_package(tmp_path):
+    root = tmp_path / "acme"
+    kb = KnowledgeBase("Acme", path=root)
+    kb.kind("Company")
+    kb.entity("Company", "Acme")
+    kb.question("employees", "Company", "Int")
+    source = tmp_path / "rejected.html"
+    source.write_bytes(PAGE)
+    result = CliRunner().invoke(
+        app,
+        [
+            "knowledge", "record", "--path", str(root), "--subject", "Acme",
+            "--question", "employees", "--value", "invalid", "--valid-from",
+            "2026-01-01", *EVIDENCE, "--snapshot", str(source),
+        ],
+    )
+    assert result.exit_code != 0
+    assert json.loads(result.output)["error"]["code"] == "VALUE_TYPE_ERROR"
+    assert not kb.evidence()
+    assert not kb.to_dict()["artifacts"]
+    archive = tmp_path / "acme.ep"
+    ep("pack", str(archive), "-m", "After rejection", "--path", str(root))
+    assert not KnowledgeBase.git.load(archive, sync_coop=False).to_dict()["artifacts"]
+
+
+def test_conflicting_retry_does_not_store_a_second_snapshot(tmp_path):
+    kb = KnowledgeBase("Acme", path=tmp_path / "acme")
+    evidence = dict(
+        source_title="Acme", source_type="web", url="https://example.com",
+        retrieved_at="2026-01-01", excerpt="Acme", idempotency_key="acme",
+    )
+    saved = kb.capture_evidence(**evidence, snapshot=PAGE)
+    with pytest.raises(KnowledgeBaseError, match="another request"):
+        kb.capture_evidence(**evidence, snapshot=b"rejected source")
+    assert kb.snapshot(saved["evidence_id"]) == PAGE
+    assert len(kb.to_dict()["artifacts"]) == 1

@@ -6,6 +6,7 @@ import hashlib
 import math
 from collections.abc import Callable
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -70,6 +71,21 @@ class LedgerDatabase:
         metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Validate and append one atomic transaction to the authoritative ledger."""
+        return self._transact(
+            operations, actor=actor, recorded_at=recorded_at,
+            idempotency_key=idempotency_key, metadata=metadata,
+        )
+
+    def _transact(
+        self,
+        operations: list[dict[str, Any] | Operation],
+        *,
+        actor: str,
+        recorded_at: str | None,
+        idempotency_key: str | None,
+        metadata: dict[str, Any] | None = None,
+        snapshot: bytes | None = None,
+    ) -> dict[str, Any]:
         prepared = [self._operation(item) for item in operations]
         if any(operation.type == "claim.assert" for operation in prepared):
             prepared = self._checked_claims(prepared)
@@ -79,6 +95,10 @@ class LedgerDatabase:
             recorded_at=recorded_at or self._clock(),
             idempotency_key=idempotency_key,
             metadata=metadata,
+            before_append=(
+                partial(ArtifactStore(self.path).retain, snapshot)
+                if snapshot is not None else None
+            ),
         )
         transaction = result["transaction"]
         return {
@@ -122,9 +142,13 @@ class LedgerDatabase:
             question = questions.get(str(payload["question_id"]))
             if question is not None:
                 value_type, definition = question
-                payload["value"] = self._normalize_claim_value(
-                    value_type, payload["value"]
-                )
+                value = payload["value"]
+                if definition.get("cardinality") == "many" and isinstance(value, list):
+                    payload["value"] = [
+                        self._normalize_claim_value(value_type, item) for item in value
+                    ]
+                else:
+                    payload["value"] = self._normalize_claim_value(value_type, value)
                 check_claim_value(
                     value_type, definition, payload["value"], entity_kinds
                 )
@@ -296,12 +320,13 @@ class LedgerDatabase:
         if published_at is not None:
             payload["published_at"] = published_at
         if snapshot is not None:
-            payload["capture"] = self._retain_snapshot(snapshot, snapshot_media_type)
-        result = self.transact(
+            payload["capture"] = self._snapshot_metadata(snapshot, snapshot_media_type)
+        result = self._transact(
             [{"type": "evidence.capture", "payload": payload}],
             actor=actor,
             recorded_at=recorded_at,
             idempotency_key=idempotency_key,
+            snapshot=snapshot,
         )
         return {"source_id": source, "evidence_id": evidence, **result}
 
@@ -484,10 +509,10 @@ class LedgerDatabase:
         if published_at is not None:
             evidence_payload["published_at"] = published_at
         if snapshot is not None:
-            evidence_payload["capture"] = self._retain_snapshot(
+            evidence_payload["capture"] = self._snapshot_metadata(
                 snapshot, snapshot_media_type
             )
-        result = self.transact(
+        result = self._transact(
             [
                 {"type": "evidence.capture", "payload": evidence_payload},
                 {
@@ -509,6 +534,7 @@ class LedgerDatabase:
             actor=actor,
             recorded_at=recorded_at,
             idempotency_key=idempotency_key,
+            snapshot=snapshot,
         )
         return {
             "source_id": source,
@@ -1058,12 +1084,13 @@ class LedgerDatabase:
         )
         return {"bundle_id": identifier, **result}
 
-    def _retain_snapshot(
+    def _snapshot_metadata(
         self, content: bytes, media_type: str | None
     ) -> dict[str, Any]:
         if not isinstance(content, bytes):
             raise TypeError("snapshot must be bytes")
-        artifact = ArtifactStore(self.path).retain(content)
+        # Compute the reference without persisting unvalidated source bytes.
+        artifact = ArtifactStore(self.path).retain(content, retention="external")
         snapshot: dict[str, Any] = {"digest": artifact.digest, "size": artifact.size}
         if media_type:
             snapshot["media_type"] = media_type

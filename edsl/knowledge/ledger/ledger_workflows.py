@@ -571,4 +571,3 @@ _HANDLERS = {
     "notebook.entry_append": _notebook_entry,
     "notebook.session_close": _notebook_close,
 }
-

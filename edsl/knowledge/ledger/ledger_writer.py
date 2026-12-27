@@ -48,6 +48,7 @@ class LedgerWriter:
         parents: list[str] | tuple[str, ...] | None = None,
         transaction_id: str | None = None,
         metadata: dict[str, Any] | None = None,
+        before_append: Callable[[], Any] | None = None,
         after_append: Callable[[Transaction], None] | None = None,
     ) -> dict[str, Any]:
         if not operations:
@@ -82,6 +83,9 @@ class LedgerWriter:
                 metadata=transaction_metadata,
             )
             self.projector.dry_run(transaction)
+            # Only retain evidence after validation, before the ledger can refer to it.
+            if before_append is not None:
+                before_append()
             created = self.repository.append(transaction)
             if after_append is not None:
                 after_append(transaction)
@@ -138,4 +142,3 @@ class LedgerWriter:
                 unlock_file(descriptor)
             finally:
                 os.close(descriptor)
-

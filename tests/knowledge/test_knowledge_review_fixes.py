@@ -225,3 +225,14 @@ def test_rerunning_definitions_writes_nothing(tmp_path):
     # A different definition of the same name is still recorded.
     d.question("revenue", "Company", "Float", label="Revenue")
     assert len(d._db.repository.ordered()) == before + 1
+
+
+def test_quantity_list_normalizes_each_amount(people):
+    people.question("payments", "Person", "Quantity[USD]", cardinality="many")
+    values = [12, {"amount": 15, "currency": "USD"}, {"value": 20.5, "unit": "USD"}]
+    write(people, "Ada", "payments", values, "Payments of $12, $15 and $20.50")
+    assert people.claims()[0]["value"] == [12, 15, 20.5]
+    for bad in ([], 12, [12, {"amount": 5, "currency": "EUR"}], [True], [[12]]):
+        with pytest.raises(KnowledgeBaseError):
+            write(people, "Ada", "payments", bad, "Invalid payment")
+    assert len(people.claims()) == 1

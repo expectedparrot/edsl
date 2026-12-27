@@ -422,4 +422,3 @@ class LedgerProjector:
             "transaction_set_digest": status["transaction_set_digest"],
         }
         _atomic_write(self.manifest_path, canonical_bytes(manifest) + b"\n")
-

@@ -605,4 +605,3 @@ _HANDLERS = {
         connection, transaction, operation, payload, visible=True
     ),
 }
-
