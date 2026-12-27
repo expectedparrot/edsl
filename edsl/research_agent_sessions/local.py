@@ -50,7 +50,7 @@ SECRET_NAME = re.compile(
     r"(?i)^\.|\.(?:pem|key|p12|pfx|keychain|kdbx)$|^id_(?:rsa|dsa|ecdsa|ed25519)"
     r"|credential|secret|(?:api|access|private|ssh)[_-]?key|(?:^|[_-])keys(?:\.|$)"
 )
-SHARED_USERNAMES = {"admin", "agent", "codespace", "ubuntu", "runner", "vscode", "coder"}
+SHARED_USERNAMES = {"admin", "agent", "codespace", "ubuntu", "runner", "vscode", "coder", "user", "root"}
 
 
 class SecretsFound(ValueError):
@@ -208,12 +208,16 @@ def session_files(path):
         if entry.get("cwd") and entry["cwd"] not in folders:
             folders.append(entry["cwd"])
         started = started or entry.get("timestamp")
+        if entry.get("isSidechain"):
+            continue
+        mentioned = [_said(entry)]
         for block in _blocks(entry):
-            for text in _strings([block.get("input"), block.get("content")]):
-                # A tool's file_path can have spaces, which PATH_TEXT can't match.
-                if len(text) < 500 and "\n" not in text:
-                    names.add(text.strip())
-                names.update(m[0] for m in PATH_TEXT.finditer(TERMINAL_CODES.sub("", text)))
+            mentioned.extend([block.get("input"), block.get("content")])
+        for text in _strings(mentioned):
+            # A tool's file_path can have spaces, which PATH_TEXT can't match.
+            if len(text) < 500 and "\n" not in text:
+                names.add(text.strip())
+            names.update(m[0] for m in PATH_TEXT.finditer(TERMINAL_CODES.sub("", text)))
     if not started:
         return []
     since = datetime.fromisoformat(started.replace("Z", "+00:00")).timestamp()
@@ -242,6 +246,7 @@ def gather_files(root, found, extra=()):
     ones were asked for by name, so only a key or their size keeps them out.
     """
     root = Path(os.path.normpath(root))
+    resolved_root = root.resolve()
     kept, skipped, total = {}, {}, 0
     asked = [Path(os.path.normpath(os.path.join(os.getcwd(), f))) for f in extra]
     for file in dict.fromkeys([*asked, *found]):
@@ -252,6 +257,13 @@ def gather_files(root, found, extra=()):
             if not inside or any(
                 p.startswith(".") or p in SKIPPED_FOLDERS for p in parts[:-1]
             ):
+                continue
+            # lstat on the leaf cannot detect a symlinked parent directory.
+            # Never follow a link during automatic workspace capture.
+            try:
+                if file.resolve(strict=True) != resolved_root / name:
+                    continue
+            except (OSError, RuntimeError):
                 continue
         reason, data = None, b""
         if file not in asked and SECRET_NAME.search(file.name):
@@ -280,7 +292,16 @@ def _map_text(value, change):
     if isinstance(value, list):
         return [_map_text(v, change) for v in value]
     if isinstance(value, dict):
-        return {change(k): _map_text(v, change) for k, v in value.items()}
+        # Redact secrets and personal paths even in dynamic keys, but never
+        # rewrite field names or tool identifiers just because they match a login.
+        return {
+            change(k, username=False): (
+                change(v, username=False)
+                if k in {"role", "id", "name", "created_at"} and isinstance(v, str)
+                else _map_text(v, change)
+            )
+            for k, v in value.items()
+        }
     return value
 
 
@@ -306,13 +327,15 @@ def clean(messages, mask_keys=False, home=None):
         name = re.compile(rf"(?<![A-Za-z0-9]){re.escape(user)}(?![A-Za-z0-9])")
         rules.append(("username", name, "[user]"))
 
-    def change(text):
+    def change(text, *, username=True):
         # Colour codes make output unreadable, and can hide a name from the rules.
         text = TERMINAL_CODES.sub("", text)
         for kind, pattern in KEYS.items():
             text, n = pattern.subn(f"[{kind} removed]", text)
             found.extend([(number, kind)] * n)
         for kind, pattern, replacement in rules:
+            if kind == "username" and not username:
+                continue
             text, n = pattern.subn(replacement, text)
             counts[kind] += n
         return text

@@ -174,3 +174,32 @@ def test_capture_takes_the_files_the_session_worked_on(transcript, tmp_path):
     assert ResearchAgentSession.load(out).files["survey.md"] == b"# Survey"
     code, body = run("capture", path, "-o", tmp_path / "n.ep", "--no-files")
     assert body["data"]["files"] == []
+
+
+def test_capture_mentions_in_both_roles_and_skips_linked_folders(transcript, tmp_path):
+    from edsl.research_agent_sessions.local import capture_local
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "draft.md").write_text("draft")
+    (root / "reply.md").write_text("reply")
+    (tmp_path / "outside.md").write_text("outside")
+    (root / "linked").symlink_to(tmp_path, target_is_directory=True)
+    path = transcript(
+        entry("user", "Read draft.md and linked/outside.md", cwd=str(root)),
+        entry("assistant", [{"type": "text", "text": "Saved reply.md."}], cwd=str(root)),
+    )
+    session, _, _ = capture_local(path)
+    assert sorted(session.files) == ["draft.md", "reply.md"]
+
+
+@pytest.mark.parametrize("home", ["/home/user", "/root", "/home/content", "/home/assistant"])
+def test_logins_preserve_message_fields_and_tool_keys(home):
+    messages = [
+        {"role": "user", "content": "The user has a root user_id"},
+        {"role": "assistant", "content": "", "tool_calls": [
+            {"id": "call", "name": "Read", "input": {"user": "root", "content": "x"}}
+        ]},
+    ]
+    assert clean(messages, home=home) == (messages, {})
+    assert clean([{"content": home + "/study"}], home=home)[0] == [{"content": "~/study"}]
