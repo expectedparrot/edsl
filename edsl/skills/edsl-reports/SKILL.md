@@ -13,7 +13,7 @@ Write every report as a folder of Markdown files. The Markdown is the report. HT
 | Kind | Contents |
 | --- | --- |
 | Writing only | `report.md` and the images it shows in `figures/` |
-| Reproducible | The same, plus `data/` (the `.ep` files), `code/` (the scripts that make every figure and number) and a line saying how to run them |
+| Reproducible | The same, plus `data/` (the `.ep` files), `code/` (the scripts that make every figure and number), `tables/` (the numbers they compute) and a line saying how to run them |
 
 Make it reproducible when the report contains numbers or charts from saved results, unless the user wants only the writing. Tell the user which kind you made. Data can include what respondents wrote or who they are, so ask before pushing `data/` from human respondents.
 
@@ -23,6 +23,7 @@ transit-report/
   filetree.json
   figures/ratings.png
   data/results.ep
+  tables/ratings.csv
   code/make_figures.py
 ```
 
@@ -43,11 +44,12 @@ transit-report/
   ![Most riders prefer the express route.](figures/ratings.png)
   ```
 
+- Edit `report.md` by hand. Scripts write only to `figures/` and `tables/`, never to `report.md`, so rerunning them cannot overwrite the user's edits.
 - Compute every number from the saved files with `ep results sql` or a script. Do not type in numbers from memory.
-- Before you score or summarize, run `ep results outcomes results.ep`. Report failed or blank answers and leave them out of accuracy figures. If you replaced any with a rerun, say so.
+- Before you score or summarize, run `ep results outcomes results.ep`. Its `failure_reasons` say why answers failed. Report failed or blank answers and leave them out of accuracy figures. If you replaced any with a rerun, say so.
 - State the sample size, the models or respondents, the date, and who wrote the questions.
 
-For a reproducible report, run the code from the report folder in a fresh copy before you share it, and check that it gives the same figures.
+For a reproducible report, run the code from the report folder in a fresh copy before you share it, and check that it gives the same figures. Then check every number in `report.md` against its output.
 
 ## View it
 

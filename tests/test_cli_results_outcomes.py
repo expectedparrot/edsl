@@ -161,3 +161,39 @@ def test_file_option_matches_positional_path(package):
         result = runner.invoke(app, [*prefix, *args])
         assert result.exit_code == 2
         assert json.loads(result.output)["error"]["code"] == "USAGE_ERROR"
+
+
+def test_failure_reasons_cover_every_page_and_older_files():
+    from edsl.cli_commands.results_outcomes import _outcome
+
+    failure = {"code": "UNKNOWN", "message": "Request timed out."}
+    row = {"raw_model_response": {"q_response_metadata": {"failure": failure}}}
+    assert _outcome(row, "q")["failure_message"] == "Request timed out."
+    legacy = {
+        "comments_dict": {"q_comment": "Task failed with exception: timeout"},
+        "validated_dict": {"q_validated": False},
+    }
+    assert "timeout" in _outcome(legacy, "q")["failure_message"]
+    answered = {"answer": {"q": "x"}, "comments_dict": {"q_comment": "Why I chose x"}}
+    assert _outcome(answered, "q")["failure_message"] is None
+
+
+def test_failure_reasons_are_counted_before_pagination(package):
+    result = CliRunner().invoke(
+        app, ["results", "outcomes", str(package), "--limit", "1"]
+    )
+    data = json.loads(result.stdout)["data"]
+    assert data["returned"] == 1
+    assert sum(r["count"] for r in data["failure_reasons"]) == data["outcome_counts"]["failed"]
+
+
+def test_local_validation_failure_keeps_its_reason():
+    from edsl.cli_commands.results_outcomes import _outcome
+
+    reason = "Question answer validation failed."
+    row = {"answer": {"q": None}, "comments_dict": {"q_comment": reason},
+           "validated_dict": {"q_validated": False}}
+    assert _outcome(row, "q")["status"] == "unvalidated"
+    assert _outcome(row, "q")["failure_message"] == reason
+    row["answer"]["q"] = "x"
+    assert _outcome(row, "q")["failure_message"] is None

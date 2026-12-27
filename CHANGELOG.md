@@ -5,6 +5,7 @@
 - **Built-in Scenario PDF extraction**: Removed `Scenario.from_pdf()`, `Scenario.from_pdf_to_image()`, their factory helpers, and the `pdf`/`pdf_to_image` ScenarioList sources. Attach original PDFs with `Scenario({"doc": FileStore("document.pdf")})` or `Scenario.from_file(..., field_name="doc")`; use an external PDF library for page text or images. See the [migration examples](https://docs.expectedparrot.com/en/latest/scenarios#pdf-text). (#2413)
 
 ### Added
+- **Search all your sessions**: `ep search --type research_agent_session` now finds your Research Agent chats as well as saved sessions, when the server supports it. Chats have `is_chat: true` and a link that opens them. Star and download filters match only saved sessions.
 - **[Paired simulation comparisons](https://docs.expectedparrot.com/en/latest/shared-state/simulation-plans#compare-paired-experiments)** — Derive outcomes from recorded rows with `Simulation.measure` or add them offline with `ep state measure`. Compare matched seeds and joint outcomes across treatments and mechanisms with `ep causal compare --patterns`, inspect exceptional trials and replay their measured histories offline.
 - **[Causal studies of simulation outcomes](https://docs.expectedparrot.com/en/latest/shared-state/simulation-plans#test-one-hypothesis-under-different-market-rules)** — Use `ep causal outcome` and `ep causal bind` to run one hypothesis under different mechanisms. Compare treatment means with `ep causal fit --cells`. Examples include a double auction and a posted price.
 - **[Incremental causal design](https://docs.expectedparrot.com/en/latest/shared-state/simulation-plans#build-a-causal-study-with-the-cli)** — Build and revise studies using `ep causal`. Preview each role’s inputs, check expected visibility, assign a decision externally and fit equations from saved runs.
@@ -41,6 +42,7 @@
 - **Static loop expansion** for merged/looped surveys. (#2535)
 
 ### Improved
+- **Report follow-ups**: `ep results outcomes` shows why answers failed. HTML and PDF exports size table columns by their text when the Markdown gives every column the same width.
 - **Faster loading of shared-state surveys**: A survey that repeats one machine definition across its state steps now checks and decodes that definition once per load instead of once per step. (#3149)
 - **Python simulations** — `Simulation.run()` now prepares declarative machines once per run and reuses checks on read-only values within each operation. Parameter grids and repeated trials benefit automatically.
 - **Failed answers are reported**: After a run, EDSL prints how many answers failed, for which models and why, even with `verbose=False`. `ep run` includes the same details in its `PARTIAL_RESULTS` warning. Pass `print_exceptions=False` to turn the notice off. Timeouts worded "timed out" are now recognized as timeouts, and printing a `TaskHistory` no longer raises an error.
