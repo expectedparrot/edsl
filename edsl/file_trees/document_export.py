@@ -86,15 +86,16 @@ class _HTMLImages(HTMLParser):
         return "".join(parts)
 
 
-TEXT_FORMATS = {
+DOCUMENT_FORMATS = {
     ".md": "markdown",
     ".markdown": "markdown",
     ".html": "html",
     ".htm": "html",
+    ".docx": "docx",
 }
 
 
-def prepare_document(tree, source, *, embed_images):
+def prepare_document(tree, source, *, embed_images, markdown_images_only=False):
     """Resolve image references from the parsed source and optionally embed their bytes."""
     referenced = set()
 
@@ -124,6 +125,9 @@ def prepare_document(tree, source, *, embed_images):
             if node["t"] == "Image":
                 target = node["c"][2]
                 target[0] = embed(target[0])
+            elif markdown_images_only and node["t"] in {"RawInline", "RawBlock"}:
+                # Word cannot embed raw HTML. Never pass through raw OpenXML.
+                node["c"] = ["html", ""]
             elif node["t"] in {"RawInline", "RawBlock"} and node["c"][0] == "html":
                 markup = node["c"][1]
                 node["c"][1] = _HTMLImages(markup, embed).rewrite(markup)
@@ -138,7 +142,9 @@ def prepare_document(tree, source, *, embed_images):
 
 
 def write_document(doc, source, destination, fmt, *, font=None):
-    writer = {"markdown": "markdown-raw_attribute", "html": "html5"}[fmt]
+    writer = {"markdown": "markdown-raw_attribute", "html": "html5", "docx": "docx"}[
+        fmt
+    ]
     command = [
         pandoc_path(),
         "--sandbox",
@@ -148,6 +154,9 @@ def write_document(doc, source, destination, fmt, *, font=None):
         "--standalone",
         "--wrap=none",
     ]
+    if fmt == "docx":
+        # Pandoc otherwise emits a successful document with missing figures.
+        command.append("--fail-if-warnings")
     if fmt == "html" and not (doc["meta"].get("title") or doc["meta"].get("pagetitle")):
         command.extend(["--metadata", f"pagetitle={Path(source).stem}"])
     if font:
@@ -167,10 +176,12 @@ def write_document(doc, source, destination, fmt, *, font=None):
 
 def export_document(tree, output_path, source):
     destination = Path(output_path)
-    fmt = TEXT_FORMATS.get(destination.suffix.lower())
+    fmt = DOCUMENT_FORMATS.get(destination.suffix.lower())
     if fmt is None:
-        raise ValueError("Choose a .md, .markdown, .html or .htm output path.")
+        raise ValueError("Choose a .md, .markdown, .html, .htm or .docx output path.")
     source = select_markdown(tree, source)
-    doc, _ = prepare_document(tree, source, embed_images=True)
+    doc, _ = prepare_document(
+        tree, source, embed_images=True, markdown_images_only=fmt == "docx"
+    )
     write_document(doc, source, destination, fmt)
     return destination
