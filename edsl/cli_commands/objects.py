@@ -500,6 +500,7 @@ objects that have no package format, such as prompts. Other regular files
         """Wrap a regular file in FileStore and publish it as a new object."""
         import base64
 
+        from edsl.coop.suggested_alias import suggested_alias
         from edsl.scenarios import FileStore
 
         try:
@@ -522,6 +523,8 @@ objects that have no package format, such as prompts. Other regular files
                 exit_code=EXIT_VALIDATION,
             )
 
+        if alias is None:
+            alias = suggested_alias(source_path.stem)
         # Coop's FileStore upload helper prints progress directly to stdout.
         # Keep the CLI's stdout reserved for its JSON response.
         with contextlib.redirect_stdout(sys.stderr):
@@ -544,6 +547,8 @@ objects that have no package format, such as prompts. Other regular files
         Only for objects with no .ep package format. Package-backed objects must
         be pushed as packages, which record the Coop object they belong to.
         """
+        from edsl.coop.suggested_alias import suggested_alias
+
         obj = load_openable_json(source_path)
         if hasattr(obj, "git"):
             error(
@@ -552,6 +557,8 @@ objects that have no package format, such as prompts. Other regular files
                 suggestion="Save the object as a .ep package first, then run 'ep push <path.ep>'.",
                 exit_code=EXIT_USAGE,
             )
+        if alias is None:
+            alias = suggested_alias(source_path.name.split(".json")[0])
         info = obj.coop.push(
             description=description, alias=alias, visibility=visibility, force=force, **sharing
         )
