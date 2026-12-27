@@ -43,6 +43,7 @@
 
 ### Improved
 - **Report follow-ups**: `ep results outcomes` shows why answers failed. HTML and PDF exports size table columns by their text when the Markdown gives every column the same width.
+- **Faster loading of shared-state surveys**: A survey that repeats one machine definition across its state steps now checks and decodes that definition once per load instead of once per step. (#3149)
 - **Python simulations** — `Simulation.run()` now prepares declarative machines once per run and reuses checks on read-only values within each operation. Parameter grids and repeated trials benefit automatically.
 - **Failed answers are reported**: After a run, EDSL prints how many answers failed, for which models and why, even with `verbose=False`. `ep run` includes the same details in its `PARTIAL_RESULTS` warning. Pass `print_exceptions=False` to turn the notice off. Timeouts worded "timed out" are now recognized as timeouts, and printing a `TaskHistory` no longer raises an error.
 - **Job progress link**: Remote runs with `verbose=False` print the link to the job's progress page when the job starts.
