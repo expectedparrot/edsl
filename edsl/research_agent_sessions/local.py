@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 
 from edsl.file_trees import FileTree
 
@@ -38,6 +39,17 @@ KEYS = {
         r"(?=[\w+/.-]{0,200}\d)[\w+/-]{16,}"
     ),
 }
+MAX_FILE_BYTES = 20_000_000
+MAX_TOTAL_BYTES = 50_000_000
+# Runs of path characters in commands and output, long enough to have a name.
+PATH_TEXT = re.compile(r"(?:~/|/|\./)?[\w@%+=:,.-]+(?:/[\w@%+=:,.-]+){0,20}/?")
+SKIPPED_FOLDERS = {
+    "node_modules", "__pycache__", "venv", "site-packages", "Library", "AppData",
+}
+SECRET_NAME = re.compile(
+    r"(?i)^\.|\.(?:pem|key|p12|pfx|keychain|kdbx)$|^id_(?:rsa|dsa|ecdsa|ed25519)"
+    r"|credential|secret|(?:api|access|private|ssh)[_-]?key|(?:^|[_-])keys(?:\.|$)"
+)
 SHARED_USERNAMES = {"admin", "agent", "codespace", "ubuntu", "runner", "vscode", "coder"}
 
 
@@ -174,6 +186,94 @@ def read_messages(path):
     return session_id, title, messages
 
 
+def _strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (list, dict)):
+        for item in value.values() if isinstance(value, dict) else value:
+            yield from _strings(item)
+
+
+def session_folder(path):
+    """The folder the session started in."""
+    return next((Path(e["cwd"]) for e in entries(path) if e.get("cwd")), None)
+
+
+def session_files(path):
+    """Files the session named that were created or changed after it started."""
+    folders, names, started = [], set(), None
+    for entry in entries(path):
+        if entry.get("type") not in ("user", "assistant"):
+            continue
+        if entry.get("cwd") and entry["cwd"] not in folders:
+            folders.append(entry["cwd"])
+        started = started or entry.get("timestamp")
+        for block in _blocks(entry):
+            for text in _strings([block.get("input"), block.get("content")]):
+                # A tool's file_path can have spaces, which PATH_TEXT can't match.
+                if len(text) < 500 and "\n" not in text:
+                    names.add(text.strip())
+                names.update(m[0] for m in PATH_TEXT.finditer(TERMINAL_CODES.sub("", text)))
+    if not started:
+        return []
+    since = datetime.fromisoformat(started.replace("Z", "+00:00")).timestamp()
+    found = set()
+    for name in names:
+        name = name.rstrip(".,:;/")
+        if not name or "\0" in name:
+            continue
+        name = os.path.expanduser(name)
+        for folder in folders:
+            # normpath, not resolve: a link must not lead outside the folder unseen.
+            file = Path(os.path.normpath(os.path.join(folder, name)))
+            try:
+                info = file.lstat()
+            except (OSError, ValueError):
+                continue
+            if stat.S_ISREG(info.st_mode) and info.st_mtime >= since:
+                found.add(file)
+    return sorted(found)
+
+
+def gather_files(root, found, extra=()):
+    """Return a FileTree of the files, and the ones left out with the reason.
+
+    ``found`` files are kept only if they're ordinary work inside ``root``. ``extra``
+    ones were asked for by name, so only a key or their size keeps them out.
+    """
+    root = Path(os.path.normpath(root))
+    kept, skipped, total = {}, {}, 0
+    asked = [Path(os.path.normpath(os.path.join(os.getcwd(), f))) for f in extra]
+    for file in dict.fromkeys([*asked, *found]):
+        inside = file.is_relative_to(root)
+        name = file.relative_to(root).as_posix() if inside else file.name
+        if file not in asked:
+            parts = file.relative_to(root).parts if inside else ()
+            if not inside or any(
+                p.startswith(".") or p in SKIPPED_FOLDERS for p in parts[:-1]
+            ):
+                continue
+        reason, data = None, b""
+        if file not in asked and SECRET_NAME.search(file.name):
+            reason = "its name suggests it is private"
+        elif name in kept:
+            reason = "another file has the same name"
+        elif file.stat().st_size > MAX_FILE_BYTES:
+            reason = "it is too large"
+        else:
+            data = file.read_bytes()
+            if total + len(data) > MAX_TOTAL_BYTES:
+                reason = "the session is too large"
+            elif any(p.search(data.decode("utf-8", "ignore")) for p in KEYS.values()):
+                reason = "it contains text that looks like a key"
+        if reason:
+            skipped[name] = reason
+        else:
+            kept[name] = data
+            total += len(data)
+    return FileTree(kept), skipped
+
+
 def _map_text(value, change):
     if isinstance(value, str):
         return change(value)
@@ -227,8 +327,14 @@ def clean(messages, mask_keys=False, home=None):
     return cleaned, {k: n for k, n in counts.items() if n}
 
 
-def capture_local(path, description="", title=None, mask_keys=False):
-    """Return a cleaned session and how many details of each kind were replaced."""
+def capture_local(
+    path, description="", title=None, mask_keys=False, find_files=True, extra_files=()
+):
+    """Return a cleaned session, how many details of each kind were replaced, and the
+    files left out with the reason.
+
+    Files are copied as they are. Rewriting them could break them.
+    """
     session_id, found_title, messages = read_messages(path)
     title = title or found_title or next(
         (m["content"][:80] for m in messages if m["role"] == "user"), "Claude Code session"
@@ -240,13 +346,18 @@ def capture_local(path, description="", title=None, mask_keys=False):
     transcript = "# Chat History\n\n" + "".join(
         f"## {m['role'].title()}\n\n{m['content']}\n\n" for m in messages if m["content"]
     )
+    files, skipped = gather_files(
+        session_folder(path) or Path.cwd(),
+        session_files(path) if find_files else [],
+        extra_files,
+    )
     session = ResearchAgentSession(
         session_id=session_id,
         title=title["content"],
         captured_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
         messages=messages,
         transcript=transcript,
-        files=FileTree({}),
+        files=files,
         description=description["content"],
     )
-    return session, replaced
+    return session, replaced, skipped

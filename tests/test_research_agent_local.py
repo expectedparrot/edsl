@@ -134,3 +134,43 @@ def test_wrong_inputs(tmp_path):
     out = tmp_path / "s.ep"
     assert run("capture", tmp_path / "no.jsonl", "-o", out)[1]["error"]["code"] == "FILE_NOT_FOUND"
     assert run("capture", SID, "-o", out, "--mask-keys")[1]["error"]["code"] == "USAGE_ERROR"
+
+
+def test_capture_takes_the_files_the_session_worked_on(transcript, tmp_path):
+    study = tmp_path / "study"
+    (study / "node_modules").mkdir(parents=True)
+    made = {
+        "survey.md": "# Survey",
+        "my notes.txt": "x",
+        ".env": "A=1",
+        "config.txt": "sk-ant-" + "a1" * 20,
+        "node_modules/x.js": "x",
+        "unmentioned.md": "x",
+        "extra.md": "x",
+        "answer_key.md": "x",
+        "api_key.txt": "x",
+    }
+    for name, text in made.items():
+        (study / name).write_text(text)
+    old = study / "old.md"
+    old.write_text("x")
+    __import__("os").utime(old, (0, 0))
+    outside = tmp_path / "outside.md"
+    outside.write_text("x")
+    (study / "link.md").symlink_to(outside)
+    command = "cat survey.md answer_key.md api_key.txt .env config.txt node_modules/x.js old.md link.md ../outside.md"
+    path = transcript(
+        entry("user", "hi", cwd=str(study)),
+        entry("assistant", [use("a", command=command)], cwd=str(study)),
+        entry("assistant", [use("b", file_path=str(study / "my notes.txt"))], cwd=str(study)),
+    )
+    out = tmp_path / "s.ep"
+    code, body = run("capture", path, "-o", out, "--file", study / "extra.md")
+    assert code == 0, body
+    assert body["data"]["files"] == [
+        "answer_key.md", "extra.md", "my notes.txt", "survey.md",
+    ]
+    assert set(body["data"]["files_left_out"]) == {".env", "api_key.txt", "config.txt"}
+    assert ResearchAgentSession.load(out).files["survey.md"] == b"# Survey"
+    code, body = run("capture", path, "-o", tmp_path / "n.ep", "--no-files")
+    assert body["data"]["files"] == []

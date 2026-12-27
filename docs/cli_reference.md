@@ -33,7 +33,13 @@ ep push pretesting.ep --visibility private
 ```
 
 It keeps the conversation and every tool call with its output. It leaves out the
-agent's reasoning, its subagents' own steps, images and workspace files.
+agent's reasoning, its subagents' own steps and images.
+
+It also includes the files that the session named and that were created or changed
+since it started, if they are in the folder where it started. The receipt lists the
+files it took, and any it left out with the reason. Use `--file PATH` to add one and
+`--no-files` to take none. Files are copied as they are: capture leaves out ones with
+text that looks like a key, but doesn't replace names or addresses in the others.
 
 Capture replaces your home folder, username and any email addresses, and reports how
 many. It stops without saving if it finds text that looks like a key; `--mask-keys`

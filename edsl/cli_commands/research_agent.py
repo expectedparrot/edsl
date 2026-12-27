@@ -405,23 +405,39 @@ def register(research_agent: click.Group) -> None:
         help="Replace text that looks like a key instead of stopping. "
         "Claude Code sessions only.",
     )
-    def capture(session_id, package, description, title, mask_keys):
+    @click.option(
+        "--file",
+        "extra_files",
+        multiple=True,
+        type=click.Path(exists=True, dir_okay=False),
+        help="Also include this file. Repeat for more. Claude Code sessions only.",
+    )
+    @click.option(
+        "--no-files",
+        is_flag=True,
+        help="Don't look for files the session worked on. Claude Code sessions only.",
+    )
+    def capture(
+        session_id, package, description, title, mask_keys, extra_files, no_files
+    ):
         """Capture a session into a Git-backed .ep object.
 
         SESSION is the ID of an Expected Parrot session, or the path of a Claude Code
         transcript (.jsonl) that `ep research-agent local` lists. Capturing a Claude Code
         session replaces your home folder, username and any email addresses, and stops if
-        it finds text that looks like a key.
+        it finds text that looks like a key. It includes the files that the session named
+        and that changed since it started, as they are.
         """
         from filelock import FileLock, Timeout
 
         is_local = session_id.endswith(".jsonl")
         if not is_local:
             _validate_session_id(session_id)
-            if title or mask_keys:
+            if title or mask_keys or extra_files or no_files:
                 error(
                     "USAGE_ERROR",
-                    "--title and --mask-keys apply to Claude Code transcripts.",
+                    "--title, --mask-keys, --file and --no-files apply to Claude Code "
+                    "transcripts.",
                     exit_code=EXIT_USAGE,
                 )
         elif not Path(session_id).expanduser().is_file():
@@ -440,13 +456,18 @@ def register(research_agent: click.Group) -> None:
         from edsl.research_agent_sessions.local import SecretsFound, capture_local
 
         client = None if is_local else _coop_client()
-        replaced = None
+        replaced = skipped = None
         try:
             package.parent.mkdir(parents=True, exist_ok=True)
             with FileLock(str(package.with_name(f".{package.name}.lock")), timeout=0):
                 if is_local:
-                    snapshot, replaced = capture_local(
-                        Path(session_id).expanduser(), description, title, mask_keys
+                    snapshot, replaced, skipped = capture_local(
+                        Path(session_id).expanduser(),
+                        description,
+                        title,
+                        mask_keys,
+                        find_files=not no_files,
+                        extra_files=extra_files,
                     )
                 else:
                     snapshot = _capture_snapshot(client, session_id, description)
@@ -479,6 +500,8 @@ def register(research_agent: click.Group) -> None:
                 title=snapshot.title,
                 tool_call_count=len(snapshot.tool_calls),
                 replaced=replaced,
+                files=sorted(snapshot.files),
+                files_left_out=skipped,
                 next=f"Read it with 'ep open {package}', then upload it with "
                 f"'ep push {package} --visibility private'.",
             )
