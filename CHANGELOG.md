@@ -26,6 +26,7 @@
 - **Static loop expansion** for merged/looped surveys. (#2535)
 
 ### Improved
+- **Readable object names**: Objects pushed without an alias are named after their file, or the human survey's name, plus a few random characters, instead of three random words. The random characters keep the link from being guessed from the title.
 - **Reliability (fail-closed)**: Fail closed on unsuccessful remote inference runs (#2606) and when completed runner tasks have no answer (#2605); preserve validation failures across execution and persistence (#2599); integrate local adaptive-survey reliability fixes (#2568). (#2614)
 - **Piping & dynamic options**: render templates in individual question options (#2559), allow WithOther answers in mixed piped option lists (#2616), and pipe file-upload answers (#2501).
 - **Survey flexibility**: relax the minimum to allow a single question option (#2590), allow same-group questions to use skip rules based on earlier pages (#2638), omit skipped questions from memory context (#2608), and honor/preserve pinned option orders through Runner execution and JSONL round-trips (#2634, #2635).
