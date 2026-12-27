@@ -188,7 +188,9 @@ includes an `INVALID_SKILL_METADATA` warning.
 
 ## Compile Markdown to PDF
 
-Install Pandoc and XeLaTeX on your PATH. Call `to_pdf()` to compile a Markdown
+The agent install includes Pandoc and a browser for PDFs. Otherwise install
+`pypandoc_binary` and `edsl[screenshots]`. When XeLaTeX is on your PATH, PDFs
+use it instead of the browser. Call `to_pdf()` to compile a Markdown
 document from the loaded revision. It returns a PDF `FileStore`, and passing
 an output path also writes the PDF there.
 
@@ -244,7 +246,7 @@ ep file-trees export post.ep --source reports/post.md --ref HEAD~1 --output-dir 
 
 The last command writes `exports/post.md`, `exports/post.html`, and
 `exports/post.pdf`. Each file uses the selected source's basename. PDF exports
-also require XeLaTeX and accept an installed body font via `--font`.
+accept an installed body font via `--font`.
 
 The JSON receipt gives the selected `source`, its Git `commit`, and the path to
 each file in `outputs`. Use `referenced_images` to see which local files the

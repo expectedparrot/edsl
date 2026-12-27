@@ -2,10 +2,13 @@ import base64
 from pathlib import Path
 import shutil
 import subprocess
+import sys
+from types import SimpleNamespace
 
 import pytest
 
 from edsl import FileStore, FileTree
+from edsl.file_trees.pdf import write_pdf
 
 
 @pytest.mark.parametrize(
@@ -98,3 +101,49 @@ def test_webp_figure_staged_losslessly_for_xelatex(tmp_path):
         assert embedded.size == (3, 2)
         assert embedded.getpixel((0, 0)) == (27, 90, 60, 128)
     assert tree["figures/chart.webp"] == original
+
+
+def _hide_xelatex(monkeypatch):
+    from edsl.file_trees import pdf
+
+    real = shutil.which
+    monkeypatch.setattr(
+        pdf.shutil, "which", lambda cmd: None if cmd == "xelatex" else real(cmd)
+    )
+
+
+@pytest.mark.skipif(not shutil.which("pandoc"), reason="requires pandoc")
+def test_pdf_without_latex_is_printed_by_the_browser(tmp_path, monkeypatch):
+    playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as p:
+        if not Path(p.chromium.executable_path).exists():
+            pytest.skip("requires Playwright's browser")
+    _hide_xelatex(monkeypatch)
+    pixel = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    )
+    tree = FileTree(
+        {"report.md": "# Hi\n\n![One](figures/a.png)\n", "figures/a.png": pixel}
+    )
+    target = tmp_path / "report.pdf"
+    assert write_pdf(tree, "report.md", target) == ["figures/a.png"]
+    assert target.read_bytes().startswith(b"%PDF")
+
+
+def test_pdf_without_latex_or_browser_says_what_to_install(tmp_path, monkeypatch):
+    _hide_xelatex(monkeypatch)
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", None)
+    with pytest.raises(RuntimeError, match="playwright install"):
+        write_pdf(FileTree({"report.md": "# Hi\n"}), "report.md", tmp_path / "r.pdf")
+
+
+def test_pandoc_from_the_agent_install_is_used_when_none_is_on_path(monkeypatch):
+    from edsl.utilities import pandoc
+
+    monkeypatch.setattr(pandoc.shutil, "which", lambda cmd: None)
+    monkeypatch.setitem(
+        sys.modules, "pypandoc", SimpleNamespace(get_pandoc_path=lambda: "/env/pandoc")
+    )
+    assert pandoc.pandoc_path() == "/env/pandoc"
+    monkeypatch.setitem(sys.modules, "pypandoc", None)
+    assert pandoc.pandoc_path() == "pandoc"

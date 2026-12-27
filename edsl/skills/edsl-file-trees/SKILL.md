@@ -66,7 +66,7 @@ Capture and materialize as above. Check the entry and images in the restored dir
 ep file-trees export post.ep --source reports/post.md --output-dir exports/
 ```
 
-Omit `--source` for a single Markdown source. `--output-dir` produces Markdown, HTML and PDF. Use `-o article.pdf` for one format. Paths in Markdown are relative to the source document. Check `data.referenced_images` against `data.embedded_images.pdf` because raw HTML images can disappear from PDF. Export requires Pandoc, plus XeLaTeX for PDF and Pillow for WebP in PDF.
+Omit `--source` for a single Markdown source. `--output-dir` produces Markdown, HTML and PDF. Use `-o article.pdf` for one format. Paths in Markdown are relative to the source document. Check `data.referenced_images` against `data.embedded_images.pdf` because raw HTML images can disappear from PDF. The agent install includes what export needs. PDF uses XeLaTeX when it is installed and otherwise prints the HTML with a browser. WebP images in a XeLaTeX PDF need Pillow. To write a report, see `edsl:edsl-reports`.
 
 ## Attach a tree to a question
 

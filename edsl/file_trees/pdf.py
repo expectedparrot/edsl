@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from importlib.util import find_spec
 from io import BytesIO
@@ -10,6 +11,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from edsl.utilities.markdown_to_pdf import render_pdf
+from edsl.utilities.optional_packages import browser_command, playwright_command
+from edsl.utilities.pandoc import pandoc_missing
 from .documents import image_path, nodes, read_document, select_markdown
 
 _DOCUMENT_METADATA = {
@@ -56,8 +59,50 @@ def _stage_images(tree, source, document, directory):
     return sorted(assets)
 
 
+def _print_pdf(tree, source, staged, *, font=None):
+    """Print the exported HTML with Playwright's browser, for machines without LaTeX."""
+    from .document_export import prepare_document, write_document
+
+    try:
+        from playwright.sync_api import Error, sync_playwright
+    except ImportError as exc:
+        raise RuntimeError(
+            "PDF export needs a browser or XeLaTeX. Install the browser with: "
+            + playwright_command()
+        ) from exc
+
+    doc, referenced = prepare_document(tree, source, embed_images=True)
+    with TemporaryDirectory() as tmp:
+        page_path = Path(tmp).resolve() / "document.html"
+        write_document(doc, source, page_path, "html", font=font)
+        with sync_playwright() as playwright:
+            try:
+                browser = playwright.chromium.launch()
+            except Error as exc:
+                raise RuntimeError(
+                    "Could not start the browser that makes the PDF. Install it with: "
+                    + browser_command()
+                ) from exc
+            try:
+                # The document may be someone else's: no scripts and no network.
+                context = browser.new_context(java_script_enabled=False, offline=True)
+                page = context.new_page()
+                page.goto(page_path.as_uri())
+                page.pdf(
+                    path=str(staged),
+                    format="Letter",
+                    margin=dict.fromkeys(("top", "right", "bottom", "left"), "0.8in"),
+                    print_background=True,
+                )
+            finally:
+                browser.close()
+    return referenced
+
+
 def write_pdf(tree, source, staged, *, font=None):
-    """Render the PDF and return the tree-relative paths used by its image nodes."""
+    """Render the PDF and return the tree-relative paths of the images it used."""
+    if shutil.which("xelatex") is None:
+        return _print_pdf(tree, source, staged, font=font)
     with TemporaryDirectory() as tmp:
         work = Path(tmp).resolve()
         try:
@@ -88,9 +133,7 @@ def write_pdf(tree, source, staged, *, font=None):
                 highlight_style="tango",
             )
         except FileNotFoundError as exc:
-            raise RuntimeError(
-                "FileTree.to_pdf() requires pandoc and xelatex on PATH."
-            ) from exc
+            raise RuntimeError(pandoc_missing("PDF export")) from exc
         except subprocess.CalledProcessError as exc:
             raise RuntimeError(
                 f"Could not compile {source}: {exc.stderr.strip()}"

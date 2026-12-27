@@ -166,8 +166,11 @@ def _file_anchor(relative_path: str) -> str:
 
 def _render_html(name: str, description: str, files: list[dict]) -> Path:
     """Render skill Markdown and linked references to an opened temporary HTML file."""
-    if shutil.which("pandoc") is None:
-        error("DEPENDENCY_ERROR", "Pandoc is required for HTML skill output.", "Install Pandoc, then retry 'ep skills show <name> --html'.")
+    from edsl.utilities.pandoc import pandoc_missing, pandoc_path
+
+    pandoc = pandoc_path()
+    if shutil.which(pandoc) is None:
+        error("DEPENDENCY_ERROR", pandoc_missing("HTML skill output"), "Then retry 'ep skills show <name> --html'.")
 
     chunks = [f"# {name}\n\n{description}\n"]
     for item in files:
@@ -219,7 +222,7 @@ def _render_html(name: str, description: str, files: list[dict]) -> Path:
     temp.close()
     try:
         result = subprocess.run(
-            ["pandoc", "--from=gfm", "--to=html5", "--standalone", "--metadata", f"title={name}", "--output", str(html_path)],
+            [pandoc, "--from=gfm", "--to=html5", "--standalone", "--metadata", f"title={name}", "--output", str(html_path)],
             input=markdown,
             text=True,
             capture_output=True,

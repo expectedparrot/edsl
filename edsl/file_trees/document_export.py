@@ -14,6 +14,8 @@ import subprocess
 from urllib.parse import urlsplit
 
 from edsl.cli_shared import private_output
+from edsl.utilities.pandoc import pandoc_missing, pandoc_path
+
 from .documents import image_path, nodes, read_document, select_markdown
 
 
@@ -130,15 +132,15 @@ def prepare_document(tree, source, *, embed_images):
     except FileNotFoundError as exc:
         if exc.filename != "pandoc":
             raise
-        raise RuntimeError("FileTree document export requires pandoc on PATH.") from exc
+        raise RuntimeError(pandoc_missing("FileTree document export")) from exc
     except subprocess.CalledProcessError as exc:
         raise RuntimeError(f"Could not export {source}: {exc.stderr.strip()}") from exc
 
 
-def write_document(doc, source, destination, fmt):
+def write_document(doc, source, destination, fmt, *, font=None):
     writer = {"markdown": "markdown-raw_attribute", "html": "html5"}[fmt]
     command = [
-        "pandoc",
+        pandoc_path(),
         "--sandbox",
         "--from=json",
         "--to",
@@ -148,6 +150,8 @@ def write_document(doc, source, destination, fmt):
     ]
     if fmt == "html" and not (doc["meta"].get("title") or doc["meta"].get("pagetitle")):
         command.extend(["--metadata", f"pagetitle={Path(source).stem}"])
+    if font:
+        command.extend(["--variable", f"mainfont={font}"])
     try:
         with private_output(destination) as temporary:
             subprocess.run(
