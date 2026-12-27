@@ -51,10 +51,14 @@ Exit codes:
 
 ## Discover Commands For The Task
 
-Start with the relevant installed skill or command help. There is no universal
-startup checklist: a CSV import does not need job, model, or results discovery.
-Use `ep skills show expectedparrot --reference SKILL.md` when you need routing.
-For a known operation, load its skill directly with `--reference SKILL.md`:
+Go directly to a known operation. Check its `--help` for syntax. For an
+unfamiliar task or method, run `ep search "<short task description>"` and
+follow a relevant `data.results[].next_command`. For local guidance only,
+add `--kind skill --kind package`. Use general terms since an authenticated
+search can also query hosted objects.
+
+For common tasks, these shortcuts skip search. To read a skill overview,
+run `ep skills show NAME --reference SKILL.md`.
 
 | Task | Skill | Targeted help when needed |
 | --- | --- | --- |
@@ -72,21 +76,10 @@ configuration diagnostics and redacts credentials.
 
 `ep info` reports version, configuration, and the active CLI entry point, Python interpreter, package directory, and source commit when available. Compare these paths when a documented command is missing.
 
-## Use EDSL Skills And Package Guidance
-
-Before relying on remembered EDSL APIs, discover guidance from the installed,
-version-matched skill catalog:
-
-```bash
-ep skills search "<task topic>" --snippets
-ep skills show <skill-name> --reference SKILL.md
-```
-
-Parse the JSON response and inspect `status` and `warnings`. Load only skills
-relevant to the task. For harness setup and the `expectedparrot` routing skill, see
-[`harnesses/README.md`](harnesses/README.md). For work requiring a specialized
-Expected Parrot package, use the [package directory](https://github.com/expectedparrot/directory),
-then follow that package repository's own README and agent guidance.
+For harness setup and the `expectedparrot` routing skill, see
+[`harnesses/README.md`](harnesses/README.md). For a multi-file study, see
+[`edsl-study-files`](edsl/skills/edsl-study-files/SKILL.md) for layout and
+handoff examples. Follow the existing project or package conventions.
 
 ## Command Inventory
 

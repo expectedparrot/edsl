@@ -1,6 +1,6 @@
 ---
 name: edsl-results
-description: Inspect, summarize, and export saved EDSL Results, including response counts, rating distributions, and feedback themes.
+description: Inspect saved survey Results, export responses, and summarize counts, rating distributions and feedback themes.
 tags: [edsl, results, analysis]
 ---
 
