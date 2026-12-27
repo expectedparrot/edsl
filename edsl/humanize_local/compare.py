@@ -263,8 +263,10 @@ def compare(survey, local_url: str, hosted_url: str, *, answers: dict | None = N
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as exc:
+        from edsl.utilities.optional_packages import playwright_command
+
         raise CheckUnavailable(
-            "--compare-hosted needs Playwright: pip install playwright && playwright install chromium"
+            f"--compare-hosted needs Playwright. Install it with: {playwright_command()}"
         ) from exc
     shots = Path(screenshots)
     shots.mkdir(parents=True, exist_ok=True)
@@ -274,7 +276,9 @@ def compare(survey, local_url: str, hosted_url: str, *, answers: dict | None = N
         try:
             browser = p.chromium.launch(channel=channel) if channel else p.chromium.launch()
         except Exception as exc:
-            raise CheckUnavailable(f"Couldn't start Chromium ({exc}). Run: playwright install chromium") from exc
+            from edsl.utilities.optional_packages import browser_command
+
+            raise CheckUnavailable(f"Couldn't start Chromium ({exc}). Run: {browser_command()}") from exc
 
         def simulate(page, name):
             if name in (answers or {}) or survey.get(name).question_type == "survey_message":

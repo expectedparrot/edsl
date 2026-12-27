@@ -135,7 +135,7 @@ def test_missing_key(pangram, monkeypatch):
 
 def test_missing_sdk(pangram, monkeypatch):
     monkeypatch.setitem(sys.modules, "pangram", None)
-    with pytest.raises(ImportError, match="pip install --upgrade pangram-sdk"):
+    with pytest.raises(ImportError, match="pip install .*--upgrade pangram-sdk"):
         DetectAI("detection", question_text="Passage").answer_question_directly({})
 
 

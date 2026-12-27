@@ -171,7 +171,7 @@ info@expectedparrot.com.
     `ep results event-summary`, `ep results state` and `ep results sql` then
     work as on fielded data, so analysis code can be written before fielding.
   - **Automated check.** `--check` visits every page in headless Chromium (needs
-    Playwright: `pip install playwright && playwright install chromium`). It reports
+    Playwright; if it is missing, the error gives the command to install it). It reports
     hook errors, blocked code, dropped `ep.log` events, console errors and hooks that
     logged nothing, screenshots each page, and exits non-zero on problems. Run this
     before asking a person to test. `--respondents 3` runs respondents in turns so they

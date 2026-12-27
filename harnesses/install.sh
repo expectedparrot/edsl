@@ -235,13 +235,27 @@ fi
 export VIRTUAL_ENV="$edsl_env"
 export PATH="$edsl_env/bin:$PATH"
 
-edsl_requirement=${EDSL_REQUIREMENT:-'edsl @ git+https://github.com/expectedparrot/edsl.git@main'}
+# Common features only. Errors for anything else give the command that adds it.
+edsl_requirement=${EDSL_REQUIREMENT:-'edsl[agent] @ git+https://github.com/expectedparrot/edsl.git@main'}
 edsl_label='Installing EDSL (this can take a few minutes)'
 if [[ -n "${EDSL_REQUIREMENT:-}" ]]; then edsl_label="Installing EDSL from $EDSL_REQUIREMENT"; fi
+edsl_packages=("$edsl_requirement")
+# Claude Code's survey forms need mcp. Installing it later could upgrade packages
+# it shares with EDSL past the versions EDSL supports.
+if [[ "$harness" == claude-code ]]; then edsl_packages+=('mcp>=1.27,<2'); fi
 if command -v uv >/dev/null 2>&1; then
-  quietly "$edsl_label" uv pip install --python "$edsl_env/bin/python" --upgrade "$edsl_requirement"
+  quietly "$edsl_label" uv pip install --python "$edsl_env/bin/python" --upgrade "${edsl_packages[@]}"
 else
-  quietly "$edsl_label" "$edsl_env/bin/python" -m pip install --upgrade "$edsl_requirement"
+  quietly "$edsl_label" "$edsl_env/bin/python" -m pip install --upgrade "${edsl_packages[@]}"
+fi
+
+# Playwright needs a browser of its own. The rest of the setup works without it.
+if "$edsl_env/bin/python" -c 'import playwright' >/dev/null 2>&1; then
+  printf '  Downloading a small browser for screenshots and survey checks...\n'
+  if ! "$edsl_env/bin/python" -m playwright install --only-shell chromium >"$step_log" 2>&1 </dev/null; then
+    printf '  Could not download it. Everything else will still work. To try again later, run:\n'
+    printf '    %q -m playwright install --only-shell chromium\n' "$edsl_env/bin/python"
+  fi
 fi
 
 # The console script imports the installed package even inside another EDSL checkout.
@@ -414,11 +428,6 @@ PYTHON
   opencode plugin "${plugin_args[@]}" "$plugin_uri"
 fi
 if [[ "$harness" == claude-code ]]; then
-  if command -v uv >/dev/null 2>&1; then
-    quietly 'Preparing survey forms for Claude Code' uv pip install --python "$edsl_env/bin/python" 'mcp>=1.27,<2'
-  else
-    quietly 'Preparing survey forms for Claude Code' "$edsl_env/bin/python" -m pip install 'mcp>=1.27,<2'
-  fi
   claude_marketplace="${XDG_DATA_HOME:-$HOME/.local/share}/edsl/claude-user-input"
   claude_scope=user
   if [[ "$setup" == project ]]; then

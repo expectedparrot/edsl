@@ -46,11 +46,10 @@ class QRCode:
         if self._image is None:
             try:
                 import qrcode
-            except ImportError:
-                raise ImportError(
-                    "qrcode library is required for QR code generation. "
-                    'Install it with: pip install "qrcode[pil]"'
-                )
+            except ImportError as exc:
+                from ...utilities.optional_packages import missing_package
+
+                raise missing_package("Making a QR code", "qrcode[pil]", exc) from exc
 
             qr = qrcode.QRCode(
                 version=1,
@@ -127,9 +126,9 @@ class QRCode:
             qr.print_ascii()
         except ImportError:
             print(f"QR Code for: {self.url}")
-            print(
-                'Install qrcode library to display QR codes: pip install "qrcode[pil]"'
-            )
+            from ...utilities.optional_packages import install_command
+
+            print(f"To display QR codes, run: {install_command('qrcode[pil]')}")
 
 
 class QRCodeList:
