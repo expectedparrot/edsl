@@ -27,6 +27,7 @@
 - **Static loop expansion** for merged/looped surveys. (#2535)
 
 ### Improved
+- **Report follow-ups**: `ep results outcomes` shows why answers failed. HTML and PDF exports size table columns by their text when the Markdown gives every column the same width.
 - **Failed answers are reported**: After a run, EDSL prints how many answers failed, for which models and why, even with `verbose=False`. `ep run` includes the same details in its `PARTIAL_RESULTS` warning. Pass `print_exceptions=False` to turn the notice off. Timeouts worded "timed out" are now recognized as timeouts, and printing a `TaskHistory` no longer raises an error.
 - **Job progress link**: Remote runs with `verbose=False` print the link to the job's progress page when the job starts.
 - **Editing surveys online**: The agent guide now keeps every survey in an `.ep` file and explains how to push it, edit it online and pull the changes back.

@@ -71,8 +71,15 @@ def _outcome(row, question):
         "task_status": task,
         "failure_stage": failure_details.get("stage"),
         "failure_code": failure_details.get("code"),
+        "failure_message": _failure_message(failure_details, comment, status),
         "provider_calls_attempted": metadata.get("provider_calls_attempted"),
     }
+
+
+def _failure_message(failure, comment, status):
+    """Return the recorded reason. Older files keep it only in the comment."""
+    message = failure.get("message") or (comment if status == "failed" else None)
+    return str(message)[:500] if message else None
 
 
 def recorded_questions(results):
@@ -133,7 +140,8 @@ def outcomes(file_path, file_option, questions, columns, offset, limit):
     """Explain answered, skipped, blocked, failed, unvalidated, or unknown responses.
 
     Reads saved task evidence. An unknown outcome means the file cannot explain
-    the blank. Counts cover all selected questions before pagination.
+    the blank. Counts and failure reasons cover all selected questions before
+    pagination.
 
     \b
     ep results outcomes pilot.ep --column scenario.visit
@@ -169,6 +177,7 @@ def outcomes(file_path, file_option, questions, columns, offset, limit):
 
         column_paths = {name: name.split(".", 1) for name in columns}
         counts = Counter()
+        reasons = Counter()
         rows = []
         unknown_calls = False
         total = 0
@@ -177,6 +186,8 @@ def outcomes(file_path, file_option, questions, columns, offset, limit):
             for question in selected:
                 item = _outcome(row, question)
                 counts[item["status"]] += 1
+                if item["status"] == "failed":
+                    reasons[item["failure_message"]] += 1
                 total += 1
                 if total <= offset or len(rows) >= limit:
                     continue
@@ -205,6 +216,10 @@ def outcomes(file_path, file_option, questions, columns, offset, limit):
         output(
             {
                 "outcome_counts": dict(counts),
+                "failure_reasons": [
+                    {"message": message, "count": count}
+                    for message, count in reasons.most_common(10)
+                ],
                 "total": total,
                 "offset": offset,
                 "returned": len(rows),
