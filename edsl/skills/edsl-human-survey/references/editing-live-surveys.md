@@ -6,6 +6,8 @@ onto the existing survey or needs a new deployment. Patching keeps the same
 UUID, links, and collected responses. Redeploying creates a separate survey
 with new links, and responses stay split between the two.
 
+For surveys using shared state, keep time limits off and check page grouping before editing. Incompatible edits can prevent the survey from opening, even when the patch succeeds. Revert the incompatible setting if this happens. Changing state steps, quota limits or groups requires a new deployment with fresh state. See `edsl:edsl-shared-state`.
+
 ### Patch in place
 
 These settings live outside the survey structure and can change on the live
@@ -28,6 +30,24 @@ Schema patches are deep-merged, and lists replace the existing value (see
 "Updating the schema on a live survey" in `references/humanize-schema.md`).
 Read the current schema with `ep humanize schema get <uuid> --out schema.json`
 before patching a list such as checklist items, and send the full new list.
+
+### Edit the questions online
+
+Edit a draft, then redeploy it. Use the `.ep` file the survey was published
+from. If there is none, save one from the live survey:
+
+```python
+from edsl import Coop, Survey
+
+info = Coop().get_human_survey(uuid)
+Survey.pull(info["survey_uuid"]).git.save("survey.ep")
+```
+
+Run `ep edit survey.ep`, wait for the user to finish, then `ep pull survey.ep`.
+
+Don't open `info["survey_uuid"]` itself in the online editor or patch it.
+Respondents get that copy, so changes reach them at once, even partway through,
+and responses to different wordings are mixed together.
 
 ### Redeploy with `.humanize()`
 

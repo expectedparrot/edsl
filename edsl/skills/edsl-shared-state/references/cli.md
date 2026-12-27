@@ -139,6 +139,17 @@ checks the persisted event (including automatic expiry answers), and counts it a
 Use `case-state` as well to verify the unchanged resource after a rejection. A
 completed item means the response was processed, not that its state change succeeded.
 
+## Taking a human survey locally
+
+`ep humanize serve-local survey.ep --schema humanize.json` serves a human survey
+on this computer the way a respondent sees it, with question scripts, and runs
+its shared-state steps against SQLite files in the output directory. Those files
+persist between runs, so open several respondents to check how they interact.
+`--fresh-state` resets them. Use it to try a leaderboard, quota or market before
+deploying. `--state board.ep@v2` runs the survey against another version of a
+SharedStateMap package; the survey's commands and inputs must exist in it, and a
+store holding state under an older definition is refused, as hosted surveys do. `ep state explore` (below) walks through state step by step instead.
+
 ## Local state explorer
 
 ```bash
@@ -200,6 +211,7 @@ Each path starts from fresh in-memory state. Jobs default to one interview per d
 ep state validate --file machine.json
 ep state inspect --file machine.json
 ep state simulate --file machine.json --transitions transitions.json
+ep state check --file machine.json --cases transitions.json --diagram
 ep results state --file results.ep
 ep results state --file results.ep --binding 0
 ```
@@ -222,6 +234,46 @@ an optional `inputs` object, and optional `current` context:
 The response includes each event, resulting state, rendered view, and completion
 status. Simulation is local and does not create a backend or mutate a saved
 Results object.
+
+`check` tries each supplied call at every reached state. Inspect
+`data.coverage`, `limits_hit`, `completion_reached`, and `findings`.
+The supported coverage values are `exhausted` (for the supplied cases),
+`truncated`, and `execution_error`. Use `--invariant VIEW` for a Boolean
+state property. Finding traces can be replayed with `state simulate`.
+Use `--check-completion` to check that completion remains reachable from
+every state in the supplied case domain. Read `completion_check` for the
+verdict. A truncated search or an execution error makes it inconclusive.
+The check also evaluates result views using each case's participant context.
+Include `{"operation": "close"}` in the cases or replay trace to exercise
+explicit close effects. Each occurrence represents a fresh request. Read the
+`closed` flag to distinguish an accepted close with unchanged fields from
+a rejected first close.
+Both commands accept `--diagram` for Mermaid source and repeatable
+`--project /field/nested_key` to group diagram nodes by state values.
+
+## Versioned packages
+
+`validate`, `inspect` and `simulate` also accept SharedStateMap JSON or a
+SharedStateMap `.ep` package. With a package, `--ref` selects a commit, tag or
+branch, and the output adds `state_id`, `description`, `machine_name`, the
+`definition_hash` that backends pin, and the commit.
+
+```bash
+ep state create --machine board.json --state-id blockfall-v1 --description "High scores" --save board.ep
+ep state validate --file board.ep
+ep state simulate --file board.ep --ref launch --transitions transitions.json
+ep state diff board.ep                          # HEAD~1 vs HEAD
+ep state diff board.ep --from launch --to HEAD
+ep state diff old-machine.json board.ep
+```
+
+`create` wraps Machine JSON in a new package and won't overwrite an existing
+one. `--name` sets the survey handle (`shared_state.<name>`); the default is the
+machine name in snake_case. `diff` lists added, removed and changed constants,
+fields, commands and views, which field keys changed, metadata and capability
+changes, and whether the definition changed. If the definition changed but the
+`state_id` didn't, it adds a note: a backend already holding that state will
+refuse the new definition, so use a new `state_id`.
 
 `ep results state` reads the `shared_state` provenance stored with Results. It
 returns all bindings by default; `--binding` selects one zero-based binding
@@ -327,6 +379,7 @@ write `minimum(2,3)` (two or more scalars). `maximum([2,3])` accepts one sequenc
 default. `concat(...)` concatenates the text representations of its arguments.
 These checks validate call shape, not the type of every runtime value. Existing
 serialized native expressions retain their original runtime interpretation.
+
 
 ## Compiling a machine
 

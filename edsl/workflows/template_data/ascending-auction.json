@@ -4862,7 +4862,7 @@
                 "body": [
                   {
                     "type": "shared_state_map",
-                    "version": 1,
+                    "version": 2,
                     "state_id": "ascending-g${g}-r${r}",
                     "definition": {
                       "$param": "clock_definition"

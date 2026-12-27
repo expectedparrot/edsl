@@ -2261,7 +2261,7 @@
       "states": [
         {
           "type": "shared_state_map",
-          "version": 1,
+          "version": 2,
           "state_id": "bargaining-ledger",
           "definition": {
             "$param": "bargaining_definition"

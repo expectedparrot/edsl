@@ -4330,7 +4330,7 @@
           "body": [
             {
               "type": "shared_state_map",
-              "version": 1,
+              "version": 2,
               "state_id": "asset-g${g}",
               "definition": {
                 "$param": "asset_definition"

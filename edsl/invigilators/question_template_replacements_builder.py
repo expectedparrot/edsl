@@ -357,6 +357,33 @@ class QuestionTemplateReplacementsBuilder:
         }
         return {**question_settings, **question_data}
 
+    @classmethod
+    def from_stored_answers(cls, scenario, question, answers, agent):
+        """Give a question outside prompt construction the values a prompt sees.
+
+        ``answers`` holds earlier answers keyed as an interview stores them:
+        ``name``, ``name_comment`` and so on.
+        """
+        from ..questions.question_free_text import QuestionFreeText
+        from ..scenarios import Scenario
+        from .prompt_constructor import PromptConstructor
+
+        answers = {
+            key: value for key, value in (answers or {}).items() if "." not in key
+        }
+        names = {
+            PromptConstructor._extract_question_and_entry_type(key)[0]
+            for key in answers
+        }
+        prior = PromptConstructor._add_answers(
+            {
+                name: QuestionFreeText(question_name=name, question_text="(dependency)")
+                for name in names - {question.question_name}
+            },
+            answers,
+        )
+        return cls(Scenario(dict(scenario or {})), question, prior, agent)
+
     def build_replacement_dict(
         self, question_data: dict, *, file_references=None
     ) -> dict[str, Any]:

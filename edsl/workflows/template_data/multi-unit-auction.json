@@ -8036,7 +8036,7 @@
               "body": [
                 {
                   "type": "shared_state_map",
-                  "version": 1,
+                  "version": 2,
                   "state_id": "multiunit-g${g}-r${r}",
                   "definition": {
                     "type": "shared_state_definition",

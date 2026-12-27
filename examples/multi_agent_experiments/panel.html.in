@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Committee decisions under repeated trials</title>
+<style>
+*{box-sizing:border-box}
+:root{--navy:#122f43;--text:#213b49;--mid:#4c6572;--line:#d5dedf;--paper:#faf9f5;--mint:#d4eee7;--teal:#006353;--rust:#913715;--peach:#f9e2d2}
+body{margin:0;background:var(--paper);color:var(--text);font:16px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1100px;margin:auto;padding:32px 30px 68px}
+header{border-top:4px solid var(--navy);padding:14px 0;border-bottom:1px solid #b6c2c5;display:flex;justify-content:space-between;flex-wrap:wrap;gap:.7em}
+header,.cap{font:bold 12px/1.45 system-ui;letter-spacing:.1em;color:var(--teal);text-transform:uppercase}
+h1,h2{font:normal clamp(34px,4.5vw,52px)/1.08 Georgia,serif;letter-spacing:-.03em;color:var(--navy);margin:30px 0 12px}
+h2{font-size:30px}
+p{margin:10px 0}small,.sub{color:var(--mid)}
+.title{max-width:850px;font-size:18px}
+section{margin-top:28px;border-top:1px solid #b7c6c8}
+.cards,.double{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:27px 0}
+.double{grid-template-columns:1fr 1fr;margin:16px 0}
+article{background:#fff;padding:16px 19px;border:1px solid var(--line);border-radius:10px;min-width:0}
+.big{color:var(--navy);font:36px Georgia;margin:.14em 0}
+strong{color:var(--navy)}
+select,button{font:inherit;color:inherit;padding:6px 10px;background:#fff;border:1px solid #a6b7ba;border-radius:5px;cursor:pointer}
+button:hover,button:focus-visible,select:focus-visible{outline:2px solid var(--navy);outline-offset:2px}
+.scroller{overflow-x:auto}
+table{width:100%;border-spacing:0;text-align:center;font-size:15px}
+td,th{padding:7px 6px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+th{font-weight:600;font-size:14px}
+th:first-child,td:first-child{text-align:left}
+#matrix td{padding:5px 3px}#matrix{min-width:535px}
+#matrix tr.selected{background:#e7eff1}
+#matrix td:first-child{padding-left:10px;font-family:monospace}
+.rounds{display:grid;gap:5px;grid-template-columns:repeat(var(--n),minmax(28px,1fr))}
+.rounds button{border:none;padding:4px;font-weight:650;line-height:1.45;min-width:27px}
+.rounds button[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--navy)}
+.right{background:var(--mint);color:var(--teal)}.wrong{background:var(--peach);color:var(--rust)}.split{background:#e2e6ea;color:var(--navy)}
+.key{display:flex;flex-wrap:wrap;gap:10px;font-size:14px;align-items:center;margin:16px 0}
+.key span{padding:3px 9px;border-radius:4px}
+.tools{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:22px}
+.tools h2{margin:0 auto 0 0}.tools label{display:flex;align-items:center;gap:7px;font-size:14px}
+#details{scroll-margin:14px}
+a{color:var(--teal);text-underline-offset:.18em}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:baseline}
+article .row{justify-content:space-between;margin-bottom:9px}
+#details td,#details th{text-align:center}
+.shown{background:#e9f4f2;font-weight:600}.concealed{color:#839198}
+sup{color:var(--teal);font-size:10px;margin-left:2px}
+#scores{margin:16px 0;border-left:3px solid var(--teal);padding-left:15px}
+.linkbar{display:flex;gap:16px;flex-wrap:wrap;font-size:14px}
+#rates{max-width:800px;margin:16px 0}
+.rate{display:grid;grid-template-columns:175px 1fr 120px;align-items:center;gap:14px;margin:12px 0;font-size:15px}
+.track{height:16px;border-radius:4px;overflow:hidden;background:#e6ebeb}
+.fill{height:100%;background:#2a6174}
+.rate:last-child .fill{background:#aa572c}
+footer{margin-top:26px;border-top:1px solid var(--line);padding-top:16px}
+@media(max-width:700px){main{padding:20px 14px}.double{grid-template-columns:1fr}.cards{grid-template-columns:1fr 1fr;gap:8px}.cards article:last-child{grid-column:1/-1}article{padding:13px}.big{font-size:29px}.rate{grid-template-columns:100px 1fr 100px;font-size:13px;gap:7px}#details th,#details td{padding:7px 3px}.tools h2{width:100%}}
+</style>
+</head>
+<body>
+<main>
+<header><span>EDSL &nbsp; / &nbsp; Shared state</span><span id="meta"></span></header>
+<h1>Does a committee make the same choice twice?</h1>
+<p class="title">Three agents each see four private scores. Each shares one verified score in each of two rounds, then votes privately. The goal is to elect the candidate with the highest total.</p>
+<div class="cards" id="metrics"></div>
+<p><strong>Open</strong> committees see earlier disclosures immediately. <strong>Sealed</strong> committees see the first round together when it ends. Both see round two as it happens.</p>
+<section>
+<h2>Majority choices by problem</h2>
+<p>Each letter is the majority choice in one run. Repetitions go from left to right. Select a letter to inspect both committees for that run.</p>
+<div class="key"><span class="right">Correct</span><span class="wrong">Incorrect</span><span class="split">– &nbsp; No majority</span><small>Best gives the true winner. The last column counts additional correct decisions under sealing.</small></div>
+<div class="scroller"><table id="matrix"><thead><tr><th>Problem</th><th>Best</th><th>Open</th><th>Sealed</th><th>Gain</th></tr></thead><tbody></tbody></table></div>
+</section>
+<section id="details">
+<div class="tools"><h2>Inside the vote</h2><label>Problem <select id="problem"></select></label><label>Run <select id="repeat"></select></label></div>
+<p id="scores"></p>
+<div class="row"><label><input id="private" type="checkbox"> Show undisclosed scores</label></div>
+<div class="double" id="grids"></div>
+<p class="sub">Rows follow speaking order. Superscripts give the disclosure round. Each agent knew all its own scores. A dash means the other two agents never saw that score. The operator can inspect private votes after the run.</p>
+<div id="links" class="linkbar"></div>
+</section>
+<section>
+<h2>What did agents share first?</h2>
+<p>Only the second and third speakers could see a different board under the two rules in round one. The table counts how often they shared their personal highest score. By design, nobody ranked the true winner first.</p>
+<table id="first"><thead><tr><th>Policy</th><th>Later speakers sharing their top score</th><th>All three shared their top score</th><th>Posts about the true winner</th></tr></thead><tbody></tbody></table>
+<h2>How often did the outcome change?</h2>
+<p>Each comparison holds the problem fixed. Within a policy, compare every pair of different runs. Across policies, compare each open run with every sealed run. A split vote is a separate outcome.</p>
+<div id="rates"></div>
+<p class="sub">These comparisons overlap. They describe variation and cannot be counted as independent experiments.</p>
+<h2>Same input, different action</h2>
+<p>Within each problem and policy, compare the same agent at the same turn across runs. Keep only pairs in which the complete recorded request matched, including all visible scores.</p>
+<table id="matches"><thead><tr><th>Turn</th><th>Matching inputs</th><th>Different actions</th><th>Rate</th></tr></thead><tbody></tbody></table>
+<h2>When all six disclosures matched</h2>
+<p>These pairs of runs had the same problem, policy and public posts in the same order. Each voter saw the same information in both runs.</p>
+<table id="boards"><thead><tr><th>Policy</th><th>Matching pairs</th><th>Any ballot changed</th><th>Outcome changed</th></tr></thead><tbody></tbody></table>
+</section>
+<footer><div class="linkbar"><a href="committees.csv">Committee results · CSV</a><a href="analysis.json">Summary · JSON</a><a href="problems.json">By problem · JSON</a></div>
+<p class="sub" id="source"></p>
+</footer>
+</main>
+<script>
+const [s,cases,results]=__PANEL__;
+const $=id=>document.getElementById(id);
+const el=(host,tag,text,cls)=>{let node=document.createElement(tag);if(text!=null)node.textContent=text;if(cls)node.className=cls;host.append(node);return node};
+const pct=x=>(x*100).toFixed(1).replace(/\.0$/,'')+'%';
+const signed=x=>(x>0?'+':'')+x;
+const arms=['open','sealed'],names=['Open','Sealed'],N=s.plan.repeats;
+document.documentElement.style.setProperty('--n',N);
+$('meta').textContent=cases.length+' problems  /  '+N+' repetitions  /  '+results.length+' committees';
+function card(title,value,detail){const a=el($('metrics'),'article');el(a,'div',title,'cap');el(a,'div',value,'big');el(a,'small',detail)}
+arms.forEach((arm,i)=>{const x=s.by_policy[arm];card(names[i]+' accuracy',pct(x.correct_majority/x.committees),x.correct_majority+' of '+x.committees+' committees correct')});
+card('Sealed minus open',signed(+(s.accuracy_delta*100).toFixed(2))+' pp',s.problems_favoring_sealed+' problems favor sealed · '+s.problems_favoring_open+' favor open');
+const body=$('matrix').tBodies[0];
+cases.forEach((c,i)=>{
+ el($('problem'),'option',c.problem).value=i;
+ const row=el(body,'tr');
+ el(row,'td',c.problem);el(row,'td',c.open[0].optimum);
+ arms.forEach((arm,k)=>{
+   const group=el(el(row,'td'),'div',null,'rounds');
+   c[arm].forEach((m,j)=>{
+    const b=el(group,'button',m.winner||'–',m.no_majority?'split':m.correct_majority?'right':'wrong');
+    b.title='Problem '+c.problem+' · '+names[k]+' · run '+(j+1)+' · '+(m.winner||'no majority');
+    b.setAttribute('aria-label',b.title);
+    b.onclick=()=>{$('problem').value=i;$('repeat').value=j;draw();$('details').scrollIntoView({block:'nearest'})}
+   })
+ });
+ el(row,'td',signed(Math.round(c.delta*N)));
+});
+for(let j=0;j<N;j++)el($('repeat'),'option',String(j+1)).value=j;
+function draw(){
+ const i=Number($('problem').value),j=Number($('repeat').value),c=cases[i],problem=c.pair.case;
+ Array.from(body.rows).forEach((row,r)=>{row.classList.toggle('selected',r===i);row.querySelectorAll('button').forEach((b,h)=>b.setAttribute('aria-pressed',r===i&&h%N===j))});
+ const totals=c.open[0].totals;
+ $('scores').textContent='True totals   ·   '+Object.entries(totals).map(([label,v])=>label+' '+v).join('    /    ')+'   ·   Best '+c.open[0].optimum;
+ $('grids').replaceChildren();$('links').replaceChildren();
+ const folder='repeat-'+String(j+1).padStart(2,'0')+'/';
+ const base=folder+'disclosure/'+c.problem+'/';
+ arms.forEach((arm,k)=>{
+   const r=results.find(x=>x.problem===c.problem&&x.repeat===j+1&&x.policy===arm);
+   const a=el($('grids'),'article'),h=el(a,'div',null,'row');
+   el(h,'div',names[k],'cap');el(h,'strong',r.winner?'Majority '+r.winner:'No majority');
+   const t=el(a,'table'),th=el(t,'tr');['Agent','A','B','C','D','Vote'].forEach(l=>el(th,'th',l));
+   problem.order.forEach((who,a)=>{
+    const tr=el(t,'tr');el(tr,'td',who);
+    for(const letter of 'ABCD'){
+     const shared=[1,2].filter(n=>r['round'+n][a]===letter);
+     const td=el(tr,'td',shared.length||$('private').checked?problem.private[who][letter]:'—',shared.length?'shown':'concealed');
+     if(shared.length)el(td,'sup',shared.join(','));
+    }
+    el(tr,'td',r.ballots[a],r.ballots[a]===r.optimum?'right':'wrong');
+   });
+   el($('links'),'a',names[k]+' record').href=base+arm+'.json';
+ });
+ el($('links'),'a','Policy diff').href=base+'policy.diff';
+ el($('links'),'a','Run '+(j+1)+' dashboard').href=folder+'index.html';
+}
+for (const key of ['problem','repeat','private'])$(key).onchange=draw;
+draw();
+['open','sealed','across'].forEach((k,i)=>{
+ const m=s.disagreement[k],row=el($('rates'),'div',null,'rate');
+ el(row,'span',['Open vs. open','Sealed vs. sealed','Open vs. sealed'][i]);
+ const width=pct(m.different/m.comparisons);
+ el(el(row,'div',null,'track'),'div',null,'fill').style.width=width;
+ el(row,'strong',width+' ('+m.different+'/'+m.comparisons+')');
+});
+['round1','round2','vote'].forEach((k,i)=>{
+ const x=s.identical_packets[k],r=el($('matches').tBodies[0],'tr');
+ [ ['First disclosure','Second disclosure','Private ballot'][i],x.matches||0,x.different||0,x.matches?pct(x.different/x.matches):'—'].forEach(v=>el(r,'td',v));
+});
+arms.forEach((arm,i)=>{
+ const m=s.by_policy[arm],first=el($('first').tBodies[0],'tr');
+ [names[i],m.later_speakers_reporting_favorite+' / '+2*m.committees,m.round1_all_favorites+' / '+m.committees,m.round1_optimum_disclosures+' / '+3*m.committees].forEach(v=>el(first,'td',v));
+ const x=s.by_policy[arm].identical_boards,r=el($('boards').tBodies[0],'tr');
+ [names[i],x.matches,x.changed_ballots,x.changed_outcomes].forEach(v=>el(r,'td',v));
+});
+$('source').textContent=[s.plan.driver,s.plan.model,'seed '+s.plan.seed,s.attempts+' recorded submissions','pp = percentage points'].filter(Boolean).join('   ·   ');
+</script>
+</body></html>

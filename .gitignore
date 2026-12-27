@@ -52,7 +52,11 @@ probable_junk/
 *.ep/
 *.zip
 # exceptions
+!edsl/sharedstate/playground.html
+!artifacts/shared-state-uml-gallery.html
+!artifacts/survey-state-applications.html
 !edsl/surveys/offline/app.html
+!edsl/sharedstate/rust/docs.html
 !edsl/surveys/offline/app.respond.*.gz
 !edsl/utilities/data/*.json
 !edsl/skills/packages.json
@@ -94,3 +98,30 @@ artifacts/workflow_human_runs/
 !docs/assets/randomization/*.png
 !docs/assets/randomization/gallery.html
 !docs/examples/randomization_gallery/template.html
+
+# The simulation guide embeds the replay and links to these Markdown figures.
+!docs/ep_simulation.html
+!docs/assets/simulation/*.svg
+!examples/neural_policies/*.policy.json
+!examples/neural_policies/report.html
+
+# The Mesa Sugarscape example uses a fixed resource landscape.
+!examples/mesa_models/sugar-map.txt
+artifacts/mesa_models/
+artifacts/abm_comparison/
+artifacts/simpy_models/
+artifacts/hiring_choice/
+artifacts/mixed_hiring/
+artifacts/labor_market/
+artifacts/job_search/
+artifacts/job_search_equilibrium/
+examples/job_search_equilibrium/target/
+!examples/job_search_equilibrium/report.html
+artifacts/equilibrium/
+
+artifacts/generative-town/
+artifacts/small-town/
+artifacts/auction-scm/
+artifacts/wage-study/
+artifacts/causal-cli/
+artifacts/paired-opinions/

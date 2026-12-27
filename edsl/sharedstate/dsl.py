@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass, field as dc_field, fields
 import json
 from typing import Any
@@ -81,6 +82,10 @@ class Expr:
     def get(self, key: Any, default: Any = None) -> "Expr":
         return Expr("get", (self, key, default))
 
+    def indexed_get(self, key: Any, default: Any = None) -> "Expr":
+        """Read one entry of a named map without materializing the whole table."""
+        return expr("indexed_get", self, key, default)
+
     def at(self, index: Any) -> "Expr":
         return Expr("at", (self, index))
 
@@ -99,11 +104,21 @@ class Expr:
     def drop_first(self) -> "Expr":
         return Expr("drop_first", (self,))
 
+    def sorted_by(self, *, item: str, key: Any, descending: bool = False) -> "Expr":
+        return sort_items(self, item=item, key=key, descending=descending)
+
+    def taken(self, count: Any) -> "Expr":
+        return take(self, count)
+
     def appended(self, item: Any) -> "Expr":
         return Expr("append_value", (self, item))
 
     def removed(self, item: Any) -> "Expr":
         return Expr("remove_value", (self, item))
+
+    def without_key(self, key: Any) -> "Expr":
+        """Return a map without the given key, preserving the other entries."""
+        return expr("without_key", self, key)
 
     def with_item(self, key: Any, item: Any) -> "Expr":
         return Expr("put_value", (self, key, item))
@@ -176,6 +191,17 @@ def filter_items(collection: Any, *, item: str, predicate: Any) -> Expr:
     return expr("filter_items", collection, item=item, predicate=predicate)
 
 
+def sort_items(collection: Any, *, item: str, key: Any, descending: bool = False) -> Expr:
+    """Stable sort of a sequence by a key computed from each item.
+
+    ``key`` sees the item as ``local(item)`` and must give a number, text, or a
+    list of numbers and text compared position by position. Every item's key
+    must have the same shape. Items with equal keys keep their input order,
+    in both directions.
+    """
+    return expr("sort_items", collection, item=item, key=key, descending=descending)
+
+
 def map_sequence(collection: Any, *, item: str, value_expr: Any) -> Expr:
     return expr("map_sequence", collection, item=item, value_expr=value_expr)
 
@@ -244,6 +270,31 @@ def seeded_integer(seed: Any, low: Any, high: Any, *, scope: Any, key: Any) -> E
 def seeded_order(items: Any, *, seed: Any, scope: Any, key: Any) -> Expr:
     """Order unique text IDs by versioned hash priority, independent of input order."""
     return expr("seeded_order", items, seed=seed, scope=scope, key=key)
+
+
+def splitmix_integer(seed: Any, low: Any, high: Any, *, scope: Any, key: Any) -> Expr:
+    """Reproducible SplitMix64 simulation draw on [low, high)."""
+    return expr("splitmix_integer", seed, low, high, scope=scope, key=key)
+
+
+def within_radius(
+    table: Any, x: Any, y: Any, radius: Any, *, width: float, height: float,
+    periodic: bool = False, x_field: str = "x", y_field: str = "y",
+) -> Expr:
+    """Records in insertion order at distance <= radius, including the center.
+
+    Coordinates lie in [0, width) × [0, height). Periodic domains use the
+    shortest displacement along each axis. Domain and field names are literals.
+    """
+    return expr(
+        "within_radius", table, x, y, radius, width=width, height=height,
+        periodic=periodic, x_field=x_field, y_field=y_field,
+    )
+
+
+def splitmix_shuffle(items: Any, *, seed: Any, scope: Any, key: Any) -> Expr:
+    """Shuffle a sequence using SplitMix64. Input order matters and duplicates are allowed."""
+    return expr("splitmix_shuffle", items, seed=seed, scope=scope, key=key)
 
 
 def decimal_units(value: Any, *, places: int, rounding: str) -> Expr:
@@ -412,6 +463,7 @@ class Machine:
     complete_when: Expr | None = None
     close_effects: tuple[Effect, ...] = ()
     algorithms: tuple[str, ...] = ()
+    checks: list[dict[str, Any]] | tuple[dict[str, Any], ...] = ()
 
     def compile(self, target="rust"):
         """Generate Rust source. Call build() to produce a native or Wasm binary."""
@@ -474,7 +526,10 @@ class Machine:
         check_capabilities(self, manifest)
 
     def to_dict(self) -> dict[str, Any]:
-        return {"version": 1, **_encode_fields(self)}
+        data = _encode_fields(self)
+        if isinstance(self.checks, (tuple, list)) and not self.checks:
+            del data["checks"]  # Preserve the fingerprints of existing machines.
+        return {"version": 1, **data}
 
     def to_json(self) -> str:
         return json.dumps(self.to_dict(), sort_keys=True)
@@ -486,7 +541,9 @@ class Machine:
         Budget(ExecutionLimits()).tree(data, ast=True)
         if data.get("version", 1) != 1:
             raise ValueError("unsupported machine language version")
-        constants = decode(data["constants"])
+        # Constants are JSON data. Decoding them as expressions turns roster lists
+        # into tuples and can misinterpret records containing op, args and kwargs.
+        constants = deepcopy(data["constants"])
         state_fields = {
             name: StateField(decode(definition["type"]), decode(definition["initial"]))
             for name, definition in data["fields"].items()
@@ -526,6 +583,7 @@ class Machine:
                 for item in data.get("close_effects", [])
             ),
             algorithms=tuple(data["algorithms"]),
+            checks=deepcopy(data.get("checks", ())),
         )
 
     @classmethod
@@ -562,6 +620,50 @@ class Machine:
         from .dsl_runtime import DSLValidationError, Runtime
 
         validate_data(self.to_dict(), path=self.name)
+        if not isinstance(self.checks, (list, tuple)):
+            raise MachineValidationError(
+                self.name, "$.checks", "expected a list of checks"
+            )
+        for index, check in enumerate(self.checks):
+            allowed = {
+                "cases",
+                "invariant",
+                "check_completion",
+                "max_depth",
+                "max_states",
+                "max_transitions",
+            }
+            if (
+                not isinstance(check, dict)
+                or set(check) - allowed
+                or not isinstance(check.get("cases"), list)
+            ):
+                raise MachineValidationError(
+                    self.name,
+                    f"$.checks[{index}]",
+                    "expected cases and supported exploration options",
+                )
+            if (
+                "check_completion" in check
+                and type(check["check_completion"]) is not bool
+            ):
+                raise MachineValidationError(
+                    self.name,
+                    f"$.checks[{index}].check_completion",
+                    "expected a Boolean",
+                )
+            if "invariant" in check and (
+                not isinstance(check["invariant"], str)
+                or check["invariant"] not in self.view
+            ):
+                raise MachineValidationError(
+                    self.name,
+                    f"$.checks[{index}].invariant",
+                    "expected a named machine view",
+                )
+            for key, lower in (("max_depth", 0), ("max_states", 1), ("max_transitions", 1)):
+                if key in check and (type(check[key]) is not int or check[key] < lower):
+                    raise MachineValidationError(self.name, f"$.checks[{index}].{key}", f"expected an integer >= {lower}")
 
         from .capabilities import EXPRESSION_OPERATORS, REDUCERS
         from .portable import ARITIES, validate_options
@@ -588,6 +690,7 @@ class Machine:
             "strip",
             "values",
             "filter_items",
+            "sort_items",
             "map_items",
             "map_sequence",
             "type",
@@ -611,6 +714,7 @@ class Machine:
             "not_equals",
             "or",
             "reduce",
+            "without_key",
             "remove_value",
             "subtract",
         }
@@ -674,7 +778,13 @@ class Machine:
                             else (
                                 3
                                 if item.op
-                                in {"get", "if", "put_value", "decode_matrix"}
+                                in {
+                                    "get",
+                                    "indexed_get",
+                                    "if",
+                                    "put_value",
+                                    "decode_matrix",
+                                }
                                 else 0 if item.op in {"ref", "record"} else None
                             )
                         )
@@ -684,6 +794,23 @@ class Machine:
                         validate_options(item.op, item.kwargs)
                     if arity is not None:
                         check_arity(item.op, item.args, arity, arity)
+                    if item.op == "indexed_get":
+                        table = item.args[0]
+                        if (
+                            item.kwargs
+                            or not isinstance(table, Expr)
+                            or table.op != "ref"
+                            or table.kwargs.get("namespace")
+                            not in ("state", "constant", "input", "local")
+                            or set(table.kwargs) != {"namespace", "name"}
+                        ):
+                            raise ValueError(
+                                "indexed_get requires a direct map reference"
+                            )
+                    if item.op == "neural_network":
+                        from .neural import validate_network
+
+                        validate_network(item.kwargs, len(item.args))
                     if item.op == "minimum":
                         check_arity(item.op, item.args, 1)
                     if item.op == "map_of" and any(
@@ -700,6 +827,7 @@ class Machine:
                         "ref": {"namespace", "name"},
                         "map_items": {"key", "value", "key_expr", "value_expr"},
                         "filter_items": {"item", "predicate"},
+                        "sort_items": {"item", "key"},
                         "map_sequence": {"item", "value_expr"},
                     }.get(item.op, set())
                     if not required <= item.kwargs.keys():
@@ -736,8 +864,23 @@ class Machine:
                             raise ValueError(
                                 f"{item.op} requires distinct binding names"
                             )
-                    if item.op in {"take", "exp", "logsumexp"} and item.kwargs:
+                    if (
+                        item.op in {"take", "exp", "logsumexp", "without_key"}
+                        and item.kwargs
+                    ):
                         raise ValueError(f"unknown {item.op} options")
+                    if item.op == "sort_items":
+                        if set(item.kwargs) - {"item", "key", "descending"}:
+                            raise ValueError("unknown sort_items options")
+                        if (
+                            not isinstance(item.kwargs["item"], str)
+                            or not item.kwargs["item"].isidentifier()
+                        ):
+                            raise ValueError(
+                                "sort_items requires an identifier item name"
+                            )
+                        if not isinstance(item.kwargs.get("descending", False), bool):
+                            raise ValueError("sort_items descending must be true or false")
                     if item.op == "type":
                         _validate_type_expression(item)
                 if isinstance(item, Expr) and item.op == "algorithm_view":
@@ -758,21 +901,7 @@ class Machine:
         runtime = Runtime()
         try:
             initial = runtime._initial_state(self)
-            type_context = {
-                "constant": self.constants,
-                "state": initial,
-                "input": {},
-                "current": {},
-            }
-            for name, definition in self.fields.items():
-                try:
-                    runtime._validate_type(
-                        name, initial[name], definition.type, type_context
-                    )
-                except (ValueError, TypeError, KeyError) as exc:
-                    raise MachineValidationError(
-                        self.name, f"$.fields[{name!r}].initial", str(exc)
-                    ) from exc
+            runtime._validate_initial_fields(self, initial)
             runtime._render_view(self, initial)
         except MachineValidationError:
             raise

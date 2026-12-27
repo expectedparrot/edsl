@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory, gettempdir
 
 from filelock import FileLock
 
-from .document_export import TEXT_FORMATS, prepare_document, write_document
+from .document_export import DOCUMENT_FORMATS, prepare_document, write_document
 from .documents import select_markdown
 from .pdf import write_pdf
 
@@ -43,9 +43,9 @@ def _publish(staged, directory):
 def export_revision(tree, source, *, destination=None, output_dir=None, font=None):
     source = select_markdown(tree, source)
     if destination is not None:
-        fmt = {**TEXT_FORMATS, ".pdf": "pdf"}.get(destination.suffix.lower())
+        fmt = {**DOCUMENT_FORMATS, ".pdf": "pdf"}.get(destination.suffix.lower())
         if fmt is None:
-            raise ValueError("Choose a Markdown, HTML or PDF output filename.")
+            raise ValueError("Choose a Markdown, HTML, DOCX or PDF output filename.")
         outputs = {fmt: destination}
     else:
         stem = Path(source).stem
@@ -68,7 +68,10 @@ def export_revision(tree, source, *, destination=None, output_dir=None, font=Non
     }
     directory = next(iter(targets.values())).parent
     doc, referenced = prepare_document(
-        tree, source, embed_images=any(fmt != "pdf" for fmt in outputs)
+        tree,
+        source,
+        embed_images=any(fmt != "pdf" for fmt in outputs),
+        markdown_images_only="docx" in outputs,
     )
     directory.mkdir(parents=True, exist_ok=True)
     embedded = {}

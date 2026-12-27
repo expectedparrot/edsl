@@ -14,7 +14,9 @@ def print_sheets(data: bytes, stock="letter", copies=None):
         from reportlab.lib.pagesizes import A4, letter
         from reportlab.pdfgen.canvas import Canvas
     except ImportError as exc:
-        raise ImportError("Install edsl[paper] to prepare print sheets.") from exc
+        from edsl.utilities.optional_packages import missing_package
+
+        raise missing_package("Preparing print sheets", "edsl[paper]", exc) from exc
 
     if stock not in ("letter", "a4"):
         raise ValueError("Choose letter or a4 printer stock.")

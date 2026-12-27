@@ -3104,7 +3104,7 @@
                 "body": [
                   {
                     "type": "shared_state_map",
-                    "version": 1,
+                    "version": 2,
                     "state_id": "percentage-punishment-g${g}-r${r}",
                     "definition": {
                       "$param": "sanctions_definition"

@@ -6242,7 +6242,7 @@
                 "body": [
                   {
                     "type": "shared_state_map",
-                    "version": 1,
+                    "version": 2,
                     "state_id": "continuous-market-g${g}-r${r}",
                     "definition": {
                       "$param": "market_definition"

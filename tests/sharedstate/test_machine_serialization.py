@@ -28,6 +28,8 @@ def test_direct_encoding_matches_original_wire_format_and_is_detached():
         view={"total": field("total")},
     )
     expected = {"version": 1, **encode(asdict(machine))}
+    # Empty checks are omitted to preserve the original wire format.
+    assert expected.pop("checks") == []
     encoded = machine.to_dict()
     assert encoded == expected
     assert Machine.from_dict(encoded).to_dict() == expected

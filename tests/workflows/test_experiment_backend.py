@@ -233,7 +233,7 @@ def test_cli_repeated_games_and_saved_answer_replay(tmp_path):
 
 def test_unsupported_player_fails_before_output_or_compilation(tmp_path, monkeypatch):
     policy = replace(
-        alternating(), view={"answers": record(action=reduce("median", [1, 2, 3]))}
+        alternating(), view={"answers": record(action=reduce("tail", [1, 2, 3], count=2))}
     )
     exp = automatic(state_machine(policy), rounds=1)
 
@@ -241,7 +241,7 @@ def test_unsupported_player_fails_before_output_or_compilation(tmp_path, monkeyp
         pytest.fail("Build should not start for an unsupported machine")
 
     monkeypatch.setattr(RustCompiler, "build", forbidden)
-    with pytest.raises(ValueError, match="reducer:median"):
+    with pytest.raises(ValueError, match="reducer:tail"):
         exp.run(tmp_path / "run", backend="rust")
     assert not (tmp_path / "run").exists()
 
@@ -319,7 +319,7 @@ def test_worker_closes_after_failure_and_collection_records_interruption(
 def test_replay_does_not_compile_unsupported_machine_players(tmp_path, monkeypatch):
     policy = alternating()
     policy = replace(
-        policy, view={**policy.view, "unused": reduce("median", [1, 2, 3])}
+        policy, view={**policy.view, "unused": reduce("tail", [1, 2, 3], count=2)}
     )
     exp = automatic(state_machine(policy), rounds=1)
     exp.run(tmp_path / "original")

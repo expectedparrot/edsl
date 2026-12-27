@@ -443,11 +443,11 @@ def shorten_string(s, max_length, placeholder="..."):
     return s[:start_remove] + placeholder + s[end_remove:]
 
 
-def write_api_key_to_env(api_key: str) -> str:
+def write_api_key_to_env(api_key: str, env_path: str = ".env") -> str:
     """
-    Write the user's Expected Parrot key to their .env file.
+    Write the user's Expected Parrot key to a .env file.
 
-    If a .env file doesn't exist in the current directory, one will be created.
+    The file is created if it doesn't exist. Defaults to the current directory.
 
     Returns a string representing the absolute path to the .env file.
     """
@@ -455,7 +455,6 @@ def write_api_key_to_env(api_key: str) -> str:
     from dotenv import set_key
 
     # Create .env file if it doesn't exist
-    env_path = ".env"
     env_file = Path(env_path)
     env_file.touch(exist_ok=True)
 

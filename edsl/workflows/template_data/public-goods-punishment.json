@@ -2681,7 +2681,7 @@
       "states": [
         {
           "type": "shared_state_map",
-          "version": 1,
+          "version": 2,
           "state_id": "punishment-ledger",
           "definition": {
             "$param": "ledger_definition"

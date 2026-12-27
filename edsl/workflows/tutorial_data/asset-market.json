@@ -7140,7 +7140,7 @@
   "states": [
     {
       "type": "shared_state_map",
-      "version": 1,
+      "version": 2,
       "state_id": "asset-practice",
       "definition": {
         "type": "shared_state_definition",
