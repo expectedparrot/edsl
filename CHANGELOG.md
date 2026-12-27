@@ -28,6 +28,7 @@
 ### Improved
 - **Failed answers are reported**: After a run, EDSL prints how many answers failed, for which models and why, even with `verbose=False`. `ep run` includes the same details in its `PARTIAL_RESULTS` warning. Pass `print_exceptions=False` to turn the notice off. Timeouts worded "timed out" are now recognized as timeouts, and printing a `TaskHistory` no longer raises an error.
 - **Job progress link**: Remote runs with `verbose=False` print the link to the job's progress page when the job starts.
+- **Editing surveys online**: The agent guide now keeps every survey in an `.ep` file and explains how to push it, edit it online and pull the changes back.
 - **Readable object names**: Objects pushed without an alias are named after their file, or the human survey's name, plus a few random characters, instead of three random words. The random characters keep the link from being guessed from the title.
 - **Reliability (fail-closed)**: Fail closed on unsuccessful remote inference runs (#2606) and when completed runner tasks have no answer (#2605); preserve validation failures across execution and persistence (#2599); integrate local adaptive-survey reliability fixes (#2568). (#2614)
 - **Piping & dynamic options**: render templates in individual question options (#2559), allow WithOther answers in mixed piped option lists (#2616), and pipe file-upload answers (#2501).
