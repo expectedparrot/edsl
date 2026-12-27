@@ -17,6 +17,7 @@ Common tasks map directly to a skill:
 | Task | Skill or command |
 | --- | --- |
 | Create or edit a questionnaire | `edsl-surveys` |
+| Let the user edit a survey online | `ep edit SURVEY.ep`, then `ep pull SURVEY.ep` when they finish |
 | Audit a draft questionnaire in Markdown or text | `ep surveys review-draft DRAFT` |
 | Audit a saved `.ep` questionnaire and select edits | `ep surveys audit SURVEY`, then `edsl-surveys` |
 | Ask a model or run a saved job | `edsl-run` |
@@ -33,9 +34,20 @@ Common tasks map directly to a skill:
 | Rake respondent weights to population margins | `ep skills show edsl-results --reference SKILL.md` |
 | Audit assignments, exposure or response denominators | `edsl-results-validation` |
 | Summarize or export saved responses | `edsl-results` |
+| Write a report, memo or article about a study | `edsl-reports` |
 | Count fieldworker backups or recover their interviews | `ep surveys offline-inventory BACKUP.json`, then `edsl-offline-surveys` |
 
-For saved responses, generate every report from the source files with `ep results sql` or a script. Never put observed rows or computed totals into the script as literals.
+## Keep every survey in an `.ep` file
+
+Always save a survey as an `.ep` package before you run, publish or print it, and publish from that file. If a script builds it, end the script with `survey.git.save("survey.ep")`. From then on the `.ep` file is the survey. Rerunning the script would discard later edits, so change the file instead. It keeps every version, and the user can edit it online:
+
+1. `ep edit survey.ep` pushes it and opens the online editor. Send the user the returned `editor_url` too, and ask them to say when they are done. `--no-browser` only returns the link.
+2. `ep pull survey.ep` brings their changes into the same file. Do this before any other change to it. If both copies changed, the online one wins and the local one stays only in `ep log survey.ep`.
+3. Show the user what changed with `ep surveys diff survey.ep --from-ref COMMIT`, where COMMIT is the newest one `ep log survey.ep` listed before the pull.
+
+Make your own edits to the same file with `ep surveys update-question` and related commands. When the user asks to edit a survey, offer both ways. The online editor can't open surveys with shared state, so edit those only in the file. Publishing makes a separate copy, so these edits don't reach a live survey. Publishing again (see `edsl:edsl-human-survey`) creates a new link, and responses to the old link stay separate. Tell the user before they edit a live survey.
+
+For saved responses, generate every report from the source files with `ep results sql` or a script. Never put observed rows or computed totals into the script as literals. Pandas may not be installed, so in Python read answers with `Results.load("results.ep").select("answer.*").to_dicts()`, not `to_pandas()`.
 
 Match the method to the requested deliverable. For a simple descriptive report, counts, a brief summary of a few responses, an export, or a question rename, go directly to the relevant command. Add qualitative coding or a model panel only when the user asks for it or the analysis requires it. A discovery suggestion does not expand the task.
 

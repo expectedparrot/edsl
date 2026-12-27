@@ -104,9 +104,11 @@ class Notebook(Base):
 
         if path is not None:
             if not _has_nbformat:
+                from edsl.utilities.optional_packages import install_command
+
                 raise ImportError(
                     "nbformat is required to load notebooks from files. "
-                    "Install with: pip install edsl[notebook]"
+                    f"Install it with: {install_command('edsl[notebook]')}"
                 )
             self._source_path = path
             with open(path, mode="r", encoding="utf-8") as f:
@@ -118,9 +120,11 @@ class Notebook(Base):
             self.data = data
         elif current_notebook_path is not None:
             if not _has_nbformat:
+                from edsl.utilities.optional_packages import install_command
+
                 raise ImportError(
                     "nbformat is required to load notebooks from files. "
-                    "Install with: pip install edsl[notebook]"
+                    f"Install it with: {install_command('edsl[notebook]')}"
                 )
             self._source_path = current_notebook_path
             with open(current_notebook_path, mode="r", encoding="utf-8") as f:

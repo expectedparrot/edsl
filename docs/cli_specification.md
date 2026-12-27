@@ -310,6 +310,9 @@ edsl models --no-vision
 | Flag | Description |
 |------|-------------|
 | `--api_key` | Provide key directly (skips browser flow) |
+| `--project` | Save to `.env` in the current directory instead of your user account |
+
+The key is saved for your user account and works in every directory. If the project's `.env` already has a key, that key is replaced instead. A key in the project's `.env`, then one in the `EXPECTED_PARROT_API_KEY` environment variable, takes precedence over the saved key.
 
 ```bash
 # Agent-friendly: set key directly, no browser needed
@@ -320,7 +323,7 @@ edsl auth login --api_key edsl_xxx
 ```json
 {
   "status": "ok",
-  "data": {"message": "API key stored successfully"},
+  "data": {"message": "API key stored successfully", "path": "/home/me/.config/edsl/credentials.json"},
   "warnings": []
 }
 ```
@@ -345,13 +348,15 @@ Without `--api_key`, falls back to the browser-based login flow. Emits the login
   "data": {
     "authenticated": true,
     "username": "johnh",
-    "api_key_source": "stored"
+    "api_key_source": "stored",
+    "api_key_path": "/home/me/.config/edsl/credentials.json",
+    "key_status": "valid"
   },
   "warnings": []
 }
 ```
 
-Where `api_key_source` is one of: `"environment"`, `"stored"`, `"none"`.
+Where `api_key_source` is one of: `"environment"` (including a `.env` file), `"stored"` (saved by signing in), `"none"`. `api_key_path` names the file holding the key, if any. `key_status` is one of: `"valid"`, `"rejected"`, `"missing"`, `"unchecked"` (the server could not confirm it).
 
 ---
 

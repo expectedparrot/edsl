@@ -26,6 +26,12 @@ Use `ep run jobs.ep --local --output results.ep` for shared state, option sampli
 
 `ep run jobs.ep --background --results_description "Transit survey — wave 2"` returns a UUID. Use `ep jobs status UUID` and `ep jobs results UUID --output results.ep`, or add `--wait --output results.ep` at submission. Check the existing job before resubmitting after a failure.
 
+## Share the progress link and check for failures
+
+A remote run has a progress page. Python and foreground `ep run` print `Job progress: URL` to stderr when the job starts. The `--background` receipt gives it as `progress_bar_url`. If a run may take more than about 30 seconds, start it in the background and give the user the link straight away, so they can watch it. The page is private to their account.
+
+A finished run can still have failed answers, which are usually blank. Python prints a `WARNING` listing how many failed, for which models and why. `ep run` lists them under `PARTIAL_RESULTS`. `ep results outcomes results.ep` checks a saved file. Tell the user about failures, and exclude or rerun those answers before scoring or summarizing: a blank is not a wrong answer. `ep jobs errors UUID` shows the job's full error report.
+
 ## Resume a batch of saved jobs
 
 To check a batch for incomplete jobs, use `ep run-manifest batch.json`. Give each run a distinct `results_description` before adding `--execute` to run only jobs with missing or incomplete results.

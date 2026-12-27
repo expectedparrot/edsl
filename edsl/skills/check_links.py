@@ -11,8 +11,14 @@ ROOT = Path(__file__).resolve().parent
 LINK = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
 CROSS_REF = re.compile(r"\b(edsl|ep-agent):([a-z0-9][a-z0-9-]*)\b")
 HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$", re.M)
+FENCED_CODE = re.compile(r"^[ \t]*(`{3,}|~{3,}).*?^[ \t]*\1[ \t]*$", re.M | re.S)
 HTML_ID = re.compile(r"\bid=[\"']([^\"']+)[\"']")
 SCRIPT_SUFFIXES = {".py", ".sh", ".bash", ".js", ".mjs", ".ts", ".r"}
+
+
+def _links(text: str) -> list[str]:
+    """Return link targets, leaving out examples in fenced code blocks."""
+    return LINK.findall(FENCED_CODE.sub("", text))
 
 
 def _anchors(path: Path) -> set[str]:
@@ -57,7 +63,7 @@ def check() -> list[str]:
     for skill in skills:
         bundle = skill.parent.resolve()
         linked_scripts = set()
-        for target in LINK.findall(skill.read_text(encoding="utf-8")):
+        for target in _links(skill.read_text(encoding="utf-8")):
             if target.startswith(("https://", "http://", "mailto:", "#")):
                 continue
             destination = target.split("#", 1)[0]
@@ -90,7 +96,7 @@ def check() -> list[str]:
         bundle_root = path.parent
         while bundle_root.parent != ROOT and bundle_root != ROOT:
             bundle_root = bundle_root.parent
-        for target in LINK.findall(text):
+        for target in _links(text):
             if target.startswith(("https://", "http://", "mailto:")):
                 continue
             destination = target.split("#", 1)[0]

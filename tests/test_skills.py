@@ -666,3 +666,74 @@ def test_copy_conflict_preserves_installed_links(tmp_path):
     assert json.loads(result.output)["error"]["code"] == "SKILL_CONFLICT"
     for name in ("edsl-harness", "edsl-surveys"):
         assert (tmp_path / name).readlink() == SKILLS_ROOT / name
+
+
+def test_top_level_guide_defaults_to_the_router():
+    import edsl.__main__ as cli_module
+
+    runner = CliRunner()
+    top = runner.invoke(cli_module.app, ["guide"])
+    nested = runner.invoke(skills_command, ["guide", "expectedparrot"])
+
+    assert top.exit_code == 0, top.output
+    assert json.loads(top.output) == json.loads(nested.output)
+    assert json.loads(top.output)["data"]["name"] == "expectedparrot"
+
+
+def test_top_level_guide_accepts_a_name_and_human_output():
+    import edsl.__main__ as cli_module
+
+    runner = CliRunner()
+    named = json.loads(runner.invoke(cli_module.app, ["guide", "edsl-shared-state"]).output)
+    human = runner.invoke(cli_module.app, ["guide", "--human"])
+
+    assert named["data"]["name"] == "edsl-shared-state"
+    assert human.exit_code == 0
+    assert human.output.startswith("---\nname: expectedparrot")
+
+
+def test_top_level_index_lists_guide():
+    import edsl.__main__ as cli_module
+
+    index = json.loads(CliRunner().invoke(cli_module.app, []).output)
+    assert "guide" in index["data"]["commands"]
+
+
+@pytest.mark.parametrize("link", [False, True])
+def test_install_replaces_links_to_another_edsl(tmp_path, link):
+    from edsl.skills.cli import SKILLS_ROOT
+
+    target = tmp_path / "skills"
+    target.mkdir()
+    # The other environment may be gone, which leaves dangling links.
+    other = tmp_path / "old-venv/lib/python3.12/site-packages/edsl/skills"
+    for name in ("expectedparrot", "edsl-surveys"):
+        (target / name).symlink_to(other / name, target_is_directory=True)
+    unrelated = tmp_path / "team/skills/edsl-notes"
+    (target / "edsl-notes").symlink_to(unrelated, target_is_directory=True)
+    result = CliRunner().invoke(skills_command, [
+        "install", "--target", str(target), "--skill", "expectedparrot", *(["--link"] if link else [])
+    ])
+    assert result.exit_code == 0, result.output
+    removed = json.loads(result.output)["data"]["removed_links"]
+    # Copying removes the other linked skills too; linking changes only what was asked for.
+    expected = ["expectedparrot"] if link else ["edsl-surveys", "expectedparrot"]
+    assert removed == {str(target / name): str(other / name) for name in expected}
+    assert (target / "expectedparrot/SKILL.md").is_file()
+    assert (target / "expectedparrot").is_symlink() is link
+    if link:
+        assert (target / "expectedparrot").readlink() == SKILLS_ROOT / "expectedparrot"
+    assert (target / "edsl-notes").readlink() == unrelated
+
+
+def test_bundled_skill_links_resolve():
+    from edsl.skills.check_links import check
+
+    assert check() == []
+
+
+def test_link_checker_skips_only_fenced_examples():
+    from edsl.skills.check_links import _links
+
+    text = "[a](a.md)\n\n  ```markdown\n  ![x](x.png)\n  ```\n\n[b](b.md)\n"
+    assert _links(text) == ["a.md", "b.md"]

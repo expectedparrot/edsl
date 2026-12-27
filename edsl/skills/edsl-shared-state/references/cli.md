@@ -1,5 +1,16 @@
 # Shared-state CLI commands
 
+## Taking a human survey locally
+
+`ep humanize serve-local survey.ep --schema humanize.json` serves a human survey
+on this computer the way a respondent sees it, with question scripts, and runs
+its shared-state steps against SQLite files in the output directory. Those files
+persist between runs, so open several respondents to check how they interact.
+`--fresh-state` resets them. Use it to try a leaderboard, quota or market before
+deploying. `--state board.ep@v2` runs the survey against another version of a
+SharedStateMap package; the survey's commands and inputs must exist in it, and a
+store holding state under an older definition is refused, as hosted surveys do. `ep state explore` (below) walks through state step by step instead.
+
 ## Local state explorer
 
 ```bash
@@ -100,6 +111,30 @@ explicit close effects. Each occurrence represents a fresh request. Read the
 a rejected first close.
 Both commands accept `--diagram` for Mermaid source and repeatable
 `--project /field/nested_key` to group diagram nodes by state values.
+
+## Versioned packages
+
+`validate`, `inspect` and `simulate` also accept SharedStateMap JSON or a
+SharedStateMap `.ep` package. With a package, `--ref` selects a commit, tag or
+branch, and the output adds `state_id`, `description`, `machine_name`, the
+`definition_hash` that backends pin, and the commit.
+
+```bash
+ep state create --machine board.json --state-id blockfall-v1 --description "High scores" --save board.ep
+ep state validate --file board.ep
+ep state simulate --file board.ep --ref launch --transitions transitions.json
+ep state diff board.ep                          # HEAD~1 vs HEAD
+ep state diff board.ep --from launch --to HEAD
+ep state diff old-machine.json board.ep
+```
+
+`create` wraps Machine JSON in a new package and won't overwrite an existing
+one. `--name` sets the survey handle (`shared_state.<name>`); the default is the
+machine name in snake_case. `diff` lists added, removed and changed constants,
+fields, commands and views, which field keys changed, metadata and capability
+changes, and whether the definition changed. If the definition changed but the
+`state_id` didn't, it adds a note: a backend already holding that state will
+refuse the new definition, so use a new `state_id`.
 
 `ep results state` reads the `shared_state` provenance stored with Results. It
 returns all bindings by default; `--binding` selects one zero-based binding

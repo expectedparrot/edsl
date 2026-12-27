@@ -10,12 +10,13 @@ Start with who should see each update. For example, all respondents in a study c
 
 ## Connect the survey
 
-1. Define the fields, atomic commands and public views on a `Machine`. Group machines in `SharedState` and select the scope with `SharedStateMap`. See [machine definitions and scopes](references/machines-and-scopes.md).
+1. Define typed fields, atomic commands, requirements, public views and completion on a `Machine`. Keep Python callbacks and model calls outside the serialized definition. Name the machine in `SharedState`. Each `SharedStateMap` holds exactly one machine and its `state_id`. The scope key selects the state space that the backend persists. See [machine definitions and scopes](references/machines-and-scopes.md).
 2. Put reads, questions and writes in the order respondents should encounter them. Pass typed references such as `question.answer` into commands. Read again to display an updated value. See [worked examples](references/examples.md).
 3. Check eligibility and reserve the last place in the same command. Two people can see the same availability before either submits. Decide what a rejected or repeated submission should do. See [quotas and live results](references/quotas-and-live-results.md).
 
 ## Rehearse and run
 
+- Save a versioned map with `board.git.save("board.ep")`. Load a commit or tag with `SharedStateMap.git.load("board.ep", ref="launch")`.
 - Use `ep state explore survey.ep` to walk through interviews, `ep state stress-test` to interleave submissions and `ep state check` to test invariants over reachable states. For individual transitions, use `ep state simulate` or `ep state playground`. See [CLI inspection and testing](references/cli.md).
 - For model interviews, use `ep run jobs.ep --local --output results.ep` or `job.run(offload_execution=False)`. Remote job execution refuses shared state. Local execution still needs access to any providers used. Reuse the scope key and serialized state map on resume. See [execution and provenance](references/survey-execution.md).
 - For [human surveys](references/human-surveys.md), check compatible question types and settings before publishing with `ep humanize create`. Inspect deployed state with `ep humanize state current UUID` or `ep humanize state events UUID`.
