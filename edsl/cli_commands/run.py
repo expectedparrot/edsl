@@ -227,13 +227,15 @@ def register(app: click.Group) -> None:
                       exit_code=EXIT_VALIDATION)
         envelope_warnings = scenario_field_warnings(job)
         from edsl.config import CONFIG
+        from edsl.jobs.run_notices import failed_answers_message, silence_failed_answers
+
         original_api_timeout = CONFIG.EDSL_API_TIMEOUT
         try:
             if api_timeout is not None:
                 CONFIG.EDSL_API_TIMEOUT = str(api_timeout)
             try:
                 stdout_buffer = StringIO()
-                with redirect_stdout(stdout_buffer):
+                with redirect_stdout(stdout_buffer), silence_failed_answers():
                     results_obj = job.run(
                         progress_bar=progress,
                         background=background,
@@ -392,6 +394,14 @@ def register(app: click.Group) -> None:
                         f"result rows. {message}"
                     )
                 warning = {"code": "PARTIAL_RESULTS", "message": message}
+                try:
+                    details = failed_answers_message(
+                        results_obj, getattr(results_obj, "job_uuid", None)
+                    )
+                except Exception:
+                    details = None
+                if details:
+                    warning["details"] = details.splitlines()
                 if local and job.models and all(getattr(m, "model", None) == "test" for m in job.models):
                     warning["suggestion"] = (
                         "For a local regression check, use ep jobs test-case JOB.ep "
