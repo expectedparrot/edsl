@@ -108,9 +108,14 @@ Linked skills (`full` and `project`) track updates in their chosen environment. 
 The installer installs or updates EDSL from GitHub (`main` by default, or
 `EDSL_REQUIREMENT` when supplied). EDSL needs Python 3.10–3.13. Without `uv` or a
 supported Python, the installer downloads a private copy of `uv` to
-`~/.local/share/edsl/uv`, which fetches Python 3.12. It installs base EDSL; provider SDKs can be
-added with `edsl[inference]` in that same environment when needed for direct
-provider calls. The installer runs `ep auth status` and, if
+`~/.local/share/edsl/uv`, which fetches Python 3.12. It installs
+`edsl[agent]`, which covers printing and scanning, QR codes, spreadsheet and Word
+exports, charts, local survey review and browser screenshots. It also downloads
+the small headless browser that Playwright uses, and continues without it if that
+fails. Provider SDKs, notebook tools and other extras stay optional: the error for a missing package gives the command that
+adds it to that environment. A custom `EDSL_REQUIREMENT` is used as given, so
+include `[agent]` in it for the same features. `pip install edsl` still installs
+only the base package. The installer runs `ep auth status` and, if
 `data.authenticated` is false, starts `ep auth login`. Complete the Expected
 Parrot sign-in in your browser. The key is saved for your user account, so it
 works in every directory. A key in a project's `.env` or in
