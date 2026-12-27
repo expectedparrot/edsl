@@ -8,6 +8,10 @@ This implementation overview accompanies the canonical
 [shared-state manual](https://docs.expectedparrot.com/en/latest/shared_state), maintained in Mintlify.
 Use that manual for the complete tutorial and current reference.
 
+For simulations without interviews, [The Expected Parrot approach to
+simulation](ep_simulation.md) builds a city from individual decision makers,
+tests the rules and runs the same experiment in Python and Rust.
+
 ## The four authoring objects
 
 `Machine` defines one state machine. It contains constants, typed fields, commands,

@@ -237,11 +237,13 @@ class SurveyQuestionsToRandomizeError(SurveyCreationError):
     - The questions_to_randomize parameter is not a list of strings
     - One or more question names in questions_to_randomize don't exist in the survey
     - A non-string value is included in questions_to_randomize
+    - A linear scale is included, whose options only mean something in order
 
     To fix this error:
     1. Ensure questions_to_randomize is a list of strings
     2. Verify that each string matches a question_name in the survey
     3. Check for typos in question names
+    4. For a linear scale, use randomize_scale_direction() instead
 
     Examples:
         ```python

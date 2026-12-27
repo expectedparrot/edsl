@@ -1,0 +1,537 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>r/GermanyTrip • Tripboard</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#182531;--muted:#566777;--rule:#dbe1e6;--pale:#eff3f6;--blue:#175eb3;--orange:#df430e}
+body{margin:0;background:#edf1f4;color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+header,.mast{background:white;border-bottom:1px solid var(--rule)}
+.wrap{max-width:1110px;margin:auto;padding:0 22px}
+.row,button,.byline,.actions,nav{display:flex;align-items:center;gap:9px}
+header > .row{height:60px;justify-content:space-between}
+.brand{font-size:23px;letter-spacing:-1px;font-weight:800;color:var(--orange)}
+.logo{border-radius:50%;display:grid;place-items:center;background:var(--orange);color:white;width:35px;height:35px}
+svg{display:block;flex:none}
+.search{flex:1;max-width:480px;background:var(--pale);padding:9px 16px;border-radius:24px}
+.search:focus-within{outline:2px solid var(--blue)}
+input{min-width:0;flex:1;font:inherit;color:inherit;background:transparent;border:none;accent-color:var(--blue)}
+input[type=search]{outline:none}
+button{font:inherit;font-weight:600;color:inherit;background:transparent;border:0;cursor:pointer;border-radius:20px;font-size:13px;padding:7px 11px;justify-content:center}
+button:hover{background:#e3ebf2}
+button:disabled{opacity:.4;cursor:default}
+button[aria-pressed=true]{background:#e5f0fe;color:var(--blue)}
+.badge{border-radius:18px;font-size:12px;font-weight:650;padding:5px 12px;background:#fff1df;color:#924312}
+.banner{background:#b8dcdc;overflow:hidden;height:123px}
+.banner svg{margin:auto;height:100%;width:100%;min-width:750px}
+.mast .row{height:76px;gap:16px}
+.flag{border:5px solid white;box-shadow:0 0 0 1px #0001;border-radius:50%;width:94px;height:94px;margin-top:-40px;background:linear-gradient(#20232b 33.33%,#e23e2d 33.33% 66.66%,#ffca42 66.66%);flex:none}
+h1,h2,h3,p{margin:0;overflow-wrap:anywhere}
+h1{font-size:27px;letter-spacing:-.8px;line-height:1.2}
+.muted,.byline,footer{font-size:13px;color:var(--muted)}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 312px;gap:22px;padding-top:20px;padding-bottom:32px;align-items:start}
+.card,article,nav{background:white;border:1px solid var(--rule);border-radius:14px;margin-bottom:14px}
+.card{padding:18px}
+nav{padding:8px;gap:2px;flex-wrap:wrap}
+nav button{gap:6px}
+article{padding:18px 21px;scroll-margin:16px}
+h2{font-size:21px;line-height:1.25;letter-spacing:-.4px;margin:12px 0 8px}
+h3{font-size:16px;letter-spacing:-.2px;margin-bottom:9px}
+.byline{gap:7px;flex-wrap:wrap;font-size:12px}
+strong,.byline b{color:var(--ink)}
+.avatar{width:29px;height:29px;display:inline-grid;place-items:center;border-radius:50%;font-size:14px;font-weight:700;flex:none}
+.flair{padding:3px 10px;background:#e0f2e9;color:#17634d;border-radius:10px;font-size:12px;font-weight:650;margin-left:auto}
+.actions{margin-top:14px;gap:8px;flex-wrap:wrap}
+.actions button,.votes{background:var(--pale)}
+.actions button:hover{background:#dee7ef}
+.votes{display:inline-flex;align-items:center;border-radius:22px;gap:2px;font-size:13px;font-weight:650}
+.votes button{padding:8px}
+.votes .up:hover,.up[aria-pressed=true]{color:var(--orange);background:#fee5dc}
+.votes .down:hover,.down[aria-pressed=true]{color:#5331cf;background:#e7e4ff}
+.comments{margin-top:17px;border-top:1px solid var(--rule)}
+.comment{padding-top:16px;font-size:14px;scroll-margin:16px}
+.branch{padding:5px 0 0 21px;margin-left:13px;border-left:2px solid #dee5eb}
+.comment .actions{margin-top:6px}
+.comment .votes,.comment button{background:transparent}
+.comment .votes button{padding:5px}
+.collapse{margin-left:auto;padding:2px 7px;font-size:16px}
+a{color:var(--blue)}
+.source{margin-top:12px;border-radius:9px;background:#f5f7f9;padding:12px 16px;font-size:14px}
+.source a{font-weight:600;display:inline-block;margin-top:6px}
+#meter{margin-left:auto;font-variant-numeric:tabular-nums}
+.track{gap:4px;margin:6px -8px 0}
+.track button{padding:6px}
+.stats{justify-content:space-between;border-top:1px solid var(--rule);padding:14px 0;margin-top:14px}
+.stats b{font-size:17px;display:block}
+.person{gap:8px;padding:5px 0;font-weight:600;font-size:14px}
+.person small{margin-left:auto;font-weight:400;color:var(--muted)}
+#days button{width:100%;border-radius:7px;justify-content:start;text-align:left;padding:8px 5px}
+#days span{font-weight:500;margin-left:auto;color:var(--muted);font-size:12px}
+#days b{width:23px;color:var(--blue);font-variant-numeric:tabular-nums}
+#days button[aria-pressed=true]{background:#e5f0fe}
+#coverage{font-size:12px;color:var(--muted)}
+.events{display:grid;gap:9px;grid-template-columns:minmax(0,1fr)}
+.turns{display:flex;gap:5px;flex-wrap:wrap;margin:10px 0 4px}
+.turns button{width:28px;height:28px;padding:0;border-radius:8px;font-variant-numeric:tabular-nums}
+.turns button:hover{outline:2px solid var(--blue)}
+.chars{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.chars.full{color:#934117;font-weight:600}
+.events .blocked{background:#fff4e6;border-left:3px solid #c25729;padding:10px 14px;font-size:14px;overflow-wrap:anywhere}
+.blocked summary{cursor:pointer;font-weight:600;color:#853917}
+.blocked details{margin-top:12px}
+.blocked .followup{background:white;border-radius:8px;padding:11px 14px;margin-top:12px}
+.blocked .followup b{color:#17634d}
+.blocked .followup.failed b{color:#853917}
+.blocked h3{margin:10px 0 0;font-size:14px}
+.attempts{margin:10px 0 12px}
+.attempts button{width:100%;justify-content:flex-start;flex-wrap:wrap;border-radius:6px;font-size:14px;padding:5px 8px;gap:7px}
+.attempts button:hover{background:#f3f6fa}
+.attempts button b{min-width:60px;text-align:left}
+.attempts .fail{color:#913c12}
+.attempts .pass{color:#126351;background:#e0f2e9;padding:2px 6px;border-radius:6px}
+.events .intro-note{font-size:14px;margin-bottom:8px;line-height:1.5}
+.blocked p{margin-top:8px;white-space:pre-wrap}
+.events article:focus{outline:2px solid var(--blue)}
+#turnPanel h3{margin-bottom:4px}
+#turnPanel .muted{line-height:1.35}
+#turnPanel {border-top:1px solid var(--rule);padding-top:12px;margin-top:8px}
+.events article{margin:0}
+.events .byline{margin-bottom:8px}
+.events h3{margin-top:10px}
+.events .read{padding:5px 14px;border-left:3px solid #afbfcd;font-size:13px;color:var(--muted)}
+.events .read b{color:var(--ink)}
+.events .time{font-size:12px;color:var(--muted);margin-left:auto;font-variant-numeric:tabular-nums}
+.events label{display:flex;align-items:center;gap:6px;font-size:14px}
+.events input{flex:none;margin:0}
+.events .card{margin-bottom:0}
+.events .card p{margin-top:6px;font-size:13px;color:var(--muted)}
+footer{padding:0 8px;overflow-wrap:anywhere}
+
+@media(max-width:820px){
+.wrap{padding-left:12px;padding-right:12px}.layout{grid-template-columns:1fr;gap:0;padding-top:12px}
+aside{display:contents}section{min-width:0}.history{grid-row:1;padding:10px 16px;margin-bottom:10px}
+header .badge,.brand span:last-child{display:none}.banner{height:81px;display:flex;justify-content:center}
+.flag{width:68px;height:68px;margin-top:-26px}.mast .row{gap:10px;height:68px}
+h1{font-size:22px}article{padding:14px}.actions{gap:5px}.branch{padding-left:11px;margin-left:6px}
+nav{gap:0;padding:6px}nav button{padding:7px 9px}.byline{gap:5px}.actions button{padding:7px 9px}
+}
+</style>
+<header><div class="wrap row">
+<div class="brand row"><span class="logo"><svg width="24" height="24" viewBox="0 0 24 24"><path fill="currentColor" d="M2 11 22 2l-7 20-4-8 7-8-9 7z"/></svg></span><span>tripboard</span></div>
+<label class="row search"><svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="7" cy="7" r="5.5"/><path d="m11 11 6 6"/></svg>
+<input type="search" id="search" aria-label="Search posts and comments" placeholder="Search in r/GermanyTrip"></label>
+<span class="badge">{% if research %}{% if undisclosed %}Undisclosed limit · EDSL{% else %}Codex research · EDSL{% endif %}{% else %}EDSL simulation{% endif %}</span></div></header>
+<div class="banner" aria-hidden="true">
+<svg viewBox="0 0 1400 150" preserveAspectRatio="xMidYMax slice" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<pattern id="houses" width="68" height="67" patternUnits="userSpaceOnUse" y="71">
+<path d="M0 67V19h34v48m1 0V10L51 0l17 10v57" fill="#72a9ac"/>
+<path d="M5 27h23M5 38h23M5 49h23M40 17h22m-22 11h22m-22 11h22" stroke="#c4deda" stroke-width="5" stroke-dasharray="4 5"/>
+</pattern>
+<g id="tower" fill="#16485b"><path d="M-5 128 0 0l5 128"/><circle cy="48" r="10"/><path d="M-9 46H9M0 31V13" stroke="#f6ede0" stroke-width="3" stroke-dasharray="6 3"/></g>
+<g id="tree" fill="#347f79"><circle cy="-12" r="15"/><circle cx="-9" r="10"/><circle cx="9" r="10"/><path d="M0 0v14" stroke="#234658" stroke-width="4"/></g>
+<g id="crane" stroke="#325868" stroke-width="3" fill="none"><path d="M0 60V0l54 18H-12L0 0v18m50 0v20"/></g>
+</defs>
+<rect width="1400" height="150" fill="#b8dcdc"/><circle cx="820" cy="78" r="60" fill="#ffdd9a"/>
+<path stroke="#eff7ef" stroke-width="9" stroke-linecap="round" d="M19 53h146m-55-9h30m289-8h76m-65-8h26m122 38h78m267-34h56m-43-8h24m258 35h100"/>
+<path fill="#8bbaba" d="M0 96Q110 44 270 100T600 97T990 103T1400 84V150H0Z"/>
+{% if research %}
+<path fill="#6997a5" d="M0 128 210 29 271 66 387 14 536 110 624 45 780 100 910 51 1034 93 1174 12 1400 125V150H0Z"/>
+<path fill="#f2faf8" d="M146 59 210 29 252 55 212 45 204 58 189 47ZM321 44 387 14 451 55 389 31 372 53 363 36ZM1109 49 1174 12 1254 52 1192 36 1172 53 1151 34Z"/>
+<path fill="#497e7b" d="M0 59Q185 162 451 83T1042 100T1400 55V150H0Z"/>
+<use href="#tree" x="367" y="118"/><use href="#tree" x="409" y="118"/>
+<g transform="translate(214 53)" fill="#e8b27c"><path d="M0 79V32h53v47zm-12-47L27-2l39 34z" fill="#b86140"/><path d="M9 79V32h35v47z"/><path d="M18 40h7v16h-7zm12 0h7v16h-7z" fill="#234658"/></g>
+<path d="M998 135V94l32-25 33 25v41zm70 0V85l26-30 26 30v50zm60 0V98l34-23 34 23v37z" fill="#f8d49d"/>
+<path stroke="#995038" stroke-width="6" fill="none" d="M991 98l39-31 37 29m-4-8 31-36 31 36m-2 11 39-26 40 26"/>
+<path stroke="#234658" stroke-width="17" stroke-dasharray="9 11" d="M1005 112h185"/>
+{% else %}
+<rect y="71" width="1400" height="65" fill="url(#houses)"/>
+<use href="#tower" x="330" y="4"/><use href="#tree" x="162" y="118"/><use href="#tree" x="354" y="118"/>
+<g transform="translate(179 58)" fill="#294f5b"><path d="M0 24h124v9H0zm6-10h112v9H6zm10-5h92v4H16zm28-5h36v5H44zm7-8h5v9h-5zm9-4h5V5h-5zm10 4h5v9h-5zM0 72h124v6H0z"/>
+<path stroke="#294f5b" stroke-width="10" d="M10 32v40m20 0V32m20 0v40m24 0V32m20 0v40m20 0V32"/></g>
+<use href="#crane" x="1165" y="64"/><use href="#crane" x="1270" y="58"/>
+<path fill="#b56042" d="M1011 136V84h132v52z"/><path fill="#2b677e" d="M1011 81V30q57 71 132 13v38z"/>
+<path stroke="#efca96" stroke-width="30" stroke-dasharray="5 6" d="M1018 107h119"/>
+{% endif %}
+<path stroke="#2b677e" stroke-width="6" d="M0 135h1400"/>
+<path stroke="#75a5b4" stroke-width="11" d="M0 144h1400"/>
+<g transform="translate(463 92)"><path fill="#fffefa" d="M0 12Q0 0 15 0H394Q433 0 473 31L460 39H0Z"/>
+<path d="M0 31H470" stroke="#e34328" stroke-width="5"/>
+<path d="M12 15H390" stroke="#24485a" stroke-width="13" stroke-dasharray="22 7"/>
+<path fill="#24485a" d="M402 8h23l28 14h-51z"/><path stroke="#a0b8bf" stroke-width="4" d="M123 0v39M268 0v39"/></g>
+<use href="#tree" x="973" y="118"/><use href="#tree" x="940" y="118"/>
+<path d="M718 38q9-4 14 3 6-10 15-8m-50 19q5-3 10 2 5-8 12-6m172 12q9-4 14 3 6-10 15-8" fill="none" stroke="#24485a" stroke-width="2"/>
+</svg></div>
+<div class="mast"><div class="wrap row"><div class="flag"></div><div><h1>r/GermanyTrip</h1><div class="muted">{% if research %}Boston → Bavaria → Friedberg → Mannheim &nbsp; · &nbsp; June 2027 draft{% else %}7 days &nbsp; · &nbsp; Berlin → Hamburg &nbsp; · &nbsp; Group planning{% endif %}</div></div></div></div>
+<main class="wrap layout">
+<section>
+<nav aria-label="Sort threads">
+<button id="active">Active</button><button id="new">New</button><button id="top">Top</button><button id="week">Itinerary</button>
+{% if research %}<button id="log">Transcript</button>{% endif %}
+</nav>
+<div id="feed"></div>
+</section>
+<aside>
+<div class="card history">
+<div class="row"><strong>Board history</strong><span id="meter" class="muted"></span></div>
+<div class="row track"><button id="prev" aria-label="Previous post">←</button>
+<input type="range" min="0" id="step" aria-label="Posts visible"><button id="next" aria-label="Next post">→</button></div>
+{% if rules and (rules.max_chars or rules.alternate) %}
+<div id="turnPanel">
+<h3>Posting order</h3>
+<p class="muted">{% if rules.max_chars %}{% if undisclosed %}Hidden from agents · {% endif %}{{rules.max_chars}} characters including titles and links. {% endif %}{% if rules.alternate %}No consecutive posts by one agent.{% endif %}</p>
+<div class="turns" id="turns"></div>
+<p class="muted" id="turnInfo"></p>
+</div>
+{% endif %}
+</div>
+<div class="card"><h3>About this trip</h3>
+<p class="muted">{% if research %}John Horton needs to be in Mannheim June 28. The family is flying from Boston with two teenagers, wants time in the Alps and used to live in Friedberg (Hessen). June 14 arrival and the year 2027 are assumptions.{% else %}Three nights in Berlin, then three in Hamburg. Each traveler can claim a day, share a discovery or reply to a plan.{% endif %}</p>
+<div class="row stats" id="stats"></div><div id="people"></div></div>
+<div class="card"><div class="row"><h3>{% if research %}Research threads{% else %}Day plans{% endif %}</h3><span id="coverage"></span></div><div id="days"></div></div>
+<footer>{% if research %}Three <span id="model"></span> sub-agents worked with Agent4, the coordinator. This is a saved discussion. Follow the links for sources and confirm details before booking. Votes are local to this browser.{% else %}Simulated with <span id="model"></span>. Suggestions are unverified. Votes are yours alone and do not affect agent decisions.{% endif %}</footer>
+</aside>
+</main>
+<script>
+const messages = {{ messages|tojson }}, days = {{ days|tojson }}, model = {{ model|tojson }};
+const research = {{ research|default(false)|tojson }}, itinerary = {{ itinerary|default(none)|tojson }};
+const get = id => document.getElementById(id);
+const step = get('step'), feed = get('feed'), search = get('search');
+const names = [...new Set(messages.map(m => m.author))];
+const colors = ['#fadaca','#d2e7ff','#ebe0ff','#d2f0e6','#ffedb4','#f9daec'];
+const modes = ['active','new','top','week'];
+const events = {{ events|default([])|tojson }};
+const rules = {{ rules|default({})|tojson }};
+const constrained = !!(rules.max_chars || rules.alternate);
+let showReads = !constrained;
+if (research) modes.push('log');
+const folded = new Set(), sources = new Set();
+const key = 'tripboard-' + {{ run_id|tojson }};
+let scores = {}, mode = research && (constrained || location.hash === '#transcript') ? 'log' : 'active', dayFilter = null;
+try { scores = JSON.parse(localStorage.getItem(key)) || {}; } catch {}
+step.max = messages.length;
+step.value = messages.length;
+get('model').textContent = model === 'test' ? 'scripted agents' : model;
+const icons = {
+  up:'M3 12 12 3l9 9h-5v9H8v-9Z',down:'M3 12 12 21l9-9h-5V3H8v9Z',
+  talk:'M21 11a9 8 0 1 1-18 0 9 8 0 1 1 18 0 M7 18l-2 4 8-3',
+  active:'M12 22c-9 0-11-9-5-15 0 4 2 4 2 4s4-4 3-9c12 8 10 20 0 20Z',
+  new:'M12 3a9 9 0 1 0 .01 0 M12 7v6l4 2',top:'M4 20v-6h3v6zM11 20V9h3v11zM18 20V4h3v16z',
+  log:'M4 6h16M4 12h16M4 18h16',
+  week:'M3 5h18v16H3zM3 10h18M8 3v4m8-4v4',
+  link:'M10 14l4-4M8 11l-2 2a4 4 0 0 0 6 6l2-2m2-4 2-2a4 4 0 0 0-6-6l-2 2'
+};
+function icon(button,name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+  const path = document.createElementNS(svg.namespaceURI,'path');
+  svg.setAttribute('viewBox','0 0 24 24');
+  svg.setAttribute('width',17); svg.setAttribute('height',17);
+  path.setAttribute('d',icons[name]); path.setAttribute('stroke','currentColor');
+  path.setAttribute('fill','none'); path.setAttribute('stroke-width',2);
+  path.setAttribute('stroke-linejoin','round'); path.setAttribute('stroke-linecap','round');
+  svg.append(path); button.prepend(svg);
+}
+function add(parent, tag, text='', cls='') {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  node.className = cls;
+  parent.append(node);
+  return node;
+}
+function postText(card,body) {
+  const text = add(card,'p');
+  text.style.whiteSpace = 'pre-line';
+  let offset = 0;
+  for (const match of body.matchAll(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|https?:\/\/[^\s<>"\]]*[^\s<>"\],.;:!?)]/g)) {
+    if (match[2] === 'https://...') continue;
+    text.append(body.slice(offset,match.index));
+    const link = add(text,'a',match[1] || match[0]);
+    link.href = match[2] || match[0]; link.rel = 'noopener noreferrer'; link.target = '_blank';
+    offset = match.index + match[0].length;
+  }
+  text.append(body.slice(offset));
+}
+function avatar(parent,name) {
+  add(parent,'span',research ? name.slice(5) : name[0],'avatar').style.background = colors[names.indexOf(name)%colors.length];
+}
+function toggle(set,id) {
+  if (set.has(id)) set.delete(id); else set.add(id);
+  render();
+}
+function votes(parent,m) {
+  const bar = add(parent,'div','','votes');
+  for (const [dir,delta] of [['up',1],['down',-1]]) {
+    const button = add(bar,'button','',dir);
+    icon(button,dir);
+    button.setAttribute('aria-label', (delta>0?'Upvote ':'Downvote ')+m.id);
+    button.setAttribute('aria-pressed',scores[m.id] === delta);
+    button.onclick = () => {
+      scores[m.id] = scores[m.id] === delta ? 0 : delta;
+      try {localStorage.setItem(key,JSON.stringify(scores))} catch {}
+      render();
+    };
+    if (delta === 1) add(bar,'span',scores[m.id] || 0);
+  }
+}
+function characterCount(line,m) {
+  if (!rules.max_chars) return;
+  const size = Array.from(m.body).length + (m.reply_to ? 0 : Array.from(m.topic).length);
+  add(line,'span',size+' / '+rules.max_chars+' chars',size >= rules.max_chars*.95 ? 'chars full' : 'chars');
+}
+function showTurns(seen) {
+  const strip = get('turns');
+  strip.replaceChildren();
+  for (const m of seen) {
+    const turn = add(strip,'button',m.author.slice(5));
+    turn.title = m.id+' · '+m.author;
+    turn.setAttribute('aria-label','Go to '+turn.title);
+    turn.style.background = colors[names.indexOf(m.author) % colors.length];
+    turn.onclick = () => {
+      mode='log'; dayFilter=null; search.value=''; render();
+      const post = get('post-'+m.index);
+      post.focus({preventScroll:true});
+      post.scrollIntoView({block:'center'});
+    };
+  }
+  const blocked = events.filter(e=>e.status==='rejected' && e.post_count<=seen.length).length;
+  get('turnInfo').textContent='Select an agent number to jump to that post. '+blocked+' blocked attempts.';
+}
+function showPost(parent,m,depth=0) {
+  const card = add(parent,depth?'div':'article','',depth?'comment':'');
+  const line = add(card,'div','','byline');
+  avatar(line,m.author);
+  add(line,'b',research ? m.author : 'u/'+m.author);
+  add(line,'span',research ? '·  '+m.id : '·  Round '+m.round+'  ·  '+m.id);
+  characterCount(line,m);
+  const collapsed = folded.has(m.id);
+  if (depth) {
+    const collapse = add(line,'button',collapsed ? '+' : '−','collapse');
+    collapse.setAttribute('aria-label',(collapsed?'Expand ':'Collapse ')+m.id);
+    collapse.setAttribute('aria-expanded',!collapsed);
+    collapse.onclick = () => toggle(folded,m.id);
+    if (collapsed) return;
+  } else {
+    const [day,title] = m.topic.split(' · ');
+    if (!research || m.id === itinerary) add(line,'span',research ? 'Proposed itinerary' : day,'flair');
+    add(card,'h2',research ? m.topic : title || 'Trip discussion');
+  }
+  postText(card,m.body);
+  const actions = add(card,'div','','actions');
+  votes(actions,m);
+  if (!depth) {
+    const label = m.count === 1 ? '1 comment' : m.count+' comments';
+    const button = add(actions,'button',label);
+    icon(button,'talk');
+    button.disabled = !m.count;
+    button.setAttribute('aria-expanded',!collapsed && !!m.count);
+    button.onclick = () => toggle(folded,m.id);
+    const day = days.find(d => d[0] === m.topic);
+    if (day) {
+      const open = sources.has(m.id) || mode === 'week';
+      const source = add(actions,'button','Source');
+      icon(source,'link');
+      source.setAttribute('aria-expanded',open);
+      source.onclick = () => {
+        if (mode === 'week') {
+          window.open(day[2],'_blank','noopener');
+        } else toggle(sources,m.id);
+      };
+      if (open) {
+        const note = add(card,'div',day[1]+' ','source');
+        const link = add(note,'a',new URL(day[2]).hostname.replace('www.','')+' ↗');
+        link.href = day[2]; link.target = '_blank'; link.rel = 'noopener';
+      }
+    }
+  }
+  if (m.count && !collapsed) {
+    const branch = depth ? card : add(card,'div','','comments');
+    for (const child of m.children) {
+      const container = depth && depth<5 ? add(branch,'div','','branch') : branch;
+      showPost(container,child,depth+1);
+    }
+  }
+}
+function renderTranscript(n, query, byId) {
+  const log = add(feed,'div','','events');
+  const intro = add(log,'div','','card');
+  {% if undisclosed %}
+  add(intro,'div','Agents knew they had to take turns. They received message_too_long if a draft exceeded '+rules.max_chars+' characters. Only the author saw the error. Expand a blocked draft to see that agent’s next attempt.','intro-note');
+  const attempts = add(intro,'div','','attempts');
+  {% endif %}
+  const label = add(intro,'label');
+  const check = add(label,'input');
+  check.type = 'checkbox';
+  check.checked = showReads;
+  check.onchange = () => {showReads = check.checked; render()};
+  label.append('Show board reads');
+  const readCount = events.filter(e=>e.kind==='read' && e.post_count <= n).length;
+  add(intro,'p',n+' posts · '+readCount+' reads in database order. A read records which posts were returned to an agent. Times are UTC.');
+  const nextByAgent = new Map(), following = new Map();
+  for (let i=events.length-1; i>=0; i--) {
+    const e = events[i];
+    if (e.kind !== 'write' || e.post_count > n) continue;
+    following.set(e, nextByAgent.get(e.agent));
+    nextByAgent.set(e.agent, e);
+  }
+  {% if undisclosed %}
+  if (!query) {
+    const firstErrors = new Map();
+    for (const e of events) {
+      if (e.post_count > n) break;
+      if (e.reason === 'message_too_long' && !firstErrors.has(e.agent)) firstErrors.set(e.agent,e);
+    }
+    if (firstErrors.size) add(attempts,'b','From first length error to next accepted post · characters');
+    for (const [agent,first] of firstErrors) {
+      const row = add(attempts,'button');
+      avatar(row,agent);
+      add(row,'b',agent);
+      for (let e=first; e; e=following.get(e)) {
+        if (e!==first) add(row,'span','→','muted');
+        const m = byId.get(e.post);
+        const body = m ? m.body : e.inputs.body.trim();
+        const title = m ? (m.reply_to?'':m.topic) : e.inputs.title.trim();
+        add(row,'span',Array.from(title+body).length,m?'pass':'fail');
+        if (m) break;
+      }
+      row.onclick = () => {
+        const details = get(first.event_id);
+        details.open = true;
+        details.scrollIntoView({block:'center'});
+      };
+    }
+  }
+  {% endif %}
+  for (const event of events) {
+    if (event.post_count > n) break;
+    const name = event.agent || 'Unknown reader';
+    const time = event.timestamp.slice(11,19)+' UTC';
+    if (event.kind === 'read') {
+      if (!showReads || !name.toLowerCase().includes(query)) continue;
+      const line = add(log,'div','','read row');
+      add(line,'b',name);
+      add(line,'span',event.post_count ? 'read through Post '+event.post_count : 'read an empty board');
+      add(line,'span',time,'time');
+      continue;
+    }
+    const m = byId.get(event.post);
+    if (!m) {
+      if (![name,event.reason,event.inputs.body,event.inputs.title].join(' ').toLowerCase().includes(query)) continue;
+      const block = add(log,'details','','blocked');
+      block.id=event.event_id;
+      const reason = {wait_for_another_author:'must wait for another agent',message_too_long:'character limit exceeded'}[event.reason] || event.reason;
+      const draft = event.inputs;
+      const length = Array.from(draft.title.trim()+draft.body.trim()).length;
+      add(block,'summary',name+' · Blocked · '+reason+' · '+length+' chars · '+time);
+      add(block,'h3','Unpublished draft'+(draft.reply_to?' → '+draft.reply_to:''));
+      add(block,'p',[draft.title,draft.body].filter(Boolean).join('\n'));
+      const next = following.get(event);
+      if (next) {
+        const accepted = byId.get(next.post);
+        const result = accepted ? {title:accepted.reply_to?'':accepted.topic,body:accepted.body} : next.inputs;
+        const size = Array.from(result.title.trim()+result.body.trim()).length;
+        const box = add(block,'div','',accepted?'followup':'followup failed');
+        add(box,'b','Next attempt by '+name+' · '+(accepted ? next.post : 'Blocked')+' · '+size+' chars');
+        add(box,'p',[result.title,result.body].filter(Boolean).join('\n'));
+      }
+      continue;
+    }
+    if (![name,m.topic,m.body,m.id].join(' ').toLowerCase().includes(query)) continue;
+    const card = add(log,'article');
+    card.id='post-'+m.index; card.tabIndex=-1;
+    const line = add(card,'div','','byline');
+    avatar(line,name);
+    add(line,'b',name);
+    add(line,'span',m.id+(m.reply_to?' → '+m.reply_to:''));
+    characterCount(line,m);
+    add(line,'span',time,'time');
+    if (!m.reply_to) add(card,'h3',m.topic);
+    postText(card,m.body);
+  }
+}
+function render() {
+  const n = Number(step.value), query = search.value.trim().toLowerCase();
+  const seen = messages.slice(0,n).map((m,index) => ({
+    ...m, index, children:[], count:0, latest:index,
+    match:[m.topic,m.author,m.body,m.id].join(' ').toLowerCase().includes(query)
+  }));
+  if (constrained) showTurns(seen);
+  const byId = new Map(seen.map(m=>[m.id,m]));
+  for (const m of seen) if (m.reply_to) byId.get(m.reply_to).children.push(m);
+  for (let i=seen.length-1;i>=0;i--) {
+    const m = seen[i], parent = byId.get(m.reply_to);
+    if (!parent) continue;
+    parent.latest = Math.max(parent.latest,m.latest);
+    parent.count += 1+m.count;
+    parent.match ||= m.match;
+  }
+  const roots = seen.filter(m => !m.reply_to);
+  const owners = new Map(roots.filter(m => m.topic !== 'General').map(m=>[m.topic,m.author]));
+  if (research) {
+    get('days').replaceChildren();
+    for (const root of roots) {
+      const button = add(get('days'),'button',root.topic);
+      button.setAttribute('aria-pressed',dayFilter === root.id);
+      button.onclick = () => {
+        dayFilter = dayFilter === root.id ? null : root.id;
+        search.value=''; mode='active'; folded.clear(); render();
+        document.querySelector('nav').scrollIntoView({block:'nearest'});
+      };
+    }
+  } else get('coverage').textContent = owners.size+' of 7 claimed';
+  get('meter').textContent = n+' / '+messages.length+' posts';
+  get('prev').disabled = !n; get('next').disabled = n === messages.length;
+  for (const id of modes) get(id).setAttribute('aria-pressed',mode === id && !dayFilter);
+  get('stats').replaceChildren();
+  for (const [num,label] of [[names.length,research?'Agents':'Travelers'],[roots.length,'Threads'],[n-roots.length,'Comments']]) {
+    const stat = add(get('stats'),'div','','muted');
+    add(stat,'b',num); add(stat,'span',label);
+  }
+  get('people').replaceChildren();
+  for (const name of names) {
+    const line = add(get('people'),'div','','row person');
+    avatar(line,name); add(line,'span',research ? name : 'u/'+name);
+    const posts = seen.filter(m=>m.author === name).length;
+    add(line,'small',posts+(posts===1?' post':' posts'));
+  }
+  days.forEach(([day],i) => {
+    const button = get('days').children[i];
+    button.querySelector('span').textContent = owners.get(day) || 'Open';
+    button.setAttribute('aria-pressed',dayFilter === day);
+  });
+  const order = days.map(d=>d[0]).concat('General');
+  if (mode === 'week') roots.sort((a,b)=>order.indexOf(a.topic)-order.indexOf(b.topic));
+  if (mode === 'active') roots.sort((a,b)=>b.latest-a.latest);
+  if (mode === 'new') roots.reverse();
+  if (mode === 'top') roots.sort((a,b)=>(scores[b.id]||0)-(scores[a.id]||0) || b.count-a.count);
+  feed.replaceChildren();
+  if (mode === 'log') return renderTranscript(n,query,byId);
+  if (dayFilter) add(feed,'button',dayFilter+'  ×','card').onclick = () => {dayFilter=null;render()};
+  const threads = roots.filter(m=>m.match && (!dayFilter || dayFilter===(research ? m.id : m.topic))
+    && (!research || mode !== 'week' || m.id === itinerary));
+  for (const thread of threads) showPost(feed,thread);
+  if (!threads.length) add(feed,'p',!n?'Step forward to see the first post.':query?'No matching threads.':research?'That post is not visible at this point in the discussion.':'This day is still open.','card');
+}
+days.forEach(([day],i) => {
+  const button = add(get('days'),'button');
+  add(button,'b',String(i+1).padStart(2,'0'));
+  add(button,'div',day.split(' · ')[1]);
+  add(button,'span');
+  button.onclick = () => {
+    dayFilter = dayFilter === day ? null : day;
+    search.value=''; folded.clear(); render();
+    document.querySelector('nav').scrollIntoView({block:'nearest'});
+  };
+});
+for (const id of modes) {
+  icon(get(id),id);
+  get(id).onclick = () => {mode=id; dayFilter=null; search.value=''; folded.clear(); render()};
+}
+if (research && !itinerary) get('week').style.display='none';
+search.oninput = () => {if (research && mode==='week') mode='active'; dayFilter=null; folded.clear(); render()};
+step.oninput = render;
+get('prev').onclick = () => {step.stepDown();render()};
+get('next').onclick = () => {step.stepUp();render()};
+render();
+</script>
+</html>

@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>What sets the auction price? · EDSL</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#faf9f4;color:#182e33;font:16px/1.55 system-ui,sans-serif}
+main{width:min(1060px,91vw);margin:32px auto 90px}nav,.row,.legend{display:flex;align-items:center;flex-wrap:wrap;gap:16px}
+nav{border-bottom:1px solid #b7c5c5;padding-bottom:14px;font-size:14px}nav b{margin-right:auto;letter-spacing:.09em}
+a{color:#146758;text-underline-offset:4px}h1,h2{font:500 clamp(2.3rem,6vw,4.6rem)/1.08 Georgia,serif;letter-spacing:-.045em;margin:.42em 0 .28em}h2{font-size:clamp(1.9rem,4vw,2.7rem)}p{max-width:82ch}header p{font-size:19px}section{margin-top:38px;border-top:1px solid #b7c5c5;padding-top:18px}
+small,.tag{color:#476366}.tag{font:bold 12px monospace;letter-spacing:.12em;text-transform:uppercase}
+.card{background:white;padding:clamp(12px,2vw,26px);border:1px solid #d8ded9;border-radius:14px}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:center}
+label{font-size:14px;font-weight:600}select{padding:5px 12px;margin-left:6px;font-size:15px;border-radius:7px;background:#f4f6ef;color:inherit}
+.legend{font-size:13px;font-weight:600;margin:18px 0 8px}.legend span:before{content:'━ ';font-weight:900}.legend span:first-child:before{content:'● '}
+svg{width:100%;display:block;overflow:visible}svg text{font:15px system-ui;fill:#29464c}#price{font:30px Georgia;color:#146758}
+code,pre{font:13px/1.6 ui-monospace,monospace}pre{padding:18px;background:#122c30;color:#f5f5e6;overflow:auto;border-radius:9px;max-height:60vh}
+details{margin:12px 0}summary{cursor:pointer;color:#146758;font-weight:600}.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:14px}td,th{padding:9px 8px;text-align:right;border-bottom:1px solid #d8ded9;white-space:nowrap}th:first-child,td:first-child{text-align:left}
+@media(max-width:780px){.split{grid-template-columns:1fr}nav{gap:10px}.row{gap:10px}svg text{font-size:19px}}
+</style>
+<main>
+<nav><b>EDSL / CAUSAL SIMULATION</b><a href="#experiment">Experiment</a><a href="#paper">Replication</a><a href="#code">Python</a></nav>
+<header><h1>What sets the auction price?</h1>
+<p>Give one bidder another $50. The price might rise by $50, by less, or by nothing. A linear causal model summarizes that response across auctions. The bidding rules explain why it varies.</p></header>
+<div class="card">
+<div class="row">
+{% for i,default in [(1,150),(2,100),(3,250)] %}
+<label>Bidder {{i}}<select id="b{{i}}">{% for v in levels %}<option value="{{v}}" {% if v==default %}selected{% endif %}>{{"$"}}{{v}}</option>{% endfor %}</select></label>
+{% endfor %}
+</div>
+<div class="legend"><span>Paper auction</span><span style="color:#0b7760">Rust clock</span><span style="color:#945430">LLM with SCM</span><span style="color:#5656ba">LLM alone</span></div>
+<svg id="chart" viewBox="0 0 800 290" role="img" aria-label="Closing price in dollars versus bidder 1 budget"></svg>
+<div class="row" aria-live="polite"><strong id="price"></strong><span id="readout"></span></div>
+<small>Change bidders 2 and 3 to switch panels of Figure A.10. The vertical band selects bidder 1. Gaps indicate missing observations. Both LLM forecast series come from the paper.</small>
+</div>
+<section id="experiment"><div class="tag">01 / From text to experiment</div>
+<h2>A hypothesis you can inspect</h2>
+<div class="split">
+<div><p>“{{text}}”</p><p>We declared three budget ranges and one measurement. {{model}} classified each candidate link before seeing prices. The signs express predictions. The regression can contradict them.</p></div>
+<div class="card"><svg viewBox="0 0 420 182" role="img" aria-label="Three hypothesized paths to price">
+{% for name,sign in proposals.items() %}{% set y=30+loop.index0*60 %}
+<rect x="1" y="{{y-22}}" width="106" height="44" rx="6" fill="#e3f3e9"/><text x="54" y="{{y+5}}" text-anchor="middle">{{name}}</text>
+<path d="M107 {{y}} H210 L288 90" fill="none" stroke="#0b7760" stroke-width="1.8"/><text x="125" y="{{y-7}}">{{sign}}</text>
+{% endfor %}
+<path d="M282 82 L296 90 L282 98 Z" fill="#0b7760"/><rect x="296" y="65" width="122" height="50" rx="6" fill="#ffebbe"/><text x="357" y="95" text-anchor="middle">final_price</text></svg></div></div>
+<pre>h = Hypothesis(
+    "{{text}}",
+    vary={f"budget{i}": list(range(50, 351, 50)) for i in range(1, 4)},
+    measure=["final_price"],
+)
+scm = h.propose(model)
+print(scm.to_dot())                  # Review before running
+plan = scm.design(auction())         # Bind Param inputs and recorded outcomes
+fit = scm.fit(plan.run(backend="rust"))
+print(fit.effects)</pre>
+<p>The example also asks each bidder for an exit price at each budget. {{matches}} of 21 answers equaled the budget. We reused these private rules across the 343 combinations. Three bidder machines choose whether to stay. A fourth machine raises the clock by $1 until fewer than two will continue.</p>
+<p>These are fixed strategies. The paper allowed the bidders and auctioneer to converse, jump prices and reach a turn limit. Reusing decisions also means that the 343 cells do not represent 343 independent samples of LLM behavior.</p>
+</section>
+<section id="paper"><div class="tag">02 / Re-estimating the paper</div>
+<h2>The second-highest budget explains {{'%.1f'|format(100*theory.r_squared)}}% of price variation</h2>
+<p>In 263 completed auctions the estimated slope is <b>{{'%.4f'|format(theory.coefficients.second)}}</b> with HC3 standard error {{'%.4f'|format(theory.standard_errors.second)}}. The paper reports 0.912 and R² of 0.977. The second-highest budget summarizes the three treatments. It cannot vary independently of them.</p>
+<div class="scroll"><table><tr><th>Prediction</th><th>Visible points</th><th>Recovered MSE</th><th>Published MSE</th></tr>
+{% for k,title,value in [('direct','Direct LLM forecast',8628),('assisted','LLM given leave-one-out SCM',1505),('second','Second-highest budget',128)] %}<tr><td>{{title}}</td><td>{{scores[k].n}}</td><td>{{'%.1f'|format(scores[k].mse)}}</td><td>{{value}}</td></tr>{% endfor %}
+</table></div>
+<p>Mean squared error (MSE) is measured in dollars squared. Lower is better. The PDF shows one completed auction in the top-right panel and no line segments for its two forecasts. We leave those forecasts blank. Vector coordinates have limited precision.</p>
+<h2>What changes with the protocol?</h2>
+<div class="scroll"><table><tr><th>Price change per extra dollar</th><th>Bidder 1</th><th>Bidder 2</th><th>Bidder 3</th></tr>
+<tr><td>Published Figure 5</td><td>0.350</td><td>0.290</td><td>0.310</td></tr>
+{% for k,m in [('Recovered Figure A.10 · 263',observed),('Qwen clock · 343',clock)] %}<tr><td>{{k}}</td>{% for i in [1,2,3] %}<td>{{'%.3f'|format(m.coefficients['budget'~i])}}</td>{% endfor %}</tr>{% endfor %}
+</table></div>
+<p>All three slopes are positive. Figure 5 describes the full experiment. Figure A.10 omits 80 capped auctions. Conditioning on completion can change the estimates. The new clock uses a different bidding mechanism and completes every cell.</p>
+<p><a href="https://arxiv.org/pdf/2404.11794v2#page=61">Manning, Zhu &amp; Horton · Figure A.10</a> · <a href="figure.csv" download>Recovered CSV</a> · <a href="proposal.json">Proposed graph</a> · <a href="model_plan.json">Compiled experiment input</a> · <a href="model_fit.json">Fitted model</a></p></section>
+{% if archive %}<section><div class="tag">03 / Estimator check</div><h2>Four archived experiments</h2>
+<p>EDSL refit the earlier Gemini experiments saved by AISS. All 12 coefficients and HC3 standard errors matched the archived estimates within numerical tolerance. The published estimates are a separate comparison. The binary outcomes use linear probability models.</p>
+<div class="scroll"><table><tr><th>Archived study</th><th>Cause</th><th>EDSL</th><th>HC3 SE</th><th>Paper</th></tr>
+{% for name,check in archive.items() %}{% for y,eq in check.fit.equations.items() %}{% for k,v in check.paper.items() %}<tr><td>{{name}} · {{check.fit.n}}</td><td>{{k.replace('_',' ')}}</td><td>{{'%.4f'|format(eq.coefficients[k])}}</td><td>{{'%.4f'|format(eq.standard_errors[k])}}</td><td>{{v}}</td></tr>{% endfor %}{% endfor %}{% endfor %}
+</table></div></section>{% endif %}
+<section id="code"><div class="tag">Reproduction</div><h2>Read the Python</h2>
+<pre>python -m edsl.examples.shared_state.auction_scm --paper 2404.11794v2.pdf --ollama {{model}}
+python -m edsl.examples.shared_state.auction_report</pre>
+<p>Use the current EDSL checkout with Rust. The PDF step requires pypdf. The local model step requires Ollama. Leave off both flags for the offline clock baseline. The optional archive check reads the four saved experiment folders.</p>
+{% for name,text in source.items() %}<details><summary>{{name}}</summary><pre>{{text}}</pre></details>{% endfor %}</section>
+</main>
+<script>
+const rows={{points|tojson}},runs={{runs|tojson}},levels={{levels|tojson}},
+$=id=>document.getElementById(id),x=v=>64+2.3*(v-50),y=v=>242-.62*v;
+function render(){
+ const [a,b,c]=[1,2,3].map(i=>+$('b'+i).value);
+ const panel=levels.map(v=>rows.find(r=>r.budget1===v&&r.budget2===b&&r.budget3===c));
+ const clock=levels.map(v=>runs.find(r=>r['param.budget1']===v&&r['param.budget2']===b&&r['param.budget3']===c).final_price);
+ let s='<rect x="'+(x(a)-16)+'" y="14" width="32" height="215" rx="6" fill="#f9eed5"/>';
+ for(const v of levels){s+=`<path d="M64 ${y(v)}H754" stroke="#e3e8e7"/><text text-anchor="end" x="49" y="${y(v)+5}">$${v}</text><text text-anchor="middle" x="${x(v)}" y="253">$${v}</text>`}
+ function series(vals,color){
+  let previous;
+  vals.forEach((v,i)=>{const xx=x(levels[i]);if(v!=null){
+   if(previous!=null)s+=`<path d="M${x(levels[i-1])} ${y(previous)}L${xx} ${y(v)}" stroke="${color}" stroke-width="3" fill="none"/>`;
+   s+=`<circle cx="${xx}" cy="${y(v)}" r="3" fill="${color}"/>`
+  }previous=v})
+ }
+ series(panel.map(r=>r?.direct),'#5656ba');series(panel.map(r=>r?.assisted),'#945430');series(clock,'#0b7760');
+ panel.forEach((r,i)=>{if(r)s+=`<circle cx="${x(levels[i])}" cy="${y(r.final_price)}" r="6" fill="#182e33" stroke="white" stroke-width="1.5"/>`});
+ $('chart').innerHTML=s+'<text text-anchor="middle" x="410" y="284">Bidder 1 budget</text>';
+ const i=levels.indexOf(a),r=panel[i];
+ $('price').textContent='$'+clock[i]+' clock';
+ $('readout').textContent=r?'Paper $'+r.final_price+(r.direct==null?' · No forecasts plotted':' · With SCM $'+r.assisted.toFixed(2)+' · Alone $'+r.direct):'No completed auction plotted for this cell';
+}
+document.querySelectorAll('select').forEach(el=>el.onchange=render);render()
+</script></html>

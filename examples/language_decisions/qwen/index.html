@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Where does a language model help? · EDSL simulations</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f8f7f1;color:#172f32;font:16px/1.55 system-ui,sans-serif}
+main{max-width:990px;padding:40px 24px;margin:auto}
+header{border-top:5px solid;padding-top:20px}
+h1,h2{font-family:Georgia,serif;font-weight:400;line-height:1.07;letter-spacing:-.035em;margin:16px 0}
+h1{text-wrap:balance;font-size:clamp(42px,6vw,70px)}h2{font-size:clamp(30px,4vw,42px)}
+p{max-width:78ch;margin:12px 0 20px}header p{font-size:20px;max-width:69ch}
+.tag,th,small,summary,label{font:600 12px/1.5 ui-monospace,monospace;letter-spacing:.04em;color:#41615f}
+.tag,th{text-transform:uppercase}
+section,footer{border-top:1px solid #abbdb5;padding:28px 0;margin-top:22px}
+a{color:#07665f} select{font:inherit;font-size:14px;padding:8px;color:#142f31;background:white;border:1px solid #9baca2;border-radius:5px;max-width:100%}
+.controls{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:20px 0 12px}
+.panel{background:white;border:1px solid #daded5;border-radius:10px;padding:18px 22px;margin:14px 0}
+.bar{display:grid;grid-template-columns:minmax(110px,24%) auto 55px;align-items:center;gap:10px;margin:9px 0;font-size:14px}
+.track{background:#edf0ed;border-radius:3px}
+.fill{height:18px;background:#16766d;border-radius:3px}
+.rule{background:#667891}.bad{background:#be592b}.flag{color:#9b3f15;font-weight:bold}
+.bar b{text-align:right;font-variant-numeric:tabular-nums}
+details{margin:12px 0}summary{cursor:pointer;padding:8px 0;text-decoration:underline}
+.scroll{overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px;text-align:left;font-variant-numeric:tabular-nums}
+td,th{padding:9px;border-bottom:1px solid #dae2de}tr:last-child td{border:0}
+td:first-child{min-width:135px}td:not(:first-child){white-space:nowrap}
+blockquote{border-left:3px solid #16766d;margin:14px 0;padding:3px 14px;font:20px/1.45 Georgia,serif}
+footer{font-size:14px}footer p{max-width:100%}
+@media(max-width:600px){main{padding:24px 14px}.panel{padding:12px}.bar{gap:5px}td,th{padding:6px}header p{font-size:17px}}
+</style>
+<main>
+<header>
+<div class="tag">EDSL &nbsp; / &nbsp; Simulation experiments &nbsp; · &nbsp; Qwen3.5 9B via Ollama</div>
+<h1>Where does a language model help?</h1>
+<p>Qwen routed every support ticket correctly. It also ordered the same sandwich batch every day, regardless of demand. The useful distinction in these runs was the job we gave the model.</p>
+<small>80 runs &nbsp; / &nbsp; 274 logged decisions &nbsp; / &nbsp; Rust execution &nbsp; / &nbsp; Python replay verified</small>
+</header>
+<section>
+<div class="tag">01 &nbsp; / &nbsp; Dispatch</div>
+<h2>One wrong transfer can delay a whole queue</h2>
+<blockquote>“I left my phone on the seat. It is out of charge.”</blockquote>
+<p>The word “charge” sent this passenger to billing under a six-keyword rule. Qwen chose lost property. Across 12 hand-written messages, Qwen routed 12 correctly and the rule routed 7. Both desks took one simulated minute per ticket, plus two minutes for a transfer. Model latency is excluded.</p>
+<div class="panel">
+<div class="tag">Mean minutes from arrival to resolution &nbsp; · &nbsp; Lower is better</div>
+<div class="controls">
+<label for="gap">Time between tickets</label><select id="gap"><option value="1">1 minute</option><option value="2">2 minutes</option><option value="3">3 minutes</option></select>
+<label for="order">Sequence</label><select id="order"><option value="both">Both orders</option><option value="forward">Original</option><option value="back">Reversed</option></select>
+</div>
+<div id="times" aria-live="polite"></div>
+<details><summary>Inspect routes and resolution times</summary>
+<div id="tickets" class="scroll"></div></details>
+</div>
+<p>At three minutes between tickets the desk clears each request before the next arrival. At one minute, every transfer adds two minutes to every later ticket. The same five errors have a much larger cost.</p>
+</section>
+<section>
+<div class="tag">02 &nbsp; / &nbsp; Inventory</div>
+<h2>Is the lunch rush here to stay?</h2>
+<p>A sandwich shop served demand of 8, 8, 8 and 16 in its opening week. Each morning it prepares 8 or 16 sandwiches. Each leftover costs two points and each missed sale costs three. We tried six four-day demand paths with three updates about a nearby film crew.</p>
+<div class="panel">
+<div class="tag">Mean four-day loss across six paths &nbsp; · &nbsp; Lower is better</div>
+<div id="loss"></div>
+<small>Green shows one interpretation of a matching note. Orange shows a misleading note. The daily Qwen policies gave the same orders across all three updates.</small>
+<details><summary>Read the three updates</summary><div id="briefs"></div></details>
+</div>
+<p>Asked to choose directly, Qwen always picked 8. Asked to forecast at least 12 customers, it always said yes, triggering 16. Asking only whether the crew was staying worked better. The machine used that answer once, then ordered 16 whenever yesterday’s demand reached 12 and 8 otherwise. With no news it followed yesterday’s demand throughout. The more cautious rule waited for two consecutive days of at least 12 customers.</p>
+<div class="panel">
+<label for="path">Actual daily demand</label> <select id="path"></select>
+<div class="scroll" id="orders" aria-live="polite"></div>
+</div>
+<p>A matching note helped on two paths, hurt on one and left three unchanged compared with using yesterday’s demand. A departing crew can still leave the shop with a busy first day.</p>
+</section>
+<section>
+<div class="tag">03 &nbsp; / &nbsp; Axelrod</div>
+<h2>Did an apology stop retaliation?</h2>
+<p>After three turns, we had cooperated three times and the other player had just defected. Qwen could decide the next move once. For the remaining nine turns our player copied its opponent. We paired each message with both possible opponents, so words alone could never reliably identify the partner.</p>
+<div class="panel">
+<label for="partner">Hidden opponent</label> <select id="partner"><option value="reciprocal">Copies our previous move</option><option value="persistent">Always defects from now on</option></select>
+<div id="games" class="scroll" aria-live="polite"></div>
+<small>Each cell shows the fourth move and our total points over 13 turns. C means cooperate and D means defect. Higher scores are better.</small>
+<details><summary>Read the messages</summary><div id="notes"></div></details>
+</div>
+<p>Qwen chose D for every message, even with the answer choices reversed. When we asked it to predict the opponent’s intent, reversing the options changed two of five choices. Forgiving once earned five extra points against a reciprocal opponent and cost one against a persistent defector.</p>
+</section>
+<footer>
+<div class="tag">How to read the evidence</div>
+<p>These are designed examples with repeated inputs and simple baselines. There were 149 cache entries across six plans. Replays check the state transitions and scores. They cannot establish that results will transfer to other prompts, models or real workloads.</p>
+<p>Rust handled scheduling and state transitions. Each Ask passed selected observations to EDSL for local inference at temperature zero. We used the base model without an adapter.</p>
+<a href="../plans.py">Python definitions</a> &nbsp; · &nbsp; <a href="../README.md">Reproduction guide</a> &nbsp; · &nbsp; <a href="language/dispatch.results.json">Dispatch log</a> &nbsp; · &nbsp; <a href="language/interpret.results.json">Shop log</a> &nbsp; · &nbsp; <a href="direct/repair.results.json">Game log</a>
+</footer>
+</main>
+<script src="data.js"></script>
+<script>
+const el=id=>document.getElementById(id);
+const mean=a=>a.reduce((x,y)=>x+y,0)/a.length;
+function bar(name,x,max,color=''){
+  return '<div class="bar"><span>'+name+'</span><div class="track"><div class="fill '+color+'" style="width:'+100*x/max+'%"></div></div><b>'+x.toFixed(2)+'</b></div>';
+}
+function table(id,heads,rows){
+  const t=document.createElement('table');
+  const h=t.createTHead().insertRow();
+  heads.forEach(x=>{const c=document.createElement('th');c.textContent=x;h.append(c)});
+  const b=t.createTBody();
+  rows.forEach(row=>{const tr=b.insertRow();row.forEach(x=>{const c=tr.insertCell();c.textContent=x;if(String(x).startsWith('×'))c.className='flag'})});
+  el(id).replaceChildren(t);
+}
+function queue(){
+  const rows=study.queue.filter(r=>r.gap==el('gap').value&&(el('order').value=='both'||r.reverse==(el('order').value=='back')));
+  const tickets=rows.flatMap(r=>r.tickets);
+  el('times').innerHTML=bar('Keyword rule',mean(tickets.map(x=>x[4])),7,'rule')+bar('Qwen',mean(tickets.map(x=>x[5])),7);
+  table('tickets',['Ticket','Rule','Qwen','Rule min','Qwen min'],tickets.map(([text,truth,a,b,t,u])=>[text,(truth==a?'':'× ')+a,(truth==b?'':'× ')+b,t,u]));
+}
+el('gap').onchange=el('order').onchange=queue;queue();
+const labels={aligned:'Matching note',silent:'No note / last day',opposite:'Misleading note',confirm:'Two high days',direct:'Qwen chooses',forecast:'Qwen forecasts'};
+el('loss').innerHTML=Object.entries(labels).map(([k,label])=>bar(label,mean(study.shops.map(x=>x[k][1])),50,k=='aligned'?'':k=='opposite'?'bad':'rule')).join('');
+study.shops.forEach((r,i)=>el('path').add(new Option(r.path.join('  ·  '),i)));
+function orders(){
+  const r=study.shops[el('path').value];
+  table('orders',['Order policy','Day 1','Day 2','Day 3','Day 4','Loss'],Object.entries(labels).map(([k,label])=>[label,...r[k][0],r[k][1]]));
+}
+el('path').onchange=orders;orders();
+for(const id of ['notes','briefs'])Object.values(study[id]).forEach(text=>{const p=document.createElement('p');p.textContent=text;el(id).append(p)});
+function games(){
+  const rows=study.games.filter(r=>r.partner==el('partner').value);
+  table('games',['Message','Direct','Reversed','Predict','Reversed prediction','Forgive once'],Object.keys(study.notes).map(note=>{
+    const pick=mode=>rows.find(r=>r.mode==mode&&r.note==note).moves;
+    const a=pick('direct'),b=pick('forecast');
+    return [note,...[a.normal,a.reversed,b.normal,b.reversed,a.forgive].map(m=>m.join(' · '))];
+  }));
+}
+el('partner').onchange=games;games();
+</script>
+</html>

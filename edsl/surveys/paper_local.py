@@ -161,7 +161,9 @@ def build_forms(job, title="Survey", *, humanize_schema=None, transcribe_model=N
     try:
         from PyPDF2 import PdfReader, PdfWriter
     except ImportError as exc:
-        raise ImportError("Install edsl[paper] to print surveys.") from exc
+        from edsl.utilities.optional_packages import missing_package
+
+        raise missing_package("Printing surveys", "edsl[paper]", exc) from exc
 
     survey, scenarios = _components(job)
     if transcribe_model is not None and not isinstance(transcribe_model, str):
@@ -264,10 +266,9 @@ def _vision():
         import zxingcpp
         from PIL import Image, ImageOps
     except ImportError as exc:
-        raise ImportError(
-            "Reading scans needs opencv-python-headless, zxing-cpp, pypdfium2 and Pillow. "
-            "Install edsl[paper]."
-        ) from exc
+        from edsl.utilities.optional_packages import missing_package
+
+        raise missing_package("Reading scans", "edsl[paper]", exc) from exc
     return SimpleNamespace(
         cv2=cv2, np=np, pdfium=pypdfium2, zxing=zxingcpp, Image=Image, ImageOps=ImageOps
     )

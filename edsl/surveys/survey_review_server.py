@@ -12,9 +12,11 @@ def create_review_app(package_path: str | Path, *, review: dict | None = None):
         from fastapi import FastAPI, HTTPException
         from fastapi.responses import HTMLResponse, JSONResponse
     except ImportError as exc:
+        from edsl.utilities.optional_packages import install_command
+
         raise RuntimeError(
-            "Survey review server requires FastAPI. Install with: "
-            "pip install 'edsl[services]' or pip install fastapi uvicorn."
+            "Survey review server requires FastAPI. "
+            f"Install it with: {install_command('edsl[services]')}"
         ) from exc
 
     from edsl.surveys import Survey

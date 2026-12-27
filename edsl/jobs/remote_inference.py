@@ -221,6 +221,12 @@ class JobsRemoteInferenceHandler:
         logger.update(
             f"View job progress [here]({progress_bar_url})", status=JobsStatus.RUNNING
         )
+        # Verbose loggers show the link. Quiet runs need it too: it is the only
+        # way to watch the job while the call blocks.
+        if not self.verbose:
+            from .run_notices import notify
+
+            notify(f"Job progress: {progress_bar_url}")
 
         return RemoteJobInfo(
             creation_data=remote_job_creation_data,
