@@ -21,6 +21,25 @@ In Python, `ResearchAgentSession.load("pretesting.ep")` exposes `.messages`,
 later turn to add a revision. Use `ep open pretesting.ep --ref HEAD~1` to read
 the previous snapshot.
 
+### Capture a Claude Code session
+
+A Claude Code session on your own computer becomes the same kind of object:
+
+```bash
+ep research-agent local
+ep research-agent capture ~/.claude/projects/FOLDER/SESSION.jsonl -o pretesting.ep
+ep open pretesting.ep
+ep push pretesting.ep --visibility private
+```
+
+It keeps the conversation and every tool call with its output. It leaves out the
+agent's reasoning, its subagents' own steps, images and workspace files.
+
+Capture replaces your home folder, username and any email addresses, and reports how
+many. It stops without saving if it finds text that looks like a key; `--mask-keys`
+replaces the keys instead. It can't recognize other private information, such as
+people's names or survey answers, so read the session before you share it.
+
 On Expected Parrot, you can publish the snapshot privately, share it with a
 teammate, and find it in the object catalog once your server supports session objects.
 
