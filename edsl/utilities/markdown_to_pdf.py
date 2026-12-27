@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import tempfile
 
+from .pandoc import pandoc_path
+
 
 def render_pdf(
     content, output_path, *, cwd=None, input_format="markdown", strict=False, **options
@@ -15,7 +17,7 @@ def render_pdf(
 
     # Build pandoc command with default options
     cmd = [
-        "pandoc",
+        pandoc_path(),
         "-f",
         input_format,
         "-o",
@@ -75,7 +77,7 @@ class MarkdownToPDF:
             bool: True if pandoc is available, False otherwise
         """
         try:
-            subprocess.run(["pandoc", "--version"], capture_output=True, check=True)
+            subprocess.run([pandoc_path(), "--version"], capture_output=True, check=True)
             return True
         except (subprocess.CalledProcessError, FileNotFoundError):
             import warnings

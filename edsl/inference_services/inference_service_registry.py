@@ -231,11 +231,12 @@ class InferenceServiceRegistry:
 
                 return service_class
             except ImportError as e:
+                from ..utilities.optional_packages import install_command
                 from .exceptions import InferenceServiceDependencyError
 
                 raise InferenceServiceDependencyError(
                     f"Failed to import service '{service_name}': {e}. "
-                    f"Install provider SDKs with: pip install edsl[inference]"
+                    f"Install provider SDKs with: {install_command('edsl[inference]')}"
                 )
 
         # Service not found anywhere

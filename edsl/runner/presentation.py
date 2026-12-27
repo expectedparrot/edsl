@@ -34,6 +34,9 @@ def capture_presentation(
                     "question_options",
                     "question_items",
                     "option_labels",
+                    "item_labels",
+                    "column_labels",
+                    "cell_labels",
                 )
                 if key in question
             }
