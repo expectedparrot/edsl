@@ -10,7 +10,7 @@ _build/*
 *gz
 *json
 !edsl/harnesses/opencode/package.json
-!edsl/dossier/ledger/schemas/*.schema.json
+!edsl/knowledge/ledger/schemas/*.schema.json
 *jsonl
 *log
 *.aux
