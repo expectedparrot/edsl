@@ -922,6 +922,8 @@ objects that have no package format, such as prompts. Other regular files
                 name: bounds[field][bound].isoformat() for name, (field, bound) in TIME_FILTERS.items()
                 if bound in bounds.get(field, {})
             }
+            if obj_type == "research_agent_session":
+                kwargs["include_chats"] = True
             warnings = []
             try:
                 result = coop_client.list(**kwargs, **date_params, page=page, page_size=page_size)
@@ -957,7 +959,9 @@ objects that have no package format, such as prompts. Other regular files
             for attr in ("current_page", "total_pages", "total_count"):
                 if hasattr(result, attr):
                     data[attr] = getattr(result, attr)
-            if no_total:
+            if hasattr(result, "has_next"):
+                data["has_next"] = result.has_next
+            elif no_total:
                 pages = data.get("total_pages")
                 data["has_next"] = page < pages if pages is not None else len(objects) == page_size
             if hasattr(result, "page_size"):
@@ -1029,9 +1033,7 @@ objects that have no package format, such as prompts. Other regular files
         ) if value is not None}
         if starred_by_me:
             activity["starred_by_me"] = True
-        if sort_by == "relevance" and (obj_type == "research_agent_session" or not (text or query)):
-            error("USAGE_ERROR", "Relevance sorting requires a catalog search with --query or --text.", exit_code=EXIT_USAGE)
-        if obj_type == "research_agent_session" and (activity or sort_by in ("stars", "downloads")):
-            error("USAGE_ERROR", "Stars and downloads apply to catalog objects, not live sessions.", exit_code=EXIT_USAGE)
+        if sort_by == "relevance" and not (text or query):
+            error("USAGE_ERROR", "Relevance sorting requires a search with --query or --text.", exit_code=EXIT_USAGE)
         _search_objects(query, obj_type, visibility, community, page, page_size, sort_by, sort_ascending,
                         _search_bounds(time_filters), no_total, text, ownership, activity)
