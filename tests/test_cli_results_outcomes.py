@@ -185,3 +185,15 @@ def test_failure_reasons_are_counted_before_pagination(package):
     data = json.loads(result.stdout)["data"]
     assert data["returned"] == 1
     assert sum(r["count"] for r in data["failure_reasons"]) == data["outcome_counts"]["failed"]
+
+
+def test_local_validation_failure_keeps_its_reason():
+    from edsl.cli_commands.results_outcomes import _outcome
+
+    reason = "Question answer validation failed."
+    row = {"answer": {"q": None}, "comments_dict": {"q_comment": reason},
+           "validated_dict": {"q_validated": False}}
+    assert _outcome(row, "q")["status"] == "unvalidated"
+    assert _outcome(row, "q")["failure_message"] == reason
+    row["answer"]["q"] = "x"
+    assert _outcome(row, "q")["failure_message"] is None

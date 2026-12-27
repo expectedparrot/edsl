@@ -71,14 +71,19 @@ def _outcome(row, question):
         "task_status": task,
         "failure_stage": failure_details.get("stage"),
         "failure_code": failure_details.get("code"),
-        "failure_message": _failure_message(failure_details, comment, status),
+        "failure_message": _failure_message(failure_details, comment, status, answer),
         "provider_calls_attempted": metadata.get("provider_calls_attempted"),
     }
 
 
-def _failure_message(failure, comment, status):
-    """Return the recorded reason. Older files keep it only in the comment."""
-    message = failure.get("message") or (comment if status == "failed" else None)
+def _failure_message(failure, comment, status, answer):
+    """Return the recorded reason. Local runs and older files keep it in the comment.
+
+    Next to an answer, the comment is the model's own and explains nothing.
+    """
+    message = failure.get("message")
+    if not message and answer is None and status in ("failed", "unvalidated"):
+        message = comment
     return str(message)[:500] if message else None
 
 
@@ -186,7 +191,7 @@ def outcomes(file_path, file_option, questions, columns, offset, limit):
             for question in selected:
                 item = _outcome(row, question)
                 counts[item["status"]] += 1
-                if item["status"] == "failed":
+                if item["status"] == "failed" or item["failure_message"]:
                     reasons[item["failure_message"]] += 1
                 total += 1
                 if total <= offset or len(rows) >= limit:
