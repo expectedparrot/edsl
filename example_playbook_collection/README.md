@@ -2,7 +2,7 @@
 
 A researcher asks, “Will this subject line get neighbors back to the market?” The [message pretest](playbooks/message-copy-pretest.md) gives the agent a first question to ask before measuring intent: “In your own words, what is this message offering?” If the apparent winner promises something the market cannot deliver, the playbook calls for revising the wording and testing it again.
 
-Each Markdown file is a complete playbook that can be read directly or published as an EDSL `Prompt`. The catalog supplies the description an agent sees when choosing one, the suggested alias, and the Macaw skills from which the method was adapted. The harness can fetch a selected method from a hosted collection as needed. [Source catalog](collection.json) · [Research Agent collection on Expected Parrot](https://www.expectedparrot.com/content/johnjhorton/research-agent)
+Each Markdown file is a complete playbook that can be read directly or published as an EDSL `Prompt`. The catalog supplies the description an agent sees when choosing one, the suggested alias, and the Macaw skills from which the method was adapted. The harness can fetch a selected method from a hosted collection as needed. [Source catalog](collection.json) · [Research Playbooks on Expected Parrot](https://www.expectedparrot.com/content/johnjhorton/research-agent)
 
 ## Choose a playbook
 
@@ -13,6 +13,7 @@ Each Markdown file is a complete playbook that can be read directly or published
 - [Screen product concepts](playbooks/concept-screening.md)
 - [Find where a survey breaks down](playbooks/instrument-pretest.md)
 - [Design a semi-structured interview](playbooks/interview-guide.md)
+- [Test a proposal with stakeholder interviews](playbooks/stakeholder-interviews.md)
 - [Estimate trade-offs from repeated choices](playbooks/conjoint-tradeoffs.md)
 - [Compare prices for complete bundles](playbooks/bundle-pricing.md)
 - [Observe people attempting an interface task](playbooks/usability-study.md)
@@ -31,15 +32,18 @@ Each Markdown file is a complete playbook that can be read directly or published
 ### Make decisions under uncertainty
 
 - [Compare explanations against diagnostic evidence](playbooks/competing-hypotheses.md)
-- [Run a prospective failure review](playbooks/premortem.md)
+- [Conduct a premortem](playbooks/premortem.md) · [Illustrated guide](https://www.expectedparrot.com/content/johnjhorton/premortem-guide) · [Premortem Collection](https://www.expectedparrot.com/content/johnjhorton/premortem-collection)
+- [Investigate a problem with a fishbone diagram](playbooks/root-cause-analysis.md)
 - [Stress-test a decision across plausible futures](playbooks/strategic-scenarios.md)
 - [Forecast a resolvable event](playbooks/event-forecast.md)
+- [Forecast from comparable past cases](playbooks/reference-class-forecasting.md)
 - [Estimate an uncertain quantity](playbooks/numerical-estimate.md)
 - [Compare fixed options on explicit criteria](playbooks/weighted-decision.md)
 
 ### Collective choices and evidence reviews
 
 - [Prepare a meeting around the decision](playbooks/meeting-preparation.md)
+- [Track contacts and follow-up commitments](playbooks/contact-follow-up.md)
 - [Design and compare a collective vote](playbooks/choosing-a-voting-rule.md)
 - [Assign participants to scarce places](playbooks/matching-with-preferences.md)
 - [Allocate assets or costs under a fairness criterion](playbooks/fair-division.md)

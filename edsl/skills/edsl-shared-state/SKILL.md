@@ -23,3 +23,5 @@ Start with who should see each update. For example, all respondents in a study c
 - Review saved state with `ep results state --file results.ep` or `ep state explore results.ep` for a read-only replay. Add `--output replay.html` to the explorer for offline review. Exports can contain private state and answers.
 
 For respondent-level branching and recovery, see `edsl:edsl-orchestration`. For standalone models driven by a schedule or event clock, see `edsl:edsl-simulations`. For machine compilation, see `edsl:edsl-shared-state-rust`.
+
+For multi-agent conversations or follow-up surveys with private prior answers, use the runnable examples in `edsl:edsl-orchestration` (`ep skills show edsl-orchestration --reference references/rounds.md`).
