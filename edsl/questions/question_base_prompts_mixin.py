@@ -65,6 +65,11 @@ class QuestionBasePromptsMixin:
                         txt += dict_value
                     elif isinstance(dict_value, list):
                         txt += "".join(str(dict_value))
+                    elif isinstance(dict_value, dict):
+                        # Matrix cell labels are keyed by row, then column.
+                        txt += "".join(
+                            text for text in dict_value.values() if isinstance(text, str)
+                        )
         return txt
 
     @model_instructions.setter

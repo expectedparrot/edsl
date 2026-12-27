@@ -5,15 +5,16 @@ usage() {
   cat <<'USAGE'
 Install EDSL from GitHub main (or EDSL_REQUIREMENT),
 authenticate with Expected Parrot,
-and install the EDSL harness skill for one coding harness.
+and install the expectedparrot skill for one coding harness.
 
-Usage: bash harnesses/install.sh <harness> [--setup project|user|router] [--launch]
+Usage: bash harnesses/install.sh <harness> [--setup user|full|project] [--launch]
 
 Harnesses: codex, claude-code, opencode, pi, antigravity, fx, muse, vibe, copilot, cursor, amp, kiro, cline
 
-project: link bundled skills in this project, using its .edsl-venv
-user:    one EDSL installation for all projects (default)
-router:  copy only edsl-harness to user skills
+user:    one EDSL installation for all projects; the agent gets only the
+         expectedparrot skill, which looks up other guidance with ep (default)
+full:    the same installation, with every bundled skill linked in user skills
+project: link every bundled skill in this project, using its .edsl-venv
 USAGE
 }
 
@@ -31,7 +32,9 @@ while [[ $# -gt 0 ]]; do
     --launch) launch=true ;;
     --setup)
       case "${2:-}" in
-        project|user|router) setup=$2; shift ;;
+        user|full|project) setup=$2; shift ;;
+        # router used the project environment; user now gives the same single skill account-wide.
+        router) setup=user; shift ;;
         *) usage >&2; exit 2 ;;
       esac ;;
     *) usage >&2; exit 2 ;;
@@ -67,7 +70,7 @@ case "$harness" in
     command_name=claude
     install_kind=claude-code
     project_skill_dir="$PWD/.claude/skills"
-    skill_dir="$HOME/.claude/skills"
+    skill_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills"
     ;;
   opencode)
     command_name=opencode
@@ -104,22 +107,52 @@ case "$harness" in
     ;;
 esac
 
-skill_args=(--link)
+shared_env="${XDG_DATA_HOME:-$HOME/.local/share}/edsl/harness-venv"
 case "$setup" in
+  user|full) edsl_env=$shared_env ;;
   project) skill_dir=$project_skill_dir; edsl_env="$PWD/.edsl-venv" ;;
-  user) edsl_env="${XDG_DATA_HOME:-$HOME/.local/share}/edsl/harness-venv" ;;
-  router) edsl_env=${VIRTUAL_ENV:-"$PWD/.edsl-venv"}; skill_args=(--skill edsl-harness) ;;
 esac
 
-user_ep=$(command -v ep || true)
+case "$harness" in
+  codex) agent_name=Codex ;;
+  claude-code) agent_name='Claude Code' ;;
+  opencode) agent_name=OpenCode ;;
+  pi) agent_name=Pi ;;
+  antigravity) agent_name='Antigravity CLI' ;;
+  fx) agent_name='Vercel fx' ;;
+  muse) agent_name='Muse Code' ;;
+  vibe) agent_name='Mistral Vibe' ;;
+  copilot) agent_name='Copilot CLI' ;;
+  cursor) agent_name=Cursor ;;
+  amp) agent_name=Amp ;;
+  kiro) agent_name=Kiro ;;
+  cline) agent_name=Cline ;;
+esac
+
+step_log=$(mktemp)
+trap 'rm -f "$step_log"' EXIT
+# Run one step with its output hidden, and show that output only if the step fails.
+quietly() {
+  local label=$1 status=0
+  shift
+  printf '  %s...\n' "$label"
+  "$@" >"$step_log" 2>&1 </dev/null || status=$?
+  if [[ $status -ne 0 ]]; then
+    printf '\nThis step failed: %s\n\n' "$label" >&2
+    cat "$step_log" >&2
+  fi
+  return "$status"
+}
+
 original_path=$PATH
+printf 'Setting up Expected Parrot for %s\n' "$agent_name"
 if ! command -v curl >/dev/null 2>&1; then
   printf 'curl is required to install the selected harness.\n' >&2
   exit 1
 fi
 
 if ! command -v "$command_name" >/dev/null 2>&1; then
-  printf 'Installing %s...\n' "$harness"
+  printf 'Installing %s first...\n' "$agent_name"
   case "$install_kind" in
     codex) curl -fsSL https://chatgpt.com/codex/install.sh | sh ;;
     copilot) curl -fsSL https://gh.io/copilot-install | PREFIX="$HOME/.local" bash ;;
@@ -146,38 +179,88 @@ fi
 
 if [[ "$harness" == claude-code ]]; then
   claude_version=$(claude --version)
-  if ! python3 - "$claude_version" <<'PYTHON'
-import re, sys
-match = re.search(r"(\d+)\.(\d+)\.(\d+)", sys.argv[1])
-raise SystemExit(0 if match and tuple(map(int, match.groups())) >= (2, 1, 328) else 1)
-PYTHON
+  # Compared in bash, since Python may not be installed yet.
+  if ! [[ "$claude_version" =~ ([0-9]+)\.([0-9]+)\.([0-9]+) ]] ||
+    (( BASH_REMATCH[1] * 1000000000 + BASH_REMATCH[2] * 1000000 + BASH_REMATCH[3] < 2001000328 ))
   then
     printf 'The EDSL native forms adapter requires Claude Code 2.1.328+. Run claude update, then rerun setup.\n' >&2
     exit 1
   fi
 fi
 
-if [[ ! -x "$edsl_env/bin/python" ]]; then
-  if command -v uv >/dev/null 2>&1; then
-    uv venv --python 3.12 "$edsl_env"
-  else
-    python3 -m venv "$edsl_env"
+# Exit status 3 means the interpreter runs but is outside EDSL's supported range.
+# Keep this range in sync with pyproject.toml.
+check_python() {
+  "$1" -c 'import sys; sys.exit(0 if (3, 10) <= sys.version_info[:2] < (3, 14) else 3)' >/dev/null 2>&1
+}
+
+# An earlier run installed this private copy; see below.
+private_uv="${XDG_DATA_HOME:-$HOME/.local/share}/edsl/uv"
+if ! command -v uv >/dev/null 2>&1 && [[ -x "$private_uv/uv" ]]; then
+  export PATH="$private_uv:$PATH"
+fi
+
+# Rebuild an environment that a failed run left with an unsupported Python or without pip.
+if [[ -x "$edsl_env/bin/python" && -f "$edsl_env/pyvenv.cfg" ]]; then
+  env_status=0
+  check_python "$edsl_env/bin/python" || env_status=$?
+  if [[ $env_status -eq 3 ]] || {
+    ! command -v uv >/dev/null 2>&1 && ! "$edsl_env/bin/python" -m pip --version >/dev/null 2>&1
+  }; then
+    printf '  Replacing an earlier setup that EDSL cannot use...\n'
+    rm -rf "$edsl_env"
   fi
+fi
+
+if [[ ! -x "$edsl_env/bin/python" ]] && ! command -v uv >/dev/null 2>&1; then
+  for candidate in python3 python3.13 python3.12 python3.11 python3.10; do
+    if command -v "$candidate" >/dev/null 2>&1 && check_python "$candidate"; then
+      if "$candidate" -m venv "$edsl_env" >/dev/null 2>&1; then break; fi
+      # Debian and Ubuntu package venv separately, and leave a partial environment.
+      rm -rf "$edsl_env"
+    fi
+  done
+  if [[ ! -x "$edsl_env/bin/python" ]]; then
+    # Unmanaged: no shell profile changes and nothing added to the user's PATH.
+    install_private_uv() {
+      curl -fsSL https://astral.sh/uv/install.sh | UV_UNMANAGED_INSTALL="$private_uv" sh
+    }
+    quietly 'Downloading a private copy of uv, since EDSL needs Python 3.10-3.13' install_private_uv
+    export PATH="$private_uv:$PATH"
+  fi
+fi
+if [[ ! -x "$edsl_env/bin/python" ]]; then
+  quietly 'Preparing Python 3.12' uv venv --python 3.12 "$edsl_env"
 fi
 export VIRTUAL_ENV="$edsl_env"
 export PATH="$edsl_env/bin:$PATH"
 
-edsl_requirement=${EDSL_REQUIREMENT:-'edsl @ git+https://github.com/expectedparrot/edsl.git@main'}
-printf 'Installing EDSL from %s...\n' "$edsl_requirement"
+# Common features only. Errors for anything else give the command that adds it.
+edsl_requirement=${EDSL_REQUIREMENT:-'edsl[agent] @ git+https://github.com/expectedparrot/edsl.git@main'}
+edsl_label='Installing EDSL (this can take a few minutes)'
+if [[ -n "${EDSL_REQUIREMENT:-}" ]]; then edsl_label="Installing EDSL from $EDSL_REQUIREMENT"; fi
+edsl_packages=("$edsl_requirement")
+# Claude Code's survey forms need mcp. Installing it later could upgrade packages
+# it shares with EDSL past the versions EDSL supports.
+if [[ "$harness" == claude-code ]]; then edsl_packages+=('mcp>=1.27,<2'); fi
 if command -v uv >/dev/null 2>&1; then
-  uv pip install --python "$edsl_env/bin/python" --upgrade "$edsl_requirement"
+  quietly "$edsl_label" uv pip install --python "$edsl_env/bin/python" --upgrade "${edsl_packages[@]}"
 else
-  "$edsl_env/bin/python" -m pip install --upgrade "$edsl_requirement"
+  quietly "$edsl_label" "$edsl_env/bin/python" -m pip install --upgrade "${edsl_packages[@]}"
+fi
+
+# Playwright needs a browser of its own. The rest of the setup works without it.
+if "$edsl_env/bin/python" -c 'import playwright' >/dev/null 2>&1; then
+  printf '  Downloading a small browser for screenshots and survey checks...\n'
+  if ! "$edsl_env/bin/python" -m playwright install --only-shell chromium >"$step_log" 2>&1 </dev/null; then
+    printf '  Could not download it. Everything else will still work. To try again later, run:\n'
+    printf '    %q -m playwright install --only-shell chromium\n' "$edsl_env/bin/python"
+  fi
 fi
 
 # The console script imports the installed package even inside another EDSL checkout.
 edsl_cli="$edsl_env/bin/ep"
-printf 'Checking Expected Parrot authentication...\n'
+printf '  Checking your Expected Parrot sign-in...\n'
 if auth_status=$("$edsl_cli" auth status); then
   :
 else
@@ -202,49 +285,91 @@ else
     printf 'Could not read a successful JSON response from `ep auth status`.\n' >&2
     exit 1
   fi
-  # Browser login stores the credential in .env in the current directory.
-  if git rev-parse --is-inside-work-tree >/dev/null 2>&1 && ! git check-ignore -q -- .env; then
-    if git ls-files --error-unmatch -- .env >/dev/null 2>&1; then
-      printf 'Login would write a key to a tracked .env. Set EXPECTED_PARROT_API_KEY in your environment and rerun setup.\n' >&2
-      exit 1
+  if [[ "$auth_status" == *'"key_status": "rejected"'* ]]; then
+    # Login replaces a key that came from a project .env, so keep the new one out of git.
+    env_file=$(printf '%s' "$auth_status" | "$edsl_env/bin/python" -c '
+import json, os, sys
+path = json.load(sys.stdin)["data"].get("api_key_path") or ""
+print(path if os.path.basename(path) == ".env" else "")
+')
+    env_dir=$(dirname "$env_file")
+    if [[ -n "$env_file" ]] && git -C "$env_dir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+      if git -C "$env_dir" ls-files --error-unmatch -- .env >/dev/null 2>&1; then
+        printf 'Expected Parrot did not accept the key in %s, and git tracks that file. Remove EXPECTED_PARROT_API_KEY from it and rerun setup.\n' "$env_file" >&2
+        exit 1
+      fi
+      if ! git -C "$env_dir" check-ignore -q -- .env; then
+        exclude_file=$(cd "$env_dir" && git rev-parse --path-format=absolute --git-path info/exclude)
+        mkdir -p "$(dirname "$exclude_file")"
+        printf '\n.env\n' >> "$exclude_file"
+      fi
     fi
-    exclude_file=$(git rev-parse --git-path info/exclude)
-    mkdir -p "$(dirname "$exclude_file")"
-    printf '\n.env\n' >> "$exclude_file"
-    if ! git check-ignore -q -- .env; then
-      printf 'Git would still include .env. Set EXPECTED_PARROT_API_KEY in your environment and rerun setup.\n' >&2
-      exit 1
-    fi
+    printf '\nExpected Parrot did not accept your saved key. Sign in again in your browser.\n'
+  else
+    printf '\nSign in to Expected Parrot in your browser.\n'
   fi
-  printf 'No Expected Parrot key is configured. Starting browser login...\n'
-  "$edsl_cli" auth login
-fi
-
-printf 'Installing EDSL skills (%s) in %s...\n' "$setup" "$skill_dir"
-if skill_install=$("$edsl_cli" skills install --target "$skill_dir" "${skill_args[@]}"); then
-  :
-else
-  printf '%s\n' "$skill_install" >&2
-  printf 'Could not install edsl-harness.\n' >&2
-  exit 1
-fi
-printf '%s' "$skill_install" | "$edsl_env/bin/python" -c '
-import json, sys
-try:
-    result = json.load(sys.stdin)
-except Exception as exc:
-    print(f"Could not parse `ep skills install` JSON output: {exc}", file=sys.stderr)
-    raise SystemExit(1)
-if result.get("status") != "ok":
-    print(result.get("error", {}).get("message", "EDSL skill installation failed"), file=sys.stderr)
-    raise SystemExit(1)
+  # Print the sign-in link as soon as it arrives, then any warning or error.
+  PYTHONUNBUFFERED=1 "$edsl_cli" auth login | "$edsl_env/bin/python" -u -c '
+import json, re, sys
+text = ""
+for line in iter(sys.stdin.readline, ""):
+    text += line
+    link = re.search(r"\"login_url\": \"([^\"]+)\"", line)
+    if link:
+        print(f"If it does not open, visit: {link[1]}\n\n  Waiting for you to sign in...", flush=True)
+position = 0
+while (position := text.find("{", position)) >= 0:
+    try:
+        reply, position = json.JSONDecoder().raw_decode(text, position)
+    except ValueError:
+        position += 1
+        continue
+    problem = reply.get("error") or {}
+    for message in [*reply.get("warnings", []), problem.get("message"), problem.get("suggestion")]:
+        if message:
+            print(message)
 '
-printf '%s\n' "$skill_install"
+  auth_status=$("$edsl_cli" auth status)
+fi
+signed_in_as=$(printf '%s' "$auth_status" | "$edsl_env/bin/python" -c '
+import json, sys
+data = json.load(sys.stdin)["data"]
+print(data.get("username") or "" if data.get("authenticated") else "")
+')
+
+if [[ "$setup" == user ]]; then
+  # The copy records this ep, since an agent's shell may not have ~/.local/bin on PATH.
+  skill_args=(--skill expectedparrot --executable "$edsl_cli")
+else
+  skill_args=(--link)
+fi
+printf '  Adding the Expected Parrot skill...\n'
+skill_status=0
+skill_install=$("$edsl_cli" skills install --target "$skill_dir" "${skill_args[@]}") || skill_status=$?
+printf '%s' "$skill_install" | "$edsl_env/bin/python" -c '
+import json, os, sys
+text = sys.stdin.read()
+try:
+    result = json.loads(text)
+except ValueError:
+    sys.exit(f"Could not read the reply from `ep skills install`:\n{text}")
+if result.get("status") != "ok":
+    problem = result.get("error", {})
+    sys.exit("\n".join(filter(None, [
+        "Could not install the EDSL skills.", problem.get("message"), problem.get("suggestion"),
+    ])))
+# Each link had the name of the skill it pointed to, so its folder is enough to restore it.
+folders = [os.path.dirname(source) for source in result["data"].get("removed_links", {}).values()]
+for folder in sorted(set(folders)):
+    print(f"  Replaced {folders.count(folder)} skill links to {folder}")
+'
+if [[ $skill_status -ne 0 ]]; then exit "$skill_status"; fi
 if [[ "$harness" == pi ]]; then
   # Bind the extension to the same ep used for skill installation, including in a new shell.
   pi_extensions="${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/extensions"
   if [[ "$setup" == project ]]; then pi_extensions="$PWD/.pi/extensions"; fi
-  "$edsl_env/bin/python" -I - "$edsl_cli" "$pi_extensions" <<'PYTHON'
+  printf '  Adding survey previews and forms to Pi...\n'
+  "$edsl_env/bin/python" -I - "$edsl_cli" "$pi_extensions" >/dev/null <<'PYTHON'
 import json
 import os
 import sys
@@ -303,18 +428,13 @@ PYTHON
   opencode plugin "${plugin_args[@]}" "$plugin_uri"
 fi
 if [[ "$harness" == claude-code ]]; then
-  if command -v uv >/dev/null 2>&1; then
-    uv pip install --python "$edsl_env/bin/python" 'mcp>=1.27,<2'
-  else
-    "$edsl_env/bin/python" -m pip install 'mcp>=1.27,<2'
-  fi
   claude_marketplace="${XDG_DATA_HOME:-$HOME/.local/share}/edsl/claude-user-input"
   claude_scope=user
   if [[ "$setup" == project ]]; then
     claude_marketplace="$PWD/.claude/edsl-user-input"
     claude_scope=project
   fi
-  "$edsl_env/bin/python" -I - "$edsl_cli" "$claude_marketplace" <<'PYTHON'
+  "$edsl_env/bin/python" -I - "$edsl_cli" "$claude_marketplace" >/dev/null <<'PYTHON'
 import json
 import runpy
 import sys
@@ -337,29 +457,60 @@ manifest = json.loads((plugin / ".claude-plugin/plugin.json").read_text())
     }],
 }))
 PYTHON
-  claude plugin marketplace add "$claude_marketplace" --scope "$claude_scope"
-  claude plugin install edsl-user-input@edsl-local --scope "$claude_scope"
-  claude plugin update edsl-user-input@edsl-local --scope "$claude_scope"
+  quietly 'Registering the survey forms plugin' \
+    claude plugin marketplace add "$claude_marketplace" --scope "$claude_scope"
+  # Leave this output visible, since it lists what the plugin may do.
+  printf '\nClaude Code may now list permissions for the EDSL plugin. EDSL uses them to show\nsurvey questions as forms and wait for your answers.\n\n'
+  claude plugin install edsl-user-input@edsl-local --scope "$claude_scope" </dev/null
+  printf '\n'
+  quietly 'Checking the plugin is up to date' \
+    claude plugin update edsl-user-input@edsl-local --scope "$claude_scope"
 fi
-if [[ "$setup" == user ]]; then
+if [[ "$setup" != project ]]; then
   # Give new shells a stable entry point without replacing an existing command.
-  user_bin="$HOME/.local/bin"
+  user_bin="${XDG_BIN_HOME:-$HOME/.local/bin}"
   mkdir -p "$user_bin"
   if [[ ! -e "$user_bin/ep" && ! -L "$user_bin/ep" ]]; then
     ln -s "$edsl_cli" "$user_bin/ep"
   fi
-  if [[ ! "$user_bin/ep" -ef "$edsl_cli" ]]; then
-    printf 'An ep launcher already exists in %s. The shared EDSL command is %s.\n' "$user_bin" "$edsl_cli"
-  elif [[ -n "$user_ep" && ! "$user_ep" -ef "$edsl_cli" ]]; then
-    printf 'Your shell currently selects %s. To prefer shared EDSL, put %s first on PATH.\n' "$user_ep" "$user_bin"
-  elif [[ ":$original_path:" != *":$user_bin:"* ]]; then
-    printf 'For future shells, add %s to PATH to use ep from any project.\n' "$user_bin"
+fi
+
+# What the user's own terminal will find, which may differ from this script's PATH.
+find_in_terminal() { (PATH=$original_path; hash -r; command -v "$1") || true; }
+terminal_ep=$(find_in_terminal ep)
+start_path=
+# The copied skill names this ep in case none is found; linked skills need it on PATH.
+if [[ -n "$terminal_ep" && ! "$terminal_ep" -ef "$edsl_cli" ]] ||
+  [[ -z "$terminal_ep" && "$setup" != user ]]; then
+  start_path="$edsl_env/bin:"
+fi
+if [[ -z "$(find_in_terminal "$command_name")" ]]; then
+  start_path="$start_path$(dirname "$(command -v "$command_name")"):"
+fi
+
+printf '\n✓ Expected Parrot is ready in %s\n' "$agent_name"
+if [[ -n "$signed_in_as" ]]; then
+  printf '  Signed in as %s\n' "$signed_in_as"
+else
+  printf '  Your sign-in could not be confirmed. Check it with: %q auth status\n' "$edsl_cli"
+fi
+if [[ "$launch" == true ]] && (: </dev/tty) 2>/dev/null; then
+  printf '\nOpening %s in %s...\n' "$agent_name" "$PWD"
+  rm -f "$step_log"
+  exec "$command_name" < /dev/tty
+fi
+where='any folder'
+if [[ "$setup" == project ]]; then where='this folder'; fi
+printf '\nNext, open %s in %s:\n\n' "$agent_name" "$where"
+if [[ -n "$start_path" ]]; then
+  printf '  PATH=%q"$PATH" %s\n' "$start_path" "$command_name"
+else
+  printf '  %s\n' "$command_name"
+fi
+printf '\nThen try:\n\n  Make a short survey about coffee habits and show it to me\n'
+if [[ -n "$terminal_ep" && ! "$terminal_ep" -ef "$edsl_cli" ]]; then
+  printf '\nThe longer command is needed because your terminal finds another ep first:\n  %s\n' "$terminal_ep"
+  if [[ "$setup" != project && "$user_bin/ep" -ef "$edsl_cli" ]]; then
+    printf 'To use plain `%s`, put %s first on your PATH.\n' "$command_name" "$user_bin"
   fi
 fi
-if [[ "$launch" == true ]]; then
-  if (: </dev/tty) 2>/dev/null; then
-    printf 'Setup complete. Launching %s in %s...\n' "$command_name" "$PWD"
-    exec "$command_name" < /dev/tty
-  fi
-fi
-printf 'To start from this environment: PATH=%q:"$PATH" %q\n' "$edsl_env/bin" "$command_name"

@@ -1,0 +1,20 @@
+[package]
+name = "edsl-machine"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+foldhash = "0.2"
+itoa = "1"
+serde = "1"
+indexmap = { version = "2", features = ["serde"] }
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "float_roundtrip"] }
+sha2 = "0.10"
+unicode-casefold = "0.2"
+
+[profile.release]
+overflow-checks = true

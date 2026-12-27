@@ -9,6 +9,8 @@ python harnesses/trials/catalog.py
 python harnesses/trials/catalog.py --sources
 ```
 
+Run `pytest -q tests/test_skills.py -k catalog_workflows` to check skill discovery. For each query in the catalog, the expected bundled skill must appear with a snippet among the first three search results.
+
 Each tracked Python notebook under `docs/notebooks/` contributes at most once per task. The scan matches call names in code cells and skips cells it cannot parse. A call like `.run()` or `.select()` is a proxy for the broad workflow. Notebook counts describe example coverage. One notebook can contribute to several families.
 
 The [public issue sample](issue-sample.tsv) takes the 30 most recently created issues through 2026-12-10 22:04:56 UTC, including closed issues and excluding PRs. Each title has one manually assigned primary goal or `other`. The QSF cluster includes multiple tickets about one migration effort. Inspect any ticket at `https://github.com/expectedparrot/edsl/issues/<issue>`. [GitHub issue selection](https://github.com/expectedparrot/edsl/issues?q=is%3Aissue+created%3A%3C%3D2026-12-10T22%3A04%3A56Z+sort%3Acreated-desc).
@@ -37,7 +39,7 @@ Use `--suite study` for the end-to-end message rating task. It starts with two C
 
 Use `--suite export` for a focused trial of column selection and renaming. It starts with saved Results and checks the CSV's ordered headers, complete rows, leading zeros, punctuation and original input bytes. [Export verifier](export_handoff.py)
 
-Use `--suite coverage` to compare predictions with shuffled human labels and to verify a batch containing complete and missing Results. The scorecard counts expected `INCOMPLETE_RUNS` receipts separately from unexpected errors. The scorer checks the saved receipt against the verification-only call. Separately, `pytest -q tests/test_skills.py -k catalog_workflows` checks whether ordinary search queries in the catalog retrieve the expected bundled skill among the first three hits. [Artifact checks](coverage_tasks.py)
+Use `--suite coverage` to compare predictions with shuffled human labels and to verify a batch containing complete and missing Results. The scorecard counts expected `INCOMPLETE_RUNS` receipts separately from unexpected errors. The scorer checks the saved receipt against the verification-only call. [Artifact checks](coverage_tasks.py)
 
 Use `--suite assignment` for two fixtures where each respondent receives one assigned notice. Both shuffle the assignment rows. The second uses different key names in the two files. The verifier checks respondent identity, assigned notice, saved prompt and CSV. The scorecard records whether each harness saw `--expect-interviews` in command help and whether it passed the option to `run` or `jobs build`. [Assignment verifier](assigned_notice.py)
 

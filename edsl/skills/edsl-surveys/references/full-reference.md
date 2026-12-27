@@ -27,6 +27,20 @@ The Jinja-rendered question text is the generation prompt. The answer is an imag
 
 The image model is set on the question independently of the survey model. This version uses the Google provider. Put generation requirements in the prompt because extra `generation_parameters` may not reach the provider. Humanize runs generation in the background and bills the owner. Pipe the answer into a visible question to display it.
 
+## AI-text detection (`QuestionDetectAI`)
+
+Use `QuestionDetectAI(question_name="detection", question_text="{{ essay.answer }}")`
+after the question named `essay`. Its type is `detect_ai`. The rendered question
+text goes to Pangram. The answer is a dictionary, so a later prompt can use
+`{{ detection.answer.fraction_ai }}`. This is a fraction of the text classified
+as AI-generated. It cannot establish authorship.
+
+Local execution requires `pangram-sdk` and `PANGRAM_API_KEY` and still sends
+text to Pangram. The local defaults are `timeout=300` and `poll_interval=0.5`
+in seconds. Humanize runs this step in the background with its own timeout.
+For the blank-input skip rule and guarded follow-up, run
+`ep skills show edsl-human-survey --reference references/background-questions.md`.
+
 ## Piping, routing and memory
 
 - `{{ question_name.answer }}` supplies the prior value. Targeted memory also supplies the eliciting question. Re-reference images in each question that needs them. Survey memory applies to model interviews. Browser questions use explicit piping.

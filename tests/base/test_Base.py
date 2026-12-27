@@ -3,6 +3,7 @@ import json
 import warnings
 
 from edsl.base import RegisterSubclassesMeta, Base
+import edsl.sharedstate  # noqa: F401  registers SharedStateMap for the generated tests
 from edsl.questions import QuestionMultipleChoice
 from edsl.scenarios import Scenario, ScenarioList
 from edsl.surveys import Survey
@@ -34,6 +35,7 @@ class TestBaseModels:
             "Jobs",
             "Cache",
             "Collection",
+            "KnowledgeBase",
             "Notebook",
             "ModelList",
             "FileTree",
@@ -55,7 +57,8 @@ class TestBaseModels:
             "FileStoreList",
             "CompareResultsToGold",
             "PerformanceDelta",
-            "ResultPairComparison"
+            "ResultPairComparison",
+            "SharedStateMap",
         ]
 
         for key, value in RegisterSubclassesMeta.get_registry().items():

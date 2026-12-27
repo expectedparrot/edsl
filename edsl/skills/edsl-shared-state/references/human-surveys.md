@@ -7,6 +7,8 @@ respondents who take the survey at the same time.
 Read this before publishing a survey with shared state, or when someone asks which arm
 a respondent was assigned to, why they were screened out, or how full a quota is.
 
+Choose the design before building the survey. For independent draws, use the randomization guide in `edsl:edsl-surveys`. For a single stimulus per response, ordered scenarios can rotate versions. Use shared state when the next assignment depends on earlier responses. See [quotas, live polls and averages](quotas-and-live-results.md).
+
 ## Publish
 
 ```python
@@ -64,7 +66,15 @@ error names the questions or machines.
 
 Offline surveys (`edsl:edsl-offline-surveys`) can't use shared state at all.
 
+## Keep state steps on every required path
+
+- Write only answers that will be available on that path. Routing or sampling can omit a source question and leave a write with no value. Require a numerical answer before a numeric write, since a blank answer cannot supply a number.
+- Place a read immediately before its consumer. Skipping the question that owns the read skips the read too. A later page can then show unresolved template text.
+- Edit the survey in EDSL. The visual Builder refuses shared state. Recheck the restrictions above before patching a live survey, especially time limits and grouped pages.
+
 ## Test with previews
+
+Runway renders static layout. For a local check without model calls, try `ep state explore survey.ep` or follow the [CLI examples](cli.md) to stress-test a machine.
 
 Open the `preview_url` that publishing returns. A survey's previews share a state of
 their own, so testing never uses up respondents' places. Previews add up: a quota filled

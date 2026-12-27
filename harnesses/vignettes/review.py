@@ -181,9 +181,9 @@ def snapshot(ev, work, name, plan):
                 user_turns=len(messages),
                 dialogue_mode="script",
                 skills="harness",
-                skill_sha256=plan.get("guidance_sha256", {}).get("edsl-harness")
+                skill_sha256=plan.get("guidance_sha256", {}).get("expectedparrot")
                 or hashlib.sha256(
-                    (ROOT / "edsl/skills/edsl-harness/SKILL.md").read_bytes()
+                    (ROOT / "edsl/skills/expectedparrot/SKILL.md").read_bytes()
                 ).hexdigest(),
                 tool_calls=len(calls),
                 tool_errors=sum(c["error"] for c in calls),

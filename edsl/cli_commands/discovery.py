@@ -17,7 +17,7 @@ from uuid import UUID
 import click
 from platformdirs import user_cache_path, user_config_path
 
-from edsl.cli_commands.objects import object_search_options
+from edsl.cli_commands.objects import TIME_FILTERS, object_search_options
 from edsl.cli_commands.playbooks import _identifier
 from edsl.cli_shared import output, private_output
 from edsl.skills.cli import _package_catalog, _SearchQuery, _words, matching_skills
@@ -229,9 +229,17 @@ def _rank(query, hits, limit):
             * (1 + math.log((1 + len(documents)) / (1 + frequency[w])))
             for w in sorted(overlap)
         )
+        # Allow inflections such as "survey" for "edsl-surveys".
+        short_skill_match = (
+            hit["kind"] == "skill"
+            and bool(keywords)
+            and keywords == {
+                query.stem(word) for word in _words(hit["name"].removeprefix("edsl-"))
+            }
+        )
         if exact:
             score += 1000
-        elif method_match:
+        elif method_match or short_skill_match:
             score += 20
         elif not overlap and not hit.get("body_match"):
             continue
@@ -249,8 +257,12 @@ def discover(text, kinds, sources, community, limit, refresh):
     query = _SearchQuery(text)
     hits, warnings = [], []
     if "skill" in kinds:
-        for skill in matching_skills(query, 50):
+        for skill in matching_skills(query, 50, snippets=True):
             name = skill["name"]
+            snippet = skill.get("snippet") or {}
+            command = skill["show_command"]
+            if skill["match"] == "content":
+                command = snippet.get("show_command", command)
             hits.append(
                 {
                     "kind": "skill",
@@ -258,10 +270,7 @@ def discover(text, kinds, sources, community, limit, refresh):
                     "source": "edsl.skills",
                     "description": skill["description"],
                     "body_match": True,
-                    "next_command": skill.get("show_command")
-                    or shlex.join(
-                        ["ep", "skills", "show", name, "--reference", "SKILL.md"]
-                    ),
+                    "next_command": command,
                 }
             )
     if "package" in kinds:
@@ -364,6 +373,10 @@ def register(app, legacy_search):
             for k in ctx.params
             if ctx.get_parameter_source(k) == click.core.ParameterSource.COMMANDLINE
         }
+        if terms and explicit.intersection({*TIME_FILTERS, "sort_by", "sort_ascending", "no_total", "ownership", "text", "starred_by_me", "min_stars", "min_downloads"}):
+            if explicit & {"collection", "playbook", "kinds", "limit", "refresh"}:
+                raise click.UsageError("Object filters and sorting cannot be combined with discovery options.")
+            return ctx.invoke(legacy_search, terms=terms, **options)
         if not terms:
             if explicit & {"collection", "playbook", "kinds", "limit", "refresh"}:
                 raise click.UsageError(

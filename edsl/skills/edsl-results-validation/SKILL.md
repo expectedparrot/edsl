@@ -14,6 +14,8 @@ ep results outcomes responses.ep --question choice --column scenario.visit
 
 Use the planned iteration count. Coverage checks the joint agent, scenario, model and iteration. A duplicate can mask a missing assignment in the total count. `outcomes` distinguishes skips, failures and missing evidence using saved task and validation records.
 
+For checks against held-out margins use `edsl:edsl-results-weighting`.
+
 ## Exposure and denominators
 
 - `ep results exposure responses.ep --question shade --question lights` distinguishes presentation from completion order. Concurrent model answers can finish out of order. Keep ties and missing evidence explicit.
@@ -24,9 +26,17 @@ Use the planned iteration count. Coverage checks the joint agent, scenario, mode
 
 ## Compare model predictions to human labels
 
-To check agreement with human reviewers, match predictions and human labels by record ID. Use `ep results sql predictions.ep --table reviews human_labels.csv --describe` to inspect both inputs. Count agreement among records with one prediction and one reviewed label. Report records found on only one side separately.
+To check agreement with human reviewers, first decide whether one label is the reference.
 
-Compare simulated and human distributions on compatible wording, options, scale direction, routing and stimuli. For record-level agreement, join on stable study IDs and check unmatched and duplicate records. `agent.name` is the stored name or null. `agent.agent_name` can generate a different display label on a subset. `scenario.scenario_index` is job-local.
+- **Reference labels in saved Results.** Use `ep results classification` to measure prediction accuracy. For two Results files, use `ep results classification predictions.ep --prediction answer.category --against reviewed.ep --reference answer.human_label --on scenario.record_id`. For two columns in one file, omit `--against` and `--on`.
+- **Peer ratings in saved Results.** When neither rater is the reference, use `ep results agreement ratings.ep --column answer.first --column answer.second`. See `edsl:edsl-results-classification` for long-format ratings and kappa.
+- **External CSV labels.** Use `ep results sql predictions.ep --table reviews human_labels.csv --describe` to inspect both inputs. Match human labels by record ID, for example `self.[scenario.record_id] = reviews.record_id`. Preserve leading zeros and include IDs from both inputs when reporting unmatched records.
+
+Check for missing and duplicate IDs before joining. Count agreement only for complete pairs and report unmatched records and blank labels separately. Use a stable study ID. `agent.name` is the stored name or null. `agent.agent_name` can generate a different display label on a subset. `scenario.scenario_index` is job-local.
+
+## Compare distributions
+
+Compare simulated and human distributions on compatible wording, options, scale direction, routing and stimuli.
 
 For repeated respondents or scenarios, resample at the independent unit. A human split-half distance is a descriptive noise reference. A positive bootstrap interval for a nonnegative distance alone cannot establish a difference.
 
