@@ -93,6 +93,8 @@ To choose what varies across interviews and see how to verify the draw in Result
 
 Set `questions_to_randomize` on a survey to shuffle the answer options for selected questions independently for each interview. This also works when a question's entire option list is supplied by a scenario or a prior answer; EDSL resolves the list before drawing and reuses that interview's order for rendering, validation, and result metadata.
 
+A linear scale can't be shuffled, because its options only mean something in order. To vary which end comes first, [randomize the scale's direction](#randomize-a-linear-scales-direction) instead.
+
 ```python
 from edsl import Model, QuestionMultipleChoice, ScenarioList, Survey
 

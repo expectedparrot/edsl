@@ -9,6 +9,7 @@ from typing import Any
 
 from .dsl import Effect, Expr, Machine, StateType
 from .exceptions import MachineValidationError
+from .portable import MATH_ARITIES
 
 
 def walk_paths(value: Any, path: str = "$"):
@@ -217,6 +218,14 @@ class _References:
             self.expression(arg, f"{path}.args[{i}]", locals_, inputs)
             for i, arg in enumerate(value.args)
         ]
+        if op == "neural_network":
+            for i, shape in enumerate(args):
+                self.expect(shape, {"integer", "number"}, f"{path}.args[{i}]", op)
+            width = len(value.kwargs["layers"][-1]["bias"])
+            if width == 1:
+                return StateType.number()
+            return StateType.sequence(StateType.number())
+
         if op in {
             "let",
             "fold",
@@ -224,6 +233,7 @@ class _References:
             "map_sequence",
             "map_items",
             "filter_items",
+            "sort_items",
         }:
             if op == "let":
                 (name,) = self.bind(value, ("name",), path)
@@ -313,6 +323,16 @@ class _References:
             self.expect(args[0], {"sequence", "rank"}, path, op)
             (item,) = self.bind(value, ("item",), path)
             shape = args[0].kwargs["item"] if _kind(args[0]) == "sequence" else StateType.any()
+            if op == "sort_items":
+                key = self.expression(
+                    value.kwargs["key"], f"{path}.kwargs['key']", locals_ | {item: shape}, inputs
+                )
+                self.expect(key, {"integer", "number", "text", "sequence"}, path, "sort_items key")
+                if _kind(key) == "sequence":
+                    self.expect(
+                        key.kwargs["item"], {"integer", "number", "text"}, path, "sort_items key item"
+                    )
+                return args[0]
             body_key = "predicate" if op == "filter_items" else "value_expr"
             body = self.expression(
                 value.kwargs[body_key],
@@ -326,16 +346,23 @@ class _References:
             k: self.expression(v, f"{path}.kwargs[{k!r}]", locals_, inputs)
             for k, v in value.kwargs.items()
         }
-        if op in {"seeded_integer", "seeded_order"}:
+        if op in {
+            "seeded_integer",
+            "seeded_order",
+            "splitmix_integer",
+            "splitmix_shuffle",
+        }:
             for option in ("scope", "key"):
                 self.expect(kwargs[option], {"text"}, path, op)
-            if op == "seeded_integer":
+            if op in {"seeded_integer", "splitmix_integer"}:
                 self.expect(args[0], {"text"}, path, op)
                 for shape in args[1:]:
                     self.expect(shape, {"integer"}, path, op)
                 return StateType.integer()
             self.expect(kwargs["seed"], {"text"}, path, op)
             self.expect(args[0], {"sequence", "rank"}, path, op)
+            if op == "splitmix_shuffle":
+                return args[0]
             if _kind(args[0]) == "sequence":
                 self.expect(args[0].kwargs["item"], {"text"}, path, op)
             return StateType.sequence(StateType.text())
@@ -347,6 +374,10 @@ class _References:
                 self.expect(shape, {"integer"}, path, op)
             return StateType.integer()
         numeric = {"integer", "number"}
+        if op in MATH_ARITIES:
+            for shape in args:
+                self.expect(shape, numeric, path, op)
+            return StateType.integer() if op == "floor" else StateType.number()
         if op in {"subtract", "divide", "absolute", "exp"}:
             for shape in args:
                 self.expect(shape, numeric, path, op)
@@ -417,7 +448,7 @@ class _References:
                 args[0], {"sequence", "rank", "map", "record", "text"}, path, op
             )
             return StateType.integer()
-        if op in {"get", "values", "put_value"}:
+        if op in {"get", "indexed_get", "values", "put_value"}:
             self.expect(args[0], {"map", "record"}, path, op)
         if op in {
             "first",
@@ -439,7 +470,9 @@ class _References:
             return value
         if op == "record":
             return StateType.record(kwargs)
-        if op == "get":
+        if op in {"get", "indexed_get"}:
+            if op == "indexed_get":
+                self.expect(args[1], {"text"}, path, op)
             return (
                 (
                     self.member(args[0], value.args[1], path)
@@ -454,7 +487,11 @@ class _References:
                 )
             )
         if op in {"first", "at"}:
-            item = args[0].kwargs["item"] if _kind(args[0]) == "sequence" else StateType.any()
+            item = (
+                args[0].kwargs["item"]
+                if _kind(args[0]) == "sequence"
+                else StateType.any()
+            )
             return _join([item, args[1]]) if op == "first" else item
         if op in {"take", "drop_first", "remove_value"}:
             return args[0]
@@ -464,6 +501,10 @@ class _References:
                 if _kind(args[0]) == "sequence"
                 else StateType.any()
             )
+        if op == "without_key":
+            self.expect(args[0], {"map", "record"}, path, op)
+            self.expect(args[1], {"text"}, path, op)
+            return args[0] if _kind(args[0]) == "map" else StateType.map()
         if op == "put_value":
             if _kind(args[0]) == "record" and isinstance(value.args[1], str):
                 return StateType.record(
@@ -471,7 +512,11 @@ class _References:
                     allow_extra=args[0].kwargs["allow_extra"],
                 )
             return StateType.map()
-        if op == "values":
+        if op == "within_radius":
+            self.expect(args[0], {"map", "record"}, path, op)
+            for shape in args[1:]:
+                self.expect(shape, {"integer", "number"}, path, op)
+        if op in ("values", "within_radius"):
             if _kind(args[0]) == "record":
                 return StateType.sequence(_join(list(args[0].kwargs["fields"].values())))
             return (

@@ -21,8 +21,11 @@ from edsl.questions import (
     QuestionEdit,
     QuestionEmail,
     QuestionExtract,
+    QuestionFileUpload,
     QuestionFreeText,
     QuestionInterview,
+    QuestionLinearScale,
+    QuestionMatrix,
     QuestionMultipleChoice,
     QuestionNumerical,
     QuestionNumericalRange,
@@ -491,6 +494,8 @@ class TestValidateHumanizeSchemaGeneral:
         [
             {"format": {"type": "table"}},
             {"format": {"type": "carousel"}},
+            {"format": {"type": "drag_and_drop"}},
+            {"format": {"type": "bipolar"}},
             # A preselection matrix accepts, so this fails only if checkbox
             # matrix gains the field.
             {
@@ -504,12 +509,126 @@ class TestValidateHumanizeSchemaGeneral:
                 }
             },
         ],
-        ids=["table", "carousel", "preselection"],
+        ids=["table", "carousel", "drag_and_drop", "bipolar", "preselection"],
     )
     def test_checkbox_matrix_has_none_of_matrixs_display_settings(self, setting):
         """A table only for now, with nothing checked to start."""
         with pytest.raises(ValidationError):
             QUESTION_TYPE_TO_HUMANIZE_CLASS["checkbox_matrix"].model_validate(setting)
+
+    @staticmethod
+    def _validate_matrix_format(matrix_format, **labels):
+        question = QuestionMatrix(
+            question_name="service",
+            question_text="Rate each one",
+            question_items=["speed", "care"],
+            question_options=["1", "2"],
+            **labels,
+        )
+        validate_humanize_schema(
+            Survey([question]), {"questions": {"service": {"format": matrix_format}}}
+        )
+
+    def test_matrix_accepts_drag_and_drop_with_labels(self):
+        self._validate_matrix_format({"type": "drag_and_drop"})
+        self._validate_matrix_format(
+            {"type": "drag_and_drop", "one_by_one": True},
+            item_labels={"speed": "How fast?", "care": "How careful?"},
+            column_labels={"1": "Poor", "2": "Good"},
+        )
+
+    @pytest.mark.parametrize(
+        "matrix_format",
+        [
+            {"type": "drag_and_drop", "one_by_one": "some"},
+            {"type": "drag_drop"},
+            {"type": "drag_and_drop", "columns": 2},
+            {"type": "drag_and_drop", "stack": True},
+            {"type": "table", "one_by_one": True},
+            {"type": "bipolar", "one_by_one": True},
+        ],
+    )
+    def test_matrix_refuses_unknown_format_settings(self, matrix_format):
+        with pytest.raises(HumanizeSchemaValidationError):
+            self._validate_matrix_format(matrix_format)
+
+    def test_drag_and_drop_refuses_cell_labels(self):
+        """It has no cells to show them in."""
+        cell_labels = {
+            "speed": {"1": "Slow", "2": "Fast"},
+            "care": {"1": "", "2": "Careful"},
+        }
+        with pytest.raises(
+            HumanizeSchemaValidationError, match="'service' has cell labels"
+        ):
+            self._validate_matrix_format(
+                {"type": "drag_and_drop"}, cell_labels=cell_labels
+            )
+        for other in ("table", "carousel"):
+            self._validate_matrix_format({"type": other}, cell_labels=cell_labels)
+
+    @staticmethod
+    def _validate_bipolar(cell_labels, shuffled=(), **settings):
+        question = QuestionMatrix(
+            **{
+                "question_name": "service",
+                "question_text": "Rate each one",
+                "question_items": ["speed", "care"],
+                "question_options": ["1", "2", "3"],
+                "cell_labels": cell_labels,
+                **settings,
+            }
+        )
+        validate_humanize_schema(
+            Survey([question], questions_to_randomize=list(shuffled)),
+            {"questions": {"service": {"format": {"type": "bipolar"}}}},
+        )
+
+    BIPOLAR_ENDS = {
+        "speed": {"1": "Slow", "3": "Fast"},
+        "care": {"1": "Careless", "3": "Careful"},
+    }
+
+    def test_bipolar_accepts_ends_with_shuffled_rows(self):
+        self._validate_bipolar(self.BIPOLAR_ENDS)
+        self._validate_bipolar(
+            self.BIPOLAR_ENDS,
+            randomize_items=True,
+            item_labels={"speed": "Speed", "care": "Care"},
+        )
+
+    @pytest.mark.parametrize(
+        "cell_labels, settings, message",
+        [
+            (None, {}, "needs cell_labels for the bipolar format"),
+            ({"speed": {"1": "Slow"}, "care": {}}, {}, "'1' and '3' of row 'speed'"),
+            (
+                {"speed": BIPOLAR_ENDS["speed"], "care": {"1": " ", "3": "Careful"}},
+                {},
+                "of row 'care'",
+            ),
+            (
+                {**BIPOLAR_ENDS, "speed": {"1": "Slow", "2": "OK", "3": "Fast"}},
+                {},
+                "between the ends of row 'speed'",
+            ),
+            (BIPOLAR_ENDS, {"shuffled": ["service"]}, "shuffles its columns"),
+        ],
+    )
+    def test_bipolar_refuses_what_it_cannot_show(self, cell_labels, settings, message):
+        with pytest.raises(HumanizeSchemaValidationError, match=message):
+            self._validate_bipolar(cell_labels, **settings)
+
+    def test_matrix_format_defaults(self):
+        model = QUESTION_TYPE_TO_HUMANIZE_CLASS["matrix"]
+        for matrix_format, stored in [
+            (None, {"type": "table"}),
+            ({"type": "carousel"}, {"type": "carousel", "advance_on_select": True}),
+            ({"type": "drag_and_drop"}, {"type": "drag_and_drop", "one_by_one": False}),
+            ({"type": "bipolar"}, {"type": "bipolar"}),
+        ]:
+            config = {} if matrix_format is None else {"format": matrix_format}
+            assert model.model_validate(config).format.model_dump() == stored
 
     def test_side_by_side_accepts_its_settings(self):
         humanize_schema = {
@@ -694,6 +813,82 @@ class TestValidateHumanizeSchemaNumerical:
             validate_humanize_schema(survey, humanize_schema)
         assert expected_error_snippet in str(exc_info.value)
 
+    @pytest.mark.parametrize("format_type", ["thermometer", "gauge"])
+    def test_scale_formats_share_the_slider_rules(self, format_type):
+        survey = Survey(
+            [QuestionNumerical(question_name="q", question_text="?", max_value=45)]
+        )
+
+        def check(**bounds):
+            warnings = []
+            validate_humanize_schema(
+                survey,
+                {"questions": {"q": {"format": {"type": format_type, **bounds}}}},
+                warnings=warnings,
+            )
+            return warnings
+
+        assert check(max=45, step=5) == []
+        (warning,) = check(max=52, step=5)
+        assert f"the {format_type} offers 50" in warning
+        with pytest.raises(HumanizeSchemaValidationError) as exc_info:
+            check(min=5, max=5)
+        assert f"{format_type.capitalize()} minimum must be less" in str(exc_info.value)
+
+
+def _validate_stars(options, reverse=False, **labels):
+    survey = Survey(
+        [
+            QuestionLinearScale(
+                question_name="visit",
+                question_text="How was your visit?",
+                question_options=options,
+                **labels,
+            )
+        ]
+    )
+    if reverse:
+        survey = survey.randomize_scale_direction("visit")
+    validate_humanize_schema(
+        survey, {"questions": {"visit": {"format": {"type": "stars"}}}}
+    )
+
+
+@pytest.mark.parametrize("options", [[1, 2, 3, 4, 5], [0, 1, 2, 3], list(range(11))])
+def test_stars_accept_a_scale_that_counts_up(options):
+    _validate_stars(options, option_labels={options[0]: "Bad", options[-1]: "Good"})
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        [5, 4, 3, 2, 1],
+        [2, 3, 4],
+        [1, 3, 5],
+        [-1, 0, 1],
+        list(range(1, 12)),
+        "{{ scenario.options }}",
+    ],
+)
+def test_stars_refuse_other_scales(options):
+    with pytest.raises(HumanizeSchemaValidationError, match="can't be shown as stars"):
+        _validate_stars(options)
+
+
+def test_stars_refuse_a_reversed_scale():
+    with pytest.raises(HumanizeSchemaValidationError, match="scale direction"):
+        _validate_stars([1, 2, 3], reverse=True)
+
+
+def test_stars_are_only_for_linear_scales():
+    question = QuestionMultipleChoice(
+        question_name="visit", question_text="?", question_options=["1", "2"]
+    )
+    with pytest.raises(HumanizeSchemaValidationError):
+        validate_humanize_schema(
+            Survey([question]), {"questions": {"visit": {"format": {"type": "stars"}}}}
+        )
+
 
 class TestValidateHumanizeSchemaInterview:
     """Interview-specific validate_humanize_schema behavior."""
@@ -711,6 +906,35 @@ class TestValidateHumanizeSchemaInterview:
         )
         humanize_schema = {"questions": {"q1": {"optional": False}}}
         validate_humanize_schema(survey, humanize_schema)
+
+    @pytest.mark.parametrize(
+        "settings",
+        [
+            {"interview_role": "other"},
+            {
+                "interview_role": "interviewee",
+                "text_interview_config": {"structured_questions": {}},
+            },
+            {
+                "interview_role": "interviewee",
+                "text_interview_config": {
+                    "end_policy": {"control": "interviewer_gated"}
+                },
+            },
+        ],
+    )
+    def test_invalid_interview_role_settings(self, settings):
+        survey = Survey(
+            [
+                QuestionInterview(
+                    question_name="q1",
+                    question_text="You are the COO.",
+                    interview_guide="Answer in character.",
+                )
+            ]
+        )
+        with pytest.raises(HumanizeSchemaValidationError):
+            validate_humanize_schema(survey, {"questions": {"q1": settings}})
 
     def test_interview_mode_invalid_value_raises(self):
         """interview_mode with an unsupported value raises."""
@@ -1076,6 +1300,49 @@ class TestValidateHumanizeSchemaSelectAll:
         with pytest.raises(HumanizeSchemaValidationError) as exc_info:
             validate_humanize_schema(survey, humanize_schema)
         assert "select_all" in str(exc_info.value).lower()
+
+
+class TestValidateHumanizeSchemaFileUpload:
+    """Per-question limits on a file upload question."""
+
+    @staticmethod
+    def _validate(config):
+        question = QuestionFileUpload(question_name="q1", question_text="Upload a CV.")
+        validate_humanize_schema(Survey([question]), {"questions": {"q1": config}})
+
+    @pytest.mark.parametrize(
+        "config",
+        [
+            {"max_files": 1},
+            {"max_files": 10, "max_file_size_bytes": 1024**3},
+            {"blocked_extensions": ["exe", "7z"]},
+        ],
+    )
+    def test_limits_pass(self, config):
+        self._validate(config)
+
+    @pytest.mark.parametrize(
+        "config",
+        [
+            {"max_files": 0},
+            {"max_files": 11},
+            {"max_files": "2"},
+            {"max_file_size_bytes": 0},
+            {"max_file_size_bytes": 1024**3 + 1},
+            {"blocked_extensions": [".exe"]},
+            {"blocked_extensions": ["EXE"]},
+        ],
+    )
+    def test_invalid_limits_raise(self, config):
+        with pytest.raises(HumanizeSchemaValidationError):
+            self._validate(config)
+
+    def test_other_question_types_have_no_upload_limits(self):
+        question = QuestionFreeText(question_name="q1", question_text="Hi?")
+        with pytest.raises(HumanizeSchemaValidationError):
+            validate_humanize_schema(
+                Survey([question]), {"questions": {"q1": {"max_files": 1}}}
+            )
 
 
 class TestValidateHumanizeSchemaTimeLimit:
@@ -1824,3 +2091,102 @@ def test_describe_assistant_page_permissions_and_stale_override_names():
     assert all(
         "assistant" not in p for p in describe_humanize_layout(survey, schema)["pages"]
     )
+
+
+def test_request_response_requires_optional():
+    survey = Survey(
+        [QuestionNumerical(question_name="amount", question_text="How much?")]
+    )
+
+    def validate(settings):
+        validate_humanize_schema(survey, {"questions": {"amount": settings}})
+
+    validate({"optional": True, "request_response": True})
+    for settings in (
+        {"request_response": True},
+        {"optional": False, "request_response": True},
+    ):
+        with pytest.raises(HumanizeSchemaValidationError):
+            validate(settings)
+
+
+def test_request_response_is_on_every_type_with_optional():
+    models = set(QUESTION_TYPE_TO_HUMANIZE_CLASS.values())
+    with_optional = {m for m in models if "optional" in m.model_fields}
+    assert with_optional
+    assert with_optional == {m for m in models if "request_response" in m.model_fields}
+
+
+def test_cli_required_removes_request_response(tmp_path):
+    import json
+
+    from click.testing import CliRunner
+
+    from edsl.__main__ import app
+
+    survey = Survey(
+        [QuestionNumerical(question_name="amount", question_text="How much?")]
+    )
+    survey_path, base, out = (
+        tmp_path / name for name in ("survey.json", "base.json", "out.json")
+    )
+    survey_path.write_text(json.dumps(survey.to_dict()))
+    base.write_text(
+        json.dumps(
+            {"questions": {"amount": {"optional": True, "request_response": True}}}
+        )
+    )
+    result = CliRunner().invoke(
+        app,
+        ["humanize", "schema", "create", "--survey", str(survey_path)]
+        + ["--base-schema", str(base), "--required", "amount", "--output", str(out)],
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(out.read_text())["questions"]["amount"] == {"optional": False}
+
+
+@pytest.mark.parametrize(
+    "patch, args, sent",
+    [
+        # The stored request_response has to be turned off, not left out
+        ({}, ["--required", "amount"], {"optional": False, "request_response": False}),
+        ({"optional": False}, [], {"optional": False, "request_response": False}),
+        # The stored question may already be optional
+        ({"request_response": True}, [], {"request_response": True}),
+        # Invalid whatever is stored
+        ({"optional": False, "request_response": True}, [], None),
+    ],
+)
+def test_cli_set_patches_request_response(tmp_path, monkeypatch, patch, args, sent):
+    import json
+
+    import edsl.coop
+    from click.testing import CliRunner
+
+    from edsl.__main__ import app
+
+    patches = []
+
+    class FakeCoop:
+        def patch_human_survey_humanize_schema(self, human_survey_uuid, partial):
+            patches.append(partial)
+            return {"humanize_schema": partial}
+
+    monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+    survey = Survey(
+        [QuestionNumerical(question_name="amount", question_text="How much?")]
+    )
+    survey_path, schema_path = tmp_path / "survey.json", tmp_path / "patch.json"
+    survey_path.write_text(json.dumps(survey.to_dict()))
+    schema_path.write_text(json.dumps({"questions": {"amount": patch}}))
+    result = CliRunner().invoke(
+        app,
+        ["humanize", "schema", "set", "survey-uuid", "--survey", str(survey_path)]
+        + ["--schema", str(schema_path), *args],
+    )
+    if sent is None:
+        assert result.exit_code != 0
+        assert patches == []
+    else:
+        assert result.exit_code == 0, result.output
+        assert patches == [{"questions": {"amount": sent}}]

@@ -243,7 +243,7 @@ class FileTree(MarkdownPreviewMixin, Base, Mapping[str, str | bytes]):
     def export_document(
         self, output_path: str | Path, *, source: str | None = None
     ) -> Path:
-        """Write Markdown or standalone HTML with image references embedded as data URIs."""
+        """Write Markdown, standalone HTML or editable Word with embedded figures."""
         from .document_export import export_document
 
         return export_document(self, output_path, source)

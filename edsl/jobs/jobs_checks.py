@@ -136,7 +136,6 @@ class JobsChecks:
         import secrets
         from dotenv import load_dotenv
         from ..coop.coop import Coop
-        from ..utilities.utilities import write_api_key_to_env
 
         if remote_inference:
             missing_api_keys = ["EXPECTED_PARROT_API_KEY"]
@@ -167,9 +166,9 @@ class JobsChecks:
             print("\nTimed out waiting for login. Please try again.")
             return
 
-        path_to_env = write_api_key_to_env(api_key)
+        saved_to = coop.ep_key_handler.store_ep_api_key(api_key)
         print(
-            f"\n✨ Your Expected Parrot key has been stored at the following path: {path_to_env}\n"
+            f"\n✨ Your Expected Parrot key has been stored at the following path: {saved_to}\n"
         )
 
         # Retrieve API key so we can continue running the job
