@@ -221,6 +221,44 @@ def test_bundle_restores_previous_files_after_publish_error(tmp_path, monkeypatc
     assert all(target.read_text() == "original" for target in staged)
 
 
+LONG = "word " * 30
+
+
+@pytest.mark.parametrize(
+    "rule, fitted", [("| --- | --- |", True), ("| -- | ------ |", False)]
+)
+def test_table_columns_fit_their_text_unless_the_source_sizes_them(rule, fitted):
+    from edsl.file_trees.documents import nodes, read_document
+
+    markdown = f"| # | Text |\n{rule}\n| 1 | {LONG} |\n"
+    document = read_document(FileTree({"a.md": markdown}), "a.md")
+    (table,) = [node["c"] for node in nodes(document) if node["t"] == "Table"]
+    narrow, wide = [width["c"] for _, width in table[2]]
+    assert narrow + wide == pytest.approx(1)
+    assert (narrow < 0.15) if fitted else (narrow == pytest.approx(0.25))
+
+
+def test_short_tables_keep_their_natural_width():
+    from edsl.file_trees.documents import nodes, read_document
+
+    tree = FileTree({"a.md": "| # | Text |\n| --- | --- |\n| 1 | Hi |\n"})
+    document = read_document(tree, "a.md")
+    (table,) = [node["c"] for node in nodes(document) if node["t"] == "Table"]
+    assert [width["t"] for _, width in table[2]] == ["ColWidthDefault"] * 2
+
+
+def test_column_sizes_allow_for_code_and_ignore_link_addresses():
+    from edsl.file_trees.documents import _text
+
+    code = {"t": "Code", "c": [["", [], []], "abcdefgh"]}
+    link = {
+        "t": "Link",
+        "c": [["", [], []], [{"t": "Str", "c": "Hi"}], ["https://example.com", ""]],
+    }
+    assert len(_text(code)) == 10
+    assert _text([link, {"t": "Space"}]) == "Hi "
+
+
 def test_word_export_embeds_revision_images_and_editable_table(tmp_path):
     from zipfile import ZipFile
 
