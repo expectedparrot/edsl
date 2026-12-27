@@ -22,7 +22,7 @@ ep run jobs.ep --results_description "Transit survey — pilot" --output results
 
 Component flags replace the matching part of a saved job. For a known study size, add `--expect-interviews N` to check the final plan per iteration before inference. `--local` selects the local runner. Hosted models still call their providers. Estimate a large run with `ep jobs cost jobs.ep`.
 
-Use `ep run jobs.ep --local --output results.ep` for shared state, option sampling, randomized scale direction or whole-block randomization. Full remote job execution refuses these designs. See `edsl:edsl-shared-state` for local simulation and for deploying a survey to people.
+Use `ep run jobs.ep --local --output results.ep` for shared state, option sampling, randomized scale direction or whole-block randomization. Full remote job execution refuses these designs. See `edsl:edsl-shared-state` for rehearsing shared-state interviews locally and deploying a survey to people.
 
 `ep run jobs.ep --background --results_description "Transit survey — wave 2"` returns a UUID. Use `ep jobs status UUID` and `ep jobs results UUID --output results.ep`, or add `--wait --output results.ep` at submission. Check the existing job before resubmitting after a failure.
 

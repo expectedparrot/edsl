@@ -204,8 +204,10 @@ def test_generation_is_deterministic_and_standalone(tmp_path):
 
 
 def test_refuses_unsupported_dead_code_and_out_of_range_literals():
-    m = replace(atomic(), view={"v": choose(False, reduce("median", [1, 2, 3]), 0)})
-    with pytest.raises(UnsupportedCapabilityError, match="reducer:median@1"):
+    m = replace(
+        atomic(), view={"v": choose(False, reduce("tail", [1, 2, 3], count=2), 0)}
+    )
+    with pytest.raises(UnsupportedCapabilityError, match="reducer:tail@1"):
         m.compile()
     with pytest.raises(ValueError, match="64-bit"):
         replace(atomic(), view={"v": 2**63}).compile()
@@ -279,6 +281,13 @@ def list_ordering():
     return replace(
         atomic(),
         view={
+            "empty_mean": reduce("mean", []),
+            "empty_median": reduce("median", []),
+            "even_median": reduce("median", [6, 1.0, 3, 2]),
+            "odd_median": reduce("median", [4, -2.0, 3]),
+            "mixed_mean": reduce("mean", [-1, 5, 1.25]),
+            "share": reduce("mean", [True, False, False, True]),
+            "middle_bool": reduce("median", [True, False]),
             "less": expr("less_than", [1], [2]),
             "prefix": expr("greater_than", [1, 0], [1]),
             "equal": expr("at_most", [None, {"x": True}], [None, {"x": 1}]),

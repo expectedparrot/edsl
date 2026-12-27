@@ -257,3 +257,42 @@ def test_column_sizes_allow_for_code_and_ignore_link_addresses():
     }
     assert len(_text(code)) == 10
     assert _text([link, {"t": "Space"}]) == "Hi "
+
+
+def test_word_export_embeds_revision_images_and_editable_table(tmp_path):
+    from zipfile import ZipFile
+
+    image = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk"
+        "+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    )
+    package = tmp_path / "report.ep"
+    source = "docs/post.md"
+    tree = FileTree(
+        {
+            source: "# Original\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n"
+            "![Plot](../my%20plot.png)\n\n<img src='other.png'>",
+            "my plot.png": image,
+        }
+    )
+    first = tree.save(package)["commit"]
+    FileTree({source: "Newer"}).save(package)
+    path = tmp_path / "word.docx"
+    assert tree.export_document(path) == path
+    result = CliRunner().invoke(
+        app, ["file-trees", "export", str(package), "--ref", first, "-o", str(path)]
+    )
+    assert result.exit_code == 0, result.output
+    receipt = json.loads(result.output)["data"]
+    assert receipt["embedded_images"] == {"docx": ["my plot.png"]}
+    assert receipt["commit"] == first
+    with ZipFile(path) as doc:
+        body = doc.read("word/document.xml")
+        assert b"Original" in body and b"<w:tbl>" in body
+        assert [doc.read(n) for n in doc.namelist() if n.startswith("word/media/")] == [
+            image
+        ]
+    with pytest.raises(ValueError, match="does not name a file"):
+        FileTree({"post.md": "![bad](missing.png)"}).export_document(path)
+    with ZipFile(path) as doc:
+        assert b"Original" in doc.read("word/document.xml")
