@@ -39,7 +39,7 @@ Always save a survey as an `.ep` package before you run, publish or print it, an
 2. `ep pull survey.ep` brings their changes into the same file. Do this before any other change to it. If both copies changed, the online one wins and the local one stays only in `ep log survey.ep`.
 3. Show the user what changed with `ep surveys diff survey.ep --from-ref COMMIT`, where COMMIT is the newest one `ep log survey.ep` listed before the pull.
 
-Make your own edits to the same file with `ep surveys update-question` and related commands. When the user asks to edit a survey, offer both ways. Publishing makes a separate copy, so these edits don't reach a live survey. [Publishing again](../edsl-human-survey/references/editing-live-surveys.md) creates a new link, and responses to the old link stay separate. Tell the user before they edit a live survey.
+Make your own edits to the same file with `ep surveys update-question` and related commands. When the user asks to edit a survey, offer both ways. The online editor can't open surveys with shared state, so edit those only in the file. Publishing makes a separate copy, so these edits don't reach a live survey. [Publishing again](../edsl-human-survey/references/editing-live-surveys.md) creates a new link, and responses to the old link stay separate. Tell the user before they edit a live survey.
 
 For saved responses, generate every report from the source files with `ep results sql` or a script. Never put observed rows or computed totals into the script as literals. Pandas may not be installed, so in Python read answers with `Results.load("results.ep").select("answer.*").to_dicts()`, not `to_pandas()`.
 
