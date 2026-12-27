@@ -624,3 +624,16 @@ def test_install_replaces_links_to_another_edsl(tmp_path, link):
     if link:
         assert (target / "expectedparrot").readlink() == SKILLS_ROOT / "expectedparrot"
     assert (target / "edsl-notes").readlink() == unrelated
+
+
+def test_bundled_skill_links_resolve():
+    from edsl.skills.check_links import check
+
+    assert check() == []
+
+
+def test_link_checker_skips_only_fenced_examples():
+    from edsl.skills.check_links import _links
+
+    text = "[a](a.md)\n\n  ```markdown\n  ![x](x.png)\n  ```\n\n[b](b.md)\n"
+    assert _links(text) == ["a.md", "b.md"]

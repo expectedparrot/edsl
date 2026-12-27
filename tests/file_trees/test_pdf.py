@@ -1,3 +1,4 @@
+import asyncio
 import base64
 from pathlib import Path
 import shutil
@@ -113,7 +114,10 @@ def _hide_xelatex(monkeypatch):
 
 
 @pytest.mark.skipif(not shutil.which("pandoc"), reason="requires pandoc")
-def test_pdf_without_latex_is_printed_by_the_browser(tmp_path, monkeypatch):
+@pytest.mark.parametrize("in_event_loop", [False, True])  # True is Jupyter
+def test_pdf_without_latex_is_printed_by_the_browser(
+    tmp_path, monkeypatch, in_event_loop
+):
     playwright = pytest.importorskip("playwright.sync_api")
     with playwright.sync_playwright() as p:
         if not Path(p.chromium.executable_path).exists():
@@ -126,7 +130,16 @@ def test_pdf_without_latex_is_printed_by_the_browser(tmp_path, monkeypatch):
         {"report.md": "# Hi\n\n![One](figures/a.png)\n", "figures/a.png": pixel}
     )
     target = tmp_path / "report.pdf"
-    assert write_pdf(tree, "report.md", target) == ["figures/a.png"]
+
+    async def in_notebook():
+        return write_pdf(tree, "report.md", target)
+
+    images = (
+        asyncio.run(in_notebook())
+        if in_event_loop
+        else write_pdf(tree, "report.md", target)
+    )
+    assert images == ["figures/a.png"]
     assert target.read_bytes().startswith(b"%PDF")
 
 

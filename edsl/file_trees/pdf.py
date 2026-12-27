@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from importlib.util import find_spec
 from io import BytesIO
 from pathlib import Path
@@ -59,12 +60,38 @@ def _stage_images(tree, source, document, directory):
     return sorted(assets)
 
 
+def _print_page(page_path, staged):
+    from playwright.sync_api import Error, sync_playwright
+
+    with sync_playwright() as playwright:
+        try:
+            browser = playwright.chromium.launch()
+        except Error as exc:
+            raise RuntimeError(
+                "Could not start the browser that makes the PDF. Install it with: "
+                + browser_command()
+            ) from exc
+        try:
+            # The document may be someone else's: no scripts and no network.
+            context = browser.new_context(java_script_enabled=False, offline=True)
+            page = context.new_page()
+            page.goto(page_path.as_uri())
+            page.pdf(
+                path=str(staged),
+                format="Letter",
+                margin=dict.fromkeys(("top", "right", "bottom", "left"), "0.8in"),
+                print_background=True,
+            )
+        finally:
+            browser.close()
+
+
 def _print_pdf(tree, source, staged, *, font=None):
     """Print the exported HTML with Playwright's browser, for machines without LaTeX."""
     from .document_export import prepare_document, write_document
 
     try:
-        from playwright.sync_api import Error, sync_playwright
+        import playwright.sync_api  # noqa: F401
     except ImportError as exc:
         raise RuntimeError(
             "PDF export needs a browser or XeLaTeX. Install the browser with: "
@@ -75,27 +102,10 @@ def _print_pdf(tree, source, staged, *, font=None):
     with TemporaryDirectory() as tmp:
         page_path = Path(tmp).resolve() / "document.html"
         write_document(doc, source, page_path, "html", font=font)
-        with sync_playwright() as playwright:
-            try:
-                browser = playwright.chromium.launch()
-            except Error as exc:
-                raise RuntimeError(
-                    "Could not start the browser that makes the PDF. Install it with: "
-                    + browser_command()
-                ) from exc
-            try:
-                # The document may be someone else's: no scripts and no network.
-                context = browser.new_context(java_script_enabled=False, offline=True)
-                page = context.new_page()
-                page.goto(page_path.as_uri())
-                page.pdf(
-                    path=str(staged),
-                    format="Letter",
-                    margin=dict.fromkeys(("top", "right", "bottom", "left"), "0.8in"),
-                    print_background=True,
-                )
-            finally:
-                browser.close()
+        # Playwright's sync API refuses to run where an event loop already does,
+        # as in Jupyter, so give it a thread of its own.
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(_print_page, page_path, staged).result()
     return referenced
 
 
