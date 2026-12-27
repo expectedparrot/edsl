@@ -42,9 +42,11 @@ class EDSLServiceFramework:
 
     def __init__(self):
         if not FASTAPI_AVAILABLE:
+            from edsl.utilities.optional_packages import install_command
+
             raise ServiceFrameworkException(
                 "FastAPI is required for the service framework. "
-                "Install with: pip install 'edsl[services]' or pip install fastapi uvicorn"
+                f"Install it with: {install_command('edsl[services]')}"
             )
 
         self.app = None

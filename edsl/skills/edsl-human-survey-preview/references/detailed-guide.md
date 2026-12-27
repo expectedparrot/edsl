@@ -47,7 +47,7 @@ runway check survey.ep --schema humanize_schema.json --scenarios scenarios.ep
 | Status | Meaning | Action |
 |---|---|---|
 | `drawn` | Previews with its real control | None |
-| `automatic` | Thinking question, `compute`, or image generation; no respondent sees it | None |
+| `automatic` | Thinking question, `compute`, `detect_ai`, `random` or image generation | None |
 | `note` | Runway has no control for this type yet; the page shows the text and a note | Tell the researcher which questions show a note |
 | `warning` | No respondent can be served this question | Fix the survey |
 
@@ -82,8 +82,10 @@ Tell the researcher which of these apply to their survey, and offer the live
 - **Agent traits and prior answers.** `{{ agent.x }}` and `{{ q.answer }}` show
   as written. An `image_generation` answer piped into a later question shows a
   placeholder image.
-- **Skip logic and randomization.** Pages follow authored order, and options
-  are not shuffled.
+- **Skip logic and randomization.** Pages follow authored order. Runway shows all
+  questions and options without sampling, shuffling or reversing scales.
+- **Shared state.** Test quota decisions, assignments and live totals through
+  `preview_url`. Previews share separate state across test responses.
 - **Behaviour.** The Next button, validation, and selection limits do nothing.
   Checkbox Select all and exclusive options do work.
 - **Custom JavaScript.** Question scripts don't run. Test them through the live
@@ -92,9 +94,10 @@ Tell the researcher which of these apply to their survey, and offer the live
   drawn but cannot be swiped; test it on a phone through the live link.
 - **Math.** `$$…$$` shows as TeX source.
 
-Types runway does not draw yet (for example `rank`, `budget`, `top_k`, `list`,
-`file_upload`, `drawing` and `interview`) still get a full page with their question text,
-so wording and position can be reviewed. `runway types` lists the current set.
+Check `runway types` for the installed version. Newer versions draw `email`,
+`url` and `list` controls. For types with a note (such as `drawing`, `file_upload`
+or `interview`), review wording and position locally and test the control on
+the deployed preview.
 
 ## Quick reference
 

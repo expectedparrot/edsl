@@ -11,8 +11,10 @@ def load_sdk(module: str, service: str) -> ModuleType:
     try:
         return import_module(module)
     except ImportError as exc:
+        from ..utilities.optional_packages import install_command
+
         raise InferenceServiceDependencyError(
             f"The {service!r} provider operation requires {module!r}: {exc}. "
-            'Install provider SDKs with: pip install "edsl[inference]". '
+            f"Install provider SDKs with: {install_command('edsl[inference]')}\n"
             "Creating and submitting models to Expected Parrot does not require provider SDKs."
         ) from exc

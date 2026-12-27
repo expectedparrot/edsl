@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mesa models · EDSL simulation gallery</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5ef;color:#152e34;font:15px/1.5 system-ui,sans-serif}
+main{margin:auto;max-width:1290px;padding:32px 4vw}header,footer,.line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-top:4px solid #152e34;padding:18px 0 28px}
+h1,h2{font:normal 40px/1.1 Georgia,serif;letter-spacing:-1px;margin:7px 0}
+h2{font-size:31px;margin:10px 0 12px}p{margin:8px 0 14px}
+small,.tag,output{font:600 12px/1.4 ui-monospace,monospace;color:#426563;text-transform:uppercase;letter-spacing:.06em}
+section{display:grid;grid-template-columns:222px minmax(0,1fr);gap:28px}nav{display:flex;flex-direction:column;gap:4px}
+button,select{background:transparent;border:1px solid transparent;color:inherit;border-radius:6px;padding:10px;font:inherit;cursor:pointer}
+nav button{text-align:left;font-size:14px}nav span{margin-right:13px;font:12px ui-monospace,monospace;opacity:.75}
+button:hover{background:#e2eae3}button[aria-pressed=true],#play{background:#113f40;color:white}
+article{padding:24px;background:white;border:1px solid #d6dfd9;border-radius:14px}
+.visual{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(190px,1fr);gap:24px;align-items:start}
+canvas{display:block;width:100%;border-radius:6px}#board{aspect-ratio:1;background:#102e34}#plot{aspect-ratio:2.6}
+strong{display:block;font:normal 44px/1.2 Georgia,serif;margin:7px 0;color:#096766}
+label{display:block}input{accent-color:#0b736c;min-width:45px;flex:1;cursor:pointer}
+.controls{margin-top:18px;display:flex;align-items:center;gap:8px}.controls button{border-color:#cedbd5;padding:5px 11px}
+.legend div{display:flex;align-items:center;gap:9px;margin:6px 0;font-size:14px}
+i{display:inline-block;width:12px;height:12px;border:1px solid #132c3020;border-radius:2px}
+a{color:#176761}footer{font-size:13px;margin:25px 0;color:#526465}nav select{display:none}
+@media(max-width:960px){section{display:block}nav button{display:none}nav select{display:block;border-color:#c2d0c9;margin-bottom:14px}header{padding:10px 0}article{padding:16px}}
+@media(max-width:620px){.visual{display:block}h1{font-size:31px}h2{font-size:27px}main{padding:14px}#plot{max-width:280px}.legend{display:flex;flex-wrap:wrap;gap:10px}aside{padding-top:16px}output{font-size:11px}.controls button{padding:6px 8px}}
+</style>
+<main>
+<header><div><small>EDSL &nbsp; / &nbsp; Compiled simulations</small><h1>Mesa’s eleven core models</h1></div><div class="tag" id="meta"></div></header>
+<section>
+<nav><select aria-label="Model"></select></nav>
+<article>
+<div class="line"><span class="tag" id="category"></span><span><a id="plan">Plan</a> · <a id="rust">Rust</a> · <a id="data">Results</a></span></div>
+<h2 id="title"></h2>
+<div class="visual">
+<div>
+<canvas id="board" width="1000" height="1000" role="img"></canvas>
+<div class="controls"><button id="play">Play</button><button aria-label="Previous" id="prev">−</button><button aria-label="Next" id="next">+</button>
+<input type="range" id="slider" aria-label="Round" min="0" value="0"><output id="step"></output></div>
+</div>
+<aside>
+<small id="unit"></small><strong id="value"></strong>
+<canvas id="plot" width="640" height="246" role="img"></canvas>
+<p id="description"></p><div class="legend"></div>
+</aside></div>
+</article>
+</section>
+<footer><span>Saved Rust runs · Adjust the slider to inspect each observation.</span><span><a href="https://mesa.readthedocs.io/latest/examples.html">Mesa gallery</a> · <a href="../../examples/mesa_models/README.md">Rebuild guide</a></span></footer>
+</main>
+<script>
+const data=/*DATA*/;
+const $=id=>document.getElementById(id), c=$('board').getContext('2d'), plot=$('plot').getContext('2d');
+const teal='#55d5ba', gold='#ffbb64', red='#ff866d', pale='#e6eee7', ink='#102e34', grey='#30505a', blue='#99bafa';
+const values=Object.values, count=x=>values(x).length;
+const models=[
+ ['schelling','Schelling','Satisfied residents',r=>r.happy,'Residents decide together. Movers take turns choosing a vacancy and leave their old home free for the next mover.',[[teal,'Group A'],[gold,'Group B'],[grey,'Vacant']]],
+ ['conways_game_of_life','Game of Life','Live cells',r=>r.alive.reduce((x,y)=>x+y),'Every cell reads the previous board. Three living neighbors bring a cell to life. Two or three keep it alive.',[[teal,'Alive'],[grey,'Dead']]],
+ ['virus_on_network','Virus on a network','Infected computers',r=>r.state.filter(s=>s===1).length,'Infected computers expose their neighbors. Then all infected computers, including newly infected ones, can recover.',[[pale,'Susceptible'],[red,'Infected'],[teal,'Resistant']]],
+ ['boltzmann_wealth_model','Boltzmann wealth','Gini coefficient',r=>r.gini,'Each walker starts with one unit. On meeting another walker, a person with positive wealth gives one unit away. Bars show wealth in ascending order.',[[teal,'Wealth per person'],[gold,'Initial wealth']]],
+ ['boid_flockers','Boid flockers','Mean heading · radians',r=>r.average_heading,'Each bird steers toward nearby birds, matches headings and avoids close contact. The flock moves on a continuous wrapping surface.',[[teal,'Flight direction']]],
+ ['sugarscape_g1mt','Sugarscape','Trades this round',r=>r.volume,'Traders seek resources, eat, and trade only when both benefit. Each dot is a trader. Lines connect trading partners.',[[teal,'More sugar'],[gold,'More spice or equal'],[pale,'Trade']]],
+ ['pd_grid','Prisoner’s dilemma','Cooperators',r=>r.move.filter(x=>x==='C').length,'Players imitate the highest cumulative score in their neighborhood, including their own. This run uses shuffled sequential play.',[[teal,'Cooperate'],[red,'Defect']]],
+ ['epstein_civil_violence','Civil violence','Active citizens',r=>r.active,'Citizens weigh grievance against local arrest risk. Officers can arrest active citizens within their field of vision.',[[red,'Active'],[teal,'Quiet'],[gold,'Arrested'],[pale,'Police']]],
+ ['wolf_sheep','Wolf and sheep','Sheep',r=>r.sheep.length,'Sheep graze before wolves hunt. New animals wait for the next turn of their species. Grass regrows after a delay.',[[pale,'Sheep'],[red,'Wolf'],['#397867','Grass']]],
+ ['alliance_formation','Alliance formation','Alliances',r=>count(r.groups),'Groups can form new alliances at the next level. Links show membership. The horizontal axis orders agents by creation within each level.',[[teal,'Original agents'],[gold,'Alliances']]],
+ ['tram_model','Tram route','Speed · m/s',r=>r.speed,'The tram accelerates, coasts, brakes and dwells at each intermediate station. The upper chart shows speed over the full trip. The lower line shows progress along the route.',[[gold,'Tram'],[pale,'Station']]],
+];
+let model,rows,i,series,timer;
+const nav=document.querySelector('nav'), select=nav.querySelector('select');
+function line(x,y,u,v,col,w=3){c.beginPath();c.moveTo(x,y);c.lineTo(u,v);c.strokeStyle=col;c.lineWidth=w;c.stroke()}
+function dot(x,y,r,col){c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fillStyle=col;c.fill()}
+function tile(x,y,n,col){const s=1000/n;c.fillStyle=col;c.fillRect(x*s+1,1000-(y+1)*s+1,s-2,s-2)}
+function grid(a,n,colors){values(a).forEach((v,j)=>tile(Math.floor(j/n),j%n,n,colors[v]))}
+function label(s,x,y){c.font='34px system-ui';c.fillStyle=pale;c.fillText(s,x,y)}
+function board(r){
+ c.fillStyle=ink;c.fillRect(0,0,1000,1000);
+ switch(model[0]){
+ case 'schelling':grid(r.board,20,{'-1':grey,0:teal,1:gold});break;
+ case 'conways_game_of_life':grid(r.alive,50,[grey,teal]);break;
+ case 'pd_grid':grid(r.move,50,{C:teal,D:red});break;
+ case 'virus_on_network':{
+ const points=r.state.map((_,j)=>[500+380*Math.cos(j*2*Math.PI/r.state.length),500+380*Math.sin(j*2*Math.PI/r.state.length)]);
+ data.links.forEach((links,j)=>links.forEach(k=>line(...points[j],...points[k],grey,8)));
+ points.forEach((p,j)=>dot(...p,42,[pale,red,teal][r.state[j]]));break}
+ case 'boltzmann_wealth_model':{
+ const scale=840/Math.max(...rows.flatMap(d=>values(d.wealth)));
+ values(r.wealth).sort((a,b)=>a-b).forEach((v,j)=>{c.fillStyle=teal;c.fillRect(50+j*9,925-v*scale,7,v*scale)});
+ line(50,925-scale,950,925-scale,gold,4);line(50,925,950,925,grey,4);break}
+ case 'boid_flockers':
+ for(const a of values(r.flock)){
+ c.save();c.translate(10*a.x,1000-10*a.y);c.rotate(-Math.atan2(a.dy,a.dx));
+ c.fillStyle=teal;c.beginPath();c.moveTo(20,0);c.lineTo(-15,11);c.lineTo(-8,0);c.lineTo(-15,-11);c.closePath();c.fill();c.restore()}break;
+ case 'epstein_civil_violence':
+ for(const [id,pos] of Object.entries(r.position))tile(...pos.split(':').map(Number),40,({active:red,cop:pale,arrested:gold,quiet:teal})[r.status[id]]);
+ break;
+ case 'sugarscape_g1mt':{
+ const point=a=>[10+20*a.x,990-20*a.y];
+ for(const t of r.trades)line(...point(r.traders[t.a]),...point(r.traders[t.b]),pale,2);
+ for(const a of values(r.traders))dot(...point(a),8,a.sugar>a.spice?teal:gold);break}
+ case 'wolf_sheep':
+ for(const [k,t] of Object.entries(r.ready))if(t<=r.round)tile(...k.split(':').map(Number),20,'#397867');
+ for(const [id,a] of Object.entries(r.animals))dot(50*a.x,1000-50*a.y,12,r.sheep.includes(id)?pale:red);break;
+ case 'alliance_formation':{
+ const p={},level={};for(const a of values(r.agents))(level[a.level]??=[]).push(a);
+ for(const group of values(level))group.forEach((a,j)=>{p[a.id]=[50+900*(j+.5)/group.length,900-780*a.level/Math.max(1,count(level)-1)]});
+ for(const g of values(r.groups))for(const id of g.members)line(...p[g.id],...p[id],blue,3);
+ for(const a of values(r.agents))dot(...p[a.id],a.level?15:7,a.level?gold:teal);break}
+ case 'tram_model':{
+ label(r.time+' s    /    '+r.position.toFixed(1)+' m',60,110);
+ const x=j=>60+880*j/(rows.length-1);
+ for(let j=1;j<rows.length;j++)line(x(j-1),540-20*series[j-1],x(j),540-20*series[j],j<=i?teal:grey,4);
+ line(x(i),170,x(i),560,gold,3);dot(x(i),540-20*r.speed,10,gold);
+ line(60,760,940,760,pale,3);for(let j=0;j<20;j++)dot(60+880*j/19,760,9,pale);
+ dot(60+880*r.position/3800,760,23,gold);label('0 m',60,860);label('3,800 m',803,860);break}
+ }}
+function show(j){
+ i=Math.max(0,Math.min(rows.length-1,j));$('slider').value=i;$('step').textContent=i+' / '+(rows.length-1);
+ $('value').textContent=Number(series[i].toFixed(4)).toString();board(rows[i]);
+ const lo=Math.min(0,...series),hi=Math.max(.01,...series);
+ const x=k=>15+610*k/Math.max(1,rows.length-1),y=v=>222-198*(v-lo)/(hi-lo);
+ plot.clearRect(0,0,640,246);plot.beginPath();series.forEach((v,k)=>plot.lineTo(x(k),y(v)));
+ plot.lineWidth=5;plot.strokeStyle='#167a70';plot.stroke();
+ plot.beginPath();plot.arc(x(i),y(series[i]),11,0,2*Math.PI);plot.fillStyle='#be5526';plot.fill();
+}
+function stop(){clearInterval(timer);timer=null;$('play').textContent='Play'}
+function choose(j){
+ stop();model=models[j];rows=data[model[0]];series=rows.map(model[3]);select.value=j;
+ nav.querySelectorAll('button').forEach((b,k)=>b.setAttribute('aria-pressed',k===j));
+ $('title').textContent=model[1];$('description').textContent=model[4];$('unit').textContent=model[2];
+ $('meta').textContent='Rust · Seed '+rows[0].seed+' · '+(rows.length-1)+' rounds';
+ $('category').textContent=(j<5?'Basic':j<10?'Advanced':'Experimental')+' / '+model[0];
+ $('board').setAttribute('aria-label',model[1]);$('plot').setAttribute('aria-label',model[2]+' by round');
+ document.querySelector('.legend').innerHTML=model[5].map(([color,label])=>'<div><i style="background:'+color+'"></i>'+label+'</div>').join('');
+ $('plan').href=model[0]+'/plan.json';$('rust').href=model[0]+'/rust/src/plan.rs';$('data').href=model[0]+'/results.json';
+ $('slider').max=rows.length-1;show(0);
+}
+models.forEach((m,j)=>{const b=document.createElement('button');b.innerHTML='<span>'+String(j+1).padStart(2,'0')+'</span>'+m[1];b.onclick=()=>choose(j);nav.append(b);select.add(new Option(m[1],j))});
+select.onchange=()=>choose(+select.value);
+$('slider').oninput=e=>{stop();show(+e.target.value)};
+$('prev').onclick=()=>{stop();show(i-1)};$('next').onclick=()=>{stop();show(i+1)};
+$('play').onclick=()=>{if(timer)return stop();if(i===rows.length-1)show(0);$('play').textContent='Pause';timer=setInterval(()=>{show(i+1);if(i===rows.length-1)stop()},rows.length>100?48:450)};
+choose(0);
+</script>
+</html>

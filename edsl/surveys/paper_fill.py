@@ -144,7 +144,9 @@ def fill_pdf(source, answers, destination):
         from PyPDF2 import PdfReader, PdfWriter
         from reportlab.pdfgen.canvas import Canvas
     except ImportError as exc:
-        raise ImportError("Install edsl[paper] to fill PDFs.") from exc
+        from edsl.utilities.optional_packages import missing_package
+
+        raise missing_package("Filling PDFs", "edsl[paper]", exc) from exc
     if Path(source).resolve() == Path(destination).resolve():
         raise ValueError("Save filled sheets to a different path.")
     reader = PdfReader(io.BytesIO(Path(source).read_bytes()))

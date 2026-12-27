@@ -28,7 +28,7 @@ from edsl import login
 login()
 ```
 
-Follow the sign-in link in the cell output to log in to [Expected Parrot](https://www.expectedparrot.com). EDSL retrieves your API key, saves it in a local `.env` file, and makes it available to the current notebook session. You do not need to copy or paste the key.
+Follow the sign-in link in the cell output to log in to [Expected Parrot](https://www.expectedparrot.com). EDSL retrieves your API key, saves it for your user account so it works in every directory, and makes it available to the current notebook session. If the project's `.env` file already has a key, EDSL updates that file instead. You do not need to copy or paste the key.
 
 If a valid key is already configured, `login()` reports the signed-in user. These optional arguments let you sign in again or allow more time to finish:
 
