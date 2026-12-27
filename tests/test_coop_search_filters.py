@@ -139,3 +139,38 @@ def test_cli_preserves_server_search_validation_details(monkeypatch, command, de
     assert payload["error"]["message"] == f"Coop rejected the search parameters. {detail}"
     assert "ep search --help" in payload["error"]["suggestion"]
     send.assert_called_once()
+
+
+def test_session_search_includes_chats(monkeypatch):
+    coop = Coop(api_key="test-key", url="http://coop.test", interactive=False)
+    rows = [
+        {"uuid": "c", "object_type": "research_agent_session", "description": "Chat", "is_chat": True},
+        {"uuid": "s", "object_type": "research_agent_session", "description": "Saved", "is_chat": False},
+    ]
+    payload = {"objects": rows, "current_page": 1, "page_size": 2, "has_next": True, "includes_chats": True}
+    send = Mock(return_value=Mock(json=lambda: payload))
+    monkeypatch.setattr(coop, "_send_server_request", send)
+    monkeypatch.setattr(coop, "_resolve_server_response", Mock())
+    found = coop.list(object_type="research_agent_session", include_chats=True)
+    assert send.call_args.kwargs["params"]["include_chats"] is True
+    assert [(row["url"], row["is_chat"]) for row in found] == [
+        ("http://coop.test/research-agent/sessions/c", True),
+        ("http://coop.test/content/s", False),
+    ]
+    assert found.has_next is True
+
+
+@pytest.mark.parametrize("flags,expected", [
+    (["--sort-by", "stars"], {"sort_by": "stars"}),
+    (["--min-downloads", "2"], {"min_downloads": 2}),
+    (["--query", "tea", "--sort-by", "relevance"], {"search_query": "tea", "sort_by": "relevance"}),
+])
+def test_cli_searches_all_sessions_with_catalog_filters(monkeypatch, flags, expected):
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+
+    calls = []
+    monkeypatch.setattr(Coop, "list", lambda self, **kwargs: calls.append(kwargs) or [])
+    result = CliRunner().invoke(app, ["search", "--type", "research_agent_session", *flags])
+    assert result.exit_code == 0, result.output
+    assert calls[0].items() >= {"include_chats": True, **expected}.items()

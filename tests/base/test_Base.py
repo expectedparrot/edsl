@@ -35,6 +35,7 @@ class TestBaseModels:
             "Jobs",
             "Cache",
             "Collection",
+            "KnowledgeBase",
             "Notebook",
             "ModelList",
             "FileTree",

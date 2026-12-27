@@ -157,6 +157,23 @@ def test_inspect_command_for_collection_hit(client):
     assert inspected["sample"][0]["object_uuid"] == BOOK
 
 
+def test_short_skill_name_outranks_incidental_package_mentions(client):
+    client.has_api_key = False
+    hits = run("search", "survey")["data"]["results"]
+    assert hits[0]["name"] == "edsl-surveys"
+    assert hits[0]["next_command"] == "ep skills show edsl-surveys --reference SKILL.md"
+
+
+def test_skill_content_links_to_matching_reference(client):
+    client.has_api_key = False
+    hits = run("search", "appointment_booking", "--kind", "skill")["data"]["results"]
+    command = hits[0]["next_command"]
+    assert command == "ep skills show edsl-shared-state --reference references/cli.md"
+    result = CliRunner().invoke(app, command.split()[1:])
+    assert result.exit_code == 0
+    assert "appointment_booking" in result.stdout
+
+
 def test_example_collection_routes_to_matching_playbooks(client):
     from pathlib import Path
     from uuid import NAMESPACE_URL, uuid5
