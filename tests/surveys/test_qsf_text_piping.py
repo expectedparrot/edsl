@@ -768,7 +768,7 @@ def test_cli_piping_recipe_is_discoverable_and_rehearses_saved_prompts(tmp_path,
     command = receipt["answer_piping_guide"]
     hits = invoke("skills", "search", "pipe a write-in answer and list matching matrix rows", "--snippets")
     assert hits["results"][0]["snippet"]["show_command"] == command
-    recipe = invoke(*command.split()[1:])["files"][0]["content"]
+    recipe = invoke(*command.split()[1:], "--json")["files"][0]["content"]
     for lang, file in [("python", "build.py"), ("json", "visits.json")]:
         (tmp_path / file).write_text(recipe.split("```" + lang + "\n")[1].split("```")[0])
     runpy.run_path("build.py")

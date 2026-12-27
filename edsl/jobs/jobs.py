@@ -2092,6 +2092,13 @@ class Jobs(MarkdownPreviewMixin, Base):
         """Check if the jobs object has post-run methods."""
         return len(self._post_run_methods) > 0
 
+    def _notify_failed_answers(self, results) -> None:
+        """Say which answers failed, unless the caller passed print_exceptions=False."""
+        if self.run_config.parameters.print_exceptions:
+            from .run_notices import notify_failed_answers
+
+            notify_failed_answers(results)
+
     def _apply_post_run_methods(self, results) -> Any:
         """Apply all post-run methods to the results object.
 
@@ -2339,6 +2346,7 @@ class Jobs(MarkdownPreviewMixin, Base):
             self._logger.info(
                 "Job completed via remote execution, applying post-run methods"
             )
+            self._notify_failed_answers(potentially_completed_results)
             return self._apply_post_run_methods(potentially_completed_results)
 
         if reason and "insufficient funds" in reason:
@@ -2354,6 +2362,8 @@ class Jobs(MarkdownPreviewMixin, Base):
         finally:
             # Close cached async HTTP clients on success, failure, or cancellation.
             self._cleanup_async_clients()
+
+        self._notify_failed_answers(results)
 
         self._logger.info("Applying post-run methods to results")
         final_results = self._apply_post_run_methods(results)
@@ -2717,6 +2727,7 @@ class Jobs(MarkdownPreviewMixin, Base):
 
         # If remote execution completed, return those results immediately
         if potentially_completed_results is not None:
+            self._notify_failed_answers(potentially_completed_results)
             return self._apply_post_run_methods(potentially_completed_results)
 
         # If job was cancelled due to insufficient funds, mirror run() behavior
@@ -2724,7 +2735,9 @@ class Jobs(MarkdownPreviewMixin, Base):
             return None
 
         # Otherwise, proceed with local async execution
-        return await self._execute_with_remote_cache(run_job_async=True)
+        results = await self._execute_with_remote_cache(run_job_async=True)
+        self._notify_failed_answers(results)
+        return results
 
     def __repr__(self) -> str:
         """Return a string representation of the Jobs instance.

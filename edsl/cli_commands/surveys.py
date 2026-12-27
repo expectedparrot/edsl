@@ -2371,10 +2371,9 @@ def _question_summary(question) -> dict:
         data["not_applicable_label"] = question.not_applicable_label
     if question.question_type == "matrix" and question.item_content:
         data["item_content"] = question.item_content
-    if question.question_type in ("matrix", "checkbox_matrix") and question.column_labels:
-        data["column_labels"] = question.column_labels
-    if question.question_type == "matrix" and question.item_labels:
-        data["item_labels"] = question.item_labels
+    for attr in ("item_labels", "column_labels", "cell_labels"):
+        if getattr(question, attr, None):
+            data[attr] = getattr(question, attr)
     if getattr(question, "randomize_items", False):
         data.update(randomize_items=True, items_to_pin=question.items_to_pin)
         if getattr(question, "items_to_reverse", None):
@@ -2649,6 +2648,9 @@ def _wording_rows(survey, warnings):
         yield name, "", item.question_text
         for field in ("question_items", "question_options"):
             values = getattr(item, field, None)
+            shown = "item_labels" if field == "question_items" else "column_labels"
+            if isinstance(values, list) and getattr(item, shown, None):
+                continue  # Respondents see the labels below, not these keys.
             if isinstance(values, dict) and isinstance(values.get("from"), str):
                 warnings.append(f"{name}.{field} is dynamic. Its template and saved additions are included; runtime choices are unavailable.")
                 yield name, "", values["from"]
@@ -2680,6 +2682,13 @@ def _wording_rows(survey, warnings):
                 label = labels.get(code, labels.get(str(code)))
                 if label is not None:
                     yield name, code, label
+        for field in ("item_labels", "column_labels"):
+            for key, label in (getattr(item, field, None) or {}).items():
+                yield name, key, label
+        for row, cells in (getattr(item, "cell_labels", None) or {}).items():
+            for column, label in cells.items():
+                if label:
+                    yield name, f"{row}, {column}", label
 
 
 def _instruction_summary(survey) -> list[dict]:

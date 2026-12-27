@@ -32,7 +32,7 @@ def test_import_bipolar_endpoints_and_cli_output(tmp_path):
     item, = Survey.from_dict(report.survey.to_dict()).questions
     assert item.randomize_items
     assert item.question_options == ["1", "2", "3"]
-    assert sorted(item.cell_labels.values()) == [["Cool", "", "Warm"], ["Dark", "", "Light"], ["Low: wet", "", "High"]]
+    assert sorted(list(row.values()) for row in item.cell_labels.values()) == [["Cool", "", "Warm"], ["Dark", "", "Light"], ["Low: wet", "", "High"]]
     assert report.humanize_schema["questions"][item.question_name]["format"] == {"type": "bipolar"}
     validate_humanize_schema(report.survey, report.humanize_schema)
     assert item._validate_answer({"answer": {"Dark:Light": "2"}})["answer"] == {"Dark:Light": "2"}
@@ -53,7 +53,7 @@ def test_explicit_anchors_for_a_named_row():
                ColumnLabels=[{"Display": t, "IsLabelDefault": False} for t in ("Low", "High")])
     del raw["Randomization"]
     item, = import_qsf(data).survey.questions
-    assert item.cell_labels == {"Reliability:": ["Low", "", "High"]}
+    assert item.cell_labels == {"Reliability:": {"1": "Low", "2": "", "3": "High"}}
     assert item.item_labels == {"Reliability:": "Reliability"}
 
 
@@ -69,7 +69,7 @@ def test_ambiguous_endpoints_keep_review(label):
 @pytest.mark.parametrize("cells", [None, ["", "", "High"], ["Low", "Medium", "High"]])
 def test_custom_format_requires_endpoints_only(cells):
     item = QuestionMatrix("rating", "Choose.", ["one", "two"], ["1", "2", "3"],
-                          cell_labels={k: cells for k in ["one", "two"]} if cells else None)
+                          cell_labels={k: dict(zip(["1", "2", "3"], cells)) for k in ["one", "two"]} if cells else None)
     with pytest.raises(HumanizeSchemaValidationError, match="bipolar"):
         validate_humanize_schema(Survey([item]), {"questions": {"rating": {"format": {"type": "bipolar"}}}})
 
@@ -108,7 +108,7 @@ def test_missing_order_is_not_implied_by_consistency(mode):
     assert not any(d.feature == "Randomization" for d in result.diagnostics)
     assert result.survey[0].randomize_items == (mode == "All")
     assert not result.survey[0].items_to_reverse
-    assert result.survey[0].cell_labels["Dark:Light"] == ["Dark", "", "Light"]
+    assert list(result.survey[0].cell_labels["Dark:Light"].values()) == ["Dark", "", "Light"]
     assert raw["Randomization"]["Advanced"] is None
     raw["Randomization"].pop("ConsistentScaleReversal")
     with pytest.raises(ValueError):
@@ -131,8 +131,8 @@ def test_escaped_piped_endpoints_stay_literal_and_keep_immutable_row_keys():
     for value in ("A:B {{ 4+4 }}", "new", ""):
         rendered = grid.render({first.question_name: {"answer": value}})
         assert rendered.question_items == grid.question_items
-        assert rendered.cell_labels["row_2"] == [f"Prefer {value} to A", f"Prefer A to {value}"]
-        assert rendered.cell_labels["row_4"] == [f"Prefer {value} to B", f"Prefer B to {value}"]
+        assert list(rendered.cell_labels["row_2"].values()) == [f"Prefer {value} to A", f"Prefer A to {value}"]
+        assert list(rendered.cell_labels["row_4"].values()) == [f"Prefer {value} to B", f"Prefer B to {value}"]
     assert not any(d.feature == "PipedText" for d in result.diagnostics)
     raw["Choices"]["4"]["Display"] = raw["Choices"]["4"]["Display"].replace("QID1", "QID404")
     invalid = import_qsf(data)

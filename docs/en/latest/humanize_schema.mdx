@@ -265,11 +265,11 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
 </ParamField>
 
 <ParamField path="request_response" type="boolean" default={false}>
-  Set both `optional` and `request_response` to `True` to remind a respondent when
-  they try to leave a question unanswered. They may return to the question or continue
-  with the answer they have entered, including a blank. On a grouped page, Coopr
-  shows one reminder for all incomplete requested responses. A submitted zero counts
-  as an answer. For example, use `{"questions": {"rating": {"optional": True, "request_response": True}}}`.
+  Whether to ask the respondent before they leave an optional question unanswered. Requires `optional` to be `true`. For example: `{"questions": {"rating": {"optional": True, "request_response": True}}}`.
+
+  When the respondent clicks **Next**, a dialog lets them return to the question or continue without answering. It appears once per click, even if several questions on the page are unanswered. A partly completed answer, such as a matrix with rows left blank, counts as unanswered. An answer of zero does not.
+
+  **Supported question types:** the same as `optional`. It has no effect for `interview` and `rank`.
 </ParamField>
 
 <ParamField path="time_limit" type="dict" required={false}>
@@ -291,11 +291,13 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
 <ParamField path="format" type="dict" required={false}>
   Display format. Varies by question type:
 
-  - **MC-style** (`likert_five`, `linear_scale`, `multiple_choice`, `yes_no`): `"radio"` (list of radio buttons) or `"dropdown"` (single `<select>`). Default is `"radio"`. Use `{"type": "radio"}` or `{"type": "dropdown"}`.
+  - **MC-style** (`likert_five`, `multiple_choice`, `yes_no`): `"radio"` (list of radio buttons) or `"dropdown"` (single `<select>`). Default is `"radio"`. Use `{"type": "radio"}` or `{"type": "dropdown"}`.
   - **Multiple choice** (`multiple_choice`) also supports `{"type": "drill_down", "levels": ["Region", "Town"]}`. Each level is a menu on the same page. [See the linked dropdown example.](#show-linked-dropdowns-for-one-multiple-choice-answer)
-  - **Numerical** (`numerical`): `"input"` (number input field), `"numeric_row"` (one labeled input in a shared form) or `"slider"` (range slider). Default is `"input"`. Use `{"type": "input"}` or `{"type": "slider", "min": 0, "max": 100, "step": 1}`. For slider, `min` must be less than `max`, `step` must be positive and not exceed `(max - min)`.
+  - **Linear scale** (`linear_scale`): `"radio"`, `"dropdown"` or `"stars"` (a row of stars, filled up to the answer). Default is `"radio"`. Use `{"type": "stars"}` for a scale that counts up from 0 or 1 to at most 10. Any `option_labels` appear under their stars. A scale that includes 0 shows a 0 button before the first star. Stars can't be combined with a randomized scale direction.
+  - **Numerical** (`numerical`): `"input"` (number input field), `"slider"` (range slider), `"thermometer"` (fills up to the answer) or `"gauge"` (a half-circle dial with a needle). Default is `"input"`. Use `{"type": "input"}` or `{"type": "slider", "min": 0, "max": 100, "step": 1}`. The thermometer and gauge take the same `min`, `max` and `step` as the slider. `min` must be less than `max`, and `step` must be positive and not exceed `(max - min)`.
   - **Numerical range** (`numerical_range`): `"input"` (two number input fields) is the only format and the default. Use `{"type": "input"}`.
-  - **Matrix** (`matrix`): `"table"` (the whole grid at once) or `"carousel"` (one item at a time) or `"drag_drop"` (sort statements into options). Default is `"table"`.
+  - **Matrix** (`matrix`): `"table"` (the whole grid at once), `"carousel"` (one item at a time), `"drag_and_drop"` (items as cards to sort into a box for each option) or `"bipolar"` (each item a scale between two opposites). Default is `"table"`. Use `{"type": "table"}`, `{"type": "carousel"}`, `{"type": "drag_and_drop"}` or `{"type": "bipolar"}`.
+  - Imported matrix sorting tasks can also use `drag_drop` with `columns` and `stack`.
 
   `dropdown` questions always use their searchable option picker and do not support `format`. Other question types do not support `format`.
 
@@ -398,6 +400,39 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
       Every answer advances, corrections included — the same rule respondents will have met in Qualtrics. Set to `false` when respondents are expected to revise as they go, since under `true` a correction costs the way back as well.
     </ParamField>
   </Expandable>
+
+  <Expandable title="matrix drag and drop properties">
+    Respondents drag each card into a box, or select a card and then a box. Several cards can go in the same box, and a card can be moved again or sent back. Answers have the same form as a table's: `{"Price": "Good"}`. The order of cards within a box is not recorded.
+
+    Row and column labels are shown. A question with `cell_labels` can't use this format.
+
+    <ParamField path="one_by_one" type="boolean" default={false}>
+      **`drag_and_drop` only.** Show only the next card to place, instead of every unplaced card. Placed cards stay visible and can still be moved. This suits long lists.
+    </ParamField>
+
+    As many boxes are shown side by side as fit. To choose the number yourself, use [custom CSS](/en/latest/custom_css#matrix).
+  </Expandable>
+
+  <Expandable title="matrix bipolar scales">
+    Each row is a scale between two opposites, such as "Slow" and "Fast". Write them as the row's `cell_labels` for the first and last column:
+
+    ```python
+    QuestionMatrix(
+        question_name="service",
+        question_text="How was the service?",
+        question_items=["speed", "care"],
+        question_options=["1", "2", "3", "4", "5"],
+        cell_labels={
+            "speed": {"1": "Slow", "5": "Fast"},
+            "care": {"1": "Careless", "5": "Careful"},
+        },
+    )
+    ```
+
+    Answers have the same form as a table's: `{"speed": "4", "care": "2"}`. Row keys are not shown; use `item_labels` to give each row a heading. On a phone, the two ends sit above their scale.
+
+    Every row needs text at both ends and none in between. The columns can't be shuffled with `questions_to_randomize`, but the rows can be with `randomize_items`.
+  </Expandable>
 </ParamField>
 
 <ParamField path="preselect_from" type="list of question names" required={false}>
@@ -460,6 +495,28 @@ Each `questions[question_name]` value is a `HumanizeQuestionSchema` object.
   **Checkbox only** (`checkbox`, `checkbox_with_other`). Options that stand alone: checking one clears every other selection — including any other exclusive option, and for `checkbox_with_other` the respondent's "other" entries — and selecting anything else clears it. Use for options like `"None of the above"` or `"Prefer not to say"`.
 
   Each entry must be the exact text of an option in the question's `question_options` — matching is literal, so surrounding whitespace is not trimmed for you. Entries must be non-empty and unique. Because an exclusive option is an ordinary member of the option list, the submitted answer looks like any other selection. Defaults to an empty list, meaning no option is exclusive.
+</ParamField>
+
+<ParamField path="max_files" type="integer" default={10}>
+  **File upload only** (`file_upload`). The most files a respondent can upload, from 1 to 10.
+</ParamField>
+
+<ParamField path="max_file_size_bytes" type="integer" default={1073741824}>
+  **File upload only** (`file_upload`). The largest size allowed for each file, in bytes, up to 1 GB (`1073741824`). For example, `10485760` is 10 MB.
+</ParamField>
+
+<ParamField path="blocked_extensions" type="array" default={[]}>
+  **File upload only** (`file_upload`). File extensions respondents can't upload, in lowercase and without the dot, such as `["exe", "zip"]`. All other file types are accepted.
+
+  Only the filename is checked, not the file's contents, so a renamed file is accepted.
+</ParamField>
+
+<ParamField path="drawing_size" type="string" default="large">
+  **Drawing only** (`drawing`). The widest the plot can be: `"small"` (256 CSS pixels), `"medium"` (384) or `"large"` (576). The plot shrinks to fit narrower screens. The recorded coordinates don't change with size.
+</ParamField>
+
+<ParamField path="show_background_text" type="boolean" default={false}>
+  **Drawing only** (`drawing`). Shows "Draw here" on an empty plot. The hint disappears when the respondent starts drawing, comes back if they clear the drawing, and is never part of the answer. It isn't shown on a plot with `initial_lines`.
 </ParamField>
 
 <ParamField path="initial_distribution" type="dict" default={{"type": "uniform"}}>

@@ -1122,7 +1122,7 @@ def test_no_record_exit_reports_discard_and_guide(tmp_path):
     runner = CliRunner()
     reply = runner.invoke(app, body["data"]["discard_guide"].split()[1:])
     assert reply.exit_code == 0, reply.output
-    guide = json.loads(reply.output)["data"]["files"][0]["content"]
+    guide = reply.output
     code, = re.findall(r"```python\n(.*?)\n```", guide, re.S)
     with runner.isolated_filesystem(temp_dir=tmp_path):
         Path("visits.py").write_text(code)
@@ -1181,7 +1181,7 @@ def test_score_replacement_guide_builds_and_checks_both_routes(tmp_path, monkeyp
     assert update["condition_question"] == "qsf_branch_taken"
     shown = CliRunner().invoke(app, shlex.split(info["score_replacement_guide"])[1:])
     assert shown.exit_code == 0, shown.output
-    content = json.loads(shown.output)["data"]["files"][0]["content"]
+    content = shown.output
     build, check = re.findall(r"```python\n(.*?)\n```", content, re.S)
     exec(build, {})
     exec(check, {})

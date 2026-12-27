@@ -170,7 +170,7 @@ def test_cli_guides_rebuild_and_rehearse_completion_quota(tmp_path, monkeypatch)
         plan["question"],
         plan["exit_records"][0]["question"],
     }
-    recipe = invoke(*shown["quota_guide"].split()[1:])["files"][0]["content"]
+    recipe = invoke(*shown["quota_guide"].split()[1:], "--json")["files"][0]["content"]
     (tmp_path / "demo.py").write_text(recipe.split("```python\n")[1].split("```")[0])
     runpy.run_path("demo.py")
     (saved,) = invoke("surveys", "show", "stores.ep")["completion_quotas"]
@@ -429,7 +429,7 @@ def test_mixed_quota_cli_retains_check_types_and_rehearses_guide(tmp_path, monke
         "skills", "search", "combine automatic and branching quotas", "--snippets"
     )
     assert hits["results"][0]["snippet"]["show_command"] == command
-    content = invoke(*command.split()[1:])["files"][0]["content"]
+    content = invoke(*command.split()[1:], "--json")["files"][0]["content"]
     (tmp_path / "demo.py").write_text(content.split("```python\n")[1].split("```")[0])
     runpy.run_path("demo.py")
     counters = invoke("surveys", "show", "reviews.ep")["completion_quotas"]

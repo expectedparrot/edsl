@@ -6,7 +6,7 @@ between a discount and free delivery. Everyone can leave a comment.
 Use one allocator for the study. Screen before making a reservation, then
 read the saved assignment for each offer. To include everyone, remove the
 visit question and its skip rule. For [independent counts per store](stratified-randomizers.md),
-give each store its own allocator. For [equal odds without balancing counts](../../edsl-surveys/references/screened-draws.md),
+give each store its own allocator. For equal odds without balancing counts (`ep skills show edsl-surveys --reference references/screened-draws.md`),
 use a uniform draw.
 
 ## Build and save

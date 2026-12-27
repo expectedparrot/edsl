@@ -63,6 +63,6 @@ For a one-time browser notice, set plain text for the specific marker in
 A redirect takes precedence. Check that a refresh shows the generic notice,
 and verify that only the eligible route created a saved submission.
 
-For a quota screen, see [completion quotas](../../edsl-shared-state/references/completion-quotas.md).
+For a quota screen, see completion quotas (`ep skills show edsl-shared-state --reference references/completion-quotas.md`).
 Verify the count stays unchanged on the discarded path. Model interviews
 still return results for both paths. Use those results to check the routing.

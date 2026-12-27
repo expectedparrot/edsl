@@ -1494,7 +1494,7 @@ def convert_item(
                 question_options=choices,
                 item_labels=item_labels,
                 item_content=item_content,
-                cell_labels={row: cells[row] for row in opts} if cells else None,
+                cell_labels={row: dict(zip(choices, cells[row], strict=True)) for row in opts} if cells else None,
                 allow_partial=allow_partial,
                 randomize_items=shuffle_rows,
                 items_to_reverse=flip_keys,

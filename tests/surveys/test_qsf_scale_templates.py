@@ -188,7 +188,7 @@ def test_deleted_profile_requires_explicit_bijection(tmp_path):
             restore_profile_columns(template, binding)
     matrix, = restore_profile_columns(template, {"7": "1", "2": "2"}).survey.questions
     assert matrix.question_options == ["[2]", "[7]"]
-    assert matrix.cell_labels["Eight"] == ["High 8", "Low 8"]
+    assert list(matrix.cell_labels["Eight"].values()) == ["High 8", "Low 8"]
     assert template == original and not report.archived_questions.survey.questions
     del data["SurveyElements"][1]["Payload"]["Answers"]["2"]["1"]
     assert not import_qsf(data, include_archived_questions=True).archived_questions.scale_templates

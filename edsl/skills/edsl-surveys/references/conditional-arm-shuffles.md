@@ -30,7 +30,7 @@ Check that `data.block_order_parents.pages` names `arms` as its parent
 order and `travel` as its parent block. The screener and final comment
 stay outside both orders. Each arm has probability one half regardless
 of the screener answer. For balanced counts across respondents, use the
-[shared allocator](../../edsl-shared-state/references/balanced-section-shuffles.md)
+shared allocator (`ep skills show edsl-shared-state --reference references/balanced-section-shuffles.md`)
 for assignment and keep the page skip rule.
 
 ## Rehearse both arms

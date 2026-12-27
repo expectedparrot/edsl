@@ -28,8 +28,9 @@ records neither counter.
 from edsl import Agent, Model, QuestionCompute, QuestionFreeText, QuestionMultipleChoice, Survey
 from edsl.sharedstate import SharedState, SharedStateMap, completion_quota, current
 
-state = SharedStateMap(SharedState(total=completion_quota(2), east=completion_quota(1)))
-wave = state.by("shopper-study")
+scope = "shopper-study"
+total = SharedStateMap(SharedState(total=completion_quota(2))).by(scope).total
+east = SharedStateMap(SharedState(east=completion_quota(1))).by(scope).east
 
 def observe(name, counter):
     return [counter.read(), QuestionCompute(
@@ -45,12 +46,12 @@ def record(name, counter):
 survey = Survey([
     QuestionMultipleChoice(question_name="store", question_text="Which store?",
                            question_options=["East", "West"]),
-    *observe("total", wave.total),
-    *observe("east", wave.east),
+    *observe("total", total),
+    *observe("east", east),
     QuestionFreeText(question_name="detail", question_text="What stood out at East?"),
     QuestionFreeText(question_name="review", question_text="How was your visit?"),
-    *record("east", wave.east),
-    *record("total", wave.total),
+    *record("east", east),
+    *record("total", total),
 ])
 survey.add_stop_rule("total_status", "{{ total_status.answer }} == 'met'")
 survey.add_skip_rule("detail", "{{ store.answer }} != 'East' or {{ east_status.answer }} == 'met'")

@@ -21,6 +21,7 @@ from pydantic import (
 from jinja2 import Template
 
 from . import markdown_layout as md
+from .matrix_labels import MatrixLabelsMixin, check_cell_labels
 from .question_base import QuestionBase
 from .descriptors import (
     QuestionOptionsDescriptor,
@@ -872,7 +873,7 @@ class MatrixResponseValidator(ResponseValidatorABC):
         return response
 
 
-class QuestionMatrix(QuestionBase):
+class QuestionMatrix(MatrixLabelsMixin, QuestionBase):
     """
     A ratings grid with one choice per row. Rows may come from a prior checkbox answer.
 
@@ -917,7 +918,7 @@ class QuestionMatrix(QuestionBase):
         randomize_items: bool = False,
         items_to_pin: Optional[List[str]] = None,
         allow_partial: bool = False,
-        cell_labels: Optional[Dict[str, List[str]]] = None,
+        cell_labels: Optional[Dict[str, Dict[str, str]]] = None,
         item_labels: Optional[Dict[str, str]] = None,
         items_to_reverse: Optional[List[str]] = None,
         consistent_item_reversal: bool = False,
@@ -954,7 +955,7 @@ class QuestionMatrix(QuestionBase):
                 of potential keys for templated question_options. Headings can repeat.
             item_labels: Display text by stable row key. With templated question_items,
                 supply labels for all possible keys. Only visible labels are served.
-            cell_labels: Text for each cell, keyed by row with a list in column order.
+            cell_labels: Text for each cell, keyed first by row and then by column.
             allow_partial: Allow unanswered rows, subject to column requirements.
             unique_columns: Limit each column to one selected row, as in a rank grid.
             require_all_columns: Fill every unique column, leaving other rows blank.
@@ -1014,15 +1015,6 @@ class QuestionMatrix(QuestionBase):
                     "and enough distinct rows for every column"
                 )
             self._require_all_columns = True
-        if column_labels is not None:
-            if (not isinstance(column_labels, dict) or not column_labels or option_labels
-                    or any(not isinstance(k, str) or not k or not isinstance(v, str) or not v.strip()
-                           for k, v in column_labels.items())
-                    or (isinstance(question_options, list) and set(question_options) != set(column_labels))):
-                raise QuestionCreationValidationError(
-                    "column_labels must supply one heading per text key without option_labels."
-                )
-            self._column_labels = dict(column_labels)
         self.option_labels = option_labels or {}
         if item_content is not None:
             from .option_content import _checked_option_content
@@ -1037,36 +1029,11 @@ class QuestionMatrix(QuestionBase):
                     "item_content needs one entry per static matrix row and cannot accompany item_labels"
                 )
             self._item_content = _checked_option_content(question_items, item_content, allow_numbers=False)
-        if item_labels is not None:
-            if (
-                not isinstance(item_labels, dict)
-                or not isinstance(question_items, (list, str))
-                or not item_labels
-                or not all(isinstance(key, str) and "{{" not in key and "{%" not in key
-                           for key in item_labels)
-                or (isinstance(question_items, list) and set(item_labels) != set(question_items))
-                or not all(isinstance(label, str) for label in item_labels.values())
-            ):
-                raise QuestionCreationValidationError(
-                    "item_labels must supply one string per matrix row key"
-                )
-            self._item_labels = dict(item_labels)
+        self._set_axis_labels(item_labels, column_labels, option_labels)
         if cell_labels is not None:
-            if (
-                not isinstance(cell_labels, dict)
-                or not isinstance(question_items, list)
-                or not isinstance(question_options, list)
-                or set(cell_labels) != set(question_items)
-                or any(
-                    not isinstance(row, list) or len(row) != len(question_options)
-                    or not all(isinstance(text, str) for text in row)
-                    for row in cell_labels.values()
-                )
-            ):
-                raise QuestionCreationValidationError(
-                    "cell_labels must supply one string per column for every matrix row"
-                )
-            self._cell_labels = cell_labels
+            self._cell_labels = check_cell_labels(
+                cell_labels, question_items, question_options
+            )
 
         self.include_comment = include_comment
         self.answering_instructions = answering_instructions
@@ -1122,21 +1089,6 @@ class QuestionMatrix(QuestionBase):
         return super()._all_text() + "".join(
             "{{ scenario." + field + " }}" for field in self.option_image_fields()
         )
-
-    @property
-    def column_labels(self) -> Optional[Dict[str, str]]:
-        """Heading text for each stored column key."""
-        return getattr(self, "_column_labels", None)
-
-    @property
-    def item_labels(self) -> Optional[Dict[str, str]]:
-        """Text shown for each key in question_items, independent of row order."""
-        return getattr(self, "_item_labels", None)
-
-    @property
-    def cell_labels(self) -> Optional[Dict[str, List[str]]]:
-        """Cell text follows the item identity when rows are shuffled."""
-        return getattr(self, "_cell_labels", None)
 
     @property
     def neutral_option(self):
@@ -1246,7 +1198,7 @@ class QuestionMatrix(QuestionBase):
                 <th></th>
                 {% for option in question_options %}
                 <th>
-                    {{ (column_labels[option] if column_labels else option) | e }}
+                    {% if column_labels %}{{ column_labels[option] | e }}{% else %}{{ option }}{% endif %}
                     {% if option in option_labels %}
                     <br>
                     <small>{{ option_labels[option] }}</small>
@@ -1256,12 +1208,10 @@ class QuestionMatrix(QuestionBase):
             </tr>
             {% for item in question_items %}
             <tr>
-                <td>{{ (item_labels[item] if item_labels else item) | e }}</td>
+                <td>{% if item_labels %}{{ item_labels[item] | e }}{% else %}{{ item }}{% endif %}</td>
                 {% for option in question_options %}
                 <td>
-                    {% if cell_labels %}
-                    <span style="white-space:pre-line">{{ cell_labels[item][loop.index0] | e }}</span>
-                    {% endif %}
+                    {% if cell_labels %}{{ cell_labels[item][option] | e }}{% endif %}
                     <input type="radio" 
                            name="{{ question_name }}_{{ item }}" 
                            value="{{ option }}"
@@ -1278,9 +1228,9 @@ class QuestionMatrix(QuestionBase):
             question_items=self.question_items,
             question_options=self.question_options,
             option_labels=self.option_labels,
+            item_labels=self.item_labels,
             column_labels=self.column_labels,
             cell_labels=self.cell_labels,
-            item_labels=self.item_labels,
         )
 
     @classmethod

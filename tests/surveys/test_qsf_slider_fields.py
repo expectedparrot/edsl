@@ -538,5 +538,5 @@ def test_rounded_slider_cli_links_to_reproducible_guide(tmp_path):
     assert list(response["data"]["slider_ticks"].values()) == [[1, 2, 3, 4, 4, 5, 6, 7]]
     guide = CliRunner().invoke(app, shlex.split(response["data"]["slider_tick_guide"])[1:])
     assert guide.exit_code == 0, guide.output
-    text = json.loads(guide.output)["data"]["files"][0]["content"]
+    text = guide.output
     exec(text.split("```python")[1].split("```")[0], {})

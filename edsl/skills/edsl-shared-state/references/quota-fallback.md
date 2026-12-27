@@ -19,18 +19,20 @@ from edsl.sharedstate.balanced_allocation import allocation_answer_template
 from edsl.sharedstate.completion_quota import quota_answer_template
 
 clinics = ["east", "west"]
-state = SharedStateMap(SharedState(
-    initial=balanced_allocator(clinics),
-    east=completion_quota(1), west=completion_quota(100),
-)).by("clinic-routing")
+scope = "clinic-routing"
+initial = SharedStateMap(SharedState(initial=balanced_allocator(clinics))).by(scope).initial
+quotas = {}
+for name, limit in {"east": 1, "west": 100}.items():
+    counter = SharedStateMap(SharedState(**{name: completion_quota(limit)}))
+    quotas[name] = getattr(counter.by(scope), name)
 person = current.agent.respondent_id
 steps = [
     QuestionMultipleChoice(question_name="visited", question_text="Did you visit both clinics?",
                            question_options=["Yes", "No"]),
-    state.initial.allocate(respondent_id=person), state.initial.read(),
+    initial.allocate(respondent_id=person), initial.read(),
     QuestionCompute(question_name="assigned", result_type="text",
                     question_text=allocation_answer_template("initial", 1)),
-    state.east.read(),
+    quotas["east"].read(),
     QuestionCompute(question_name="capacity", result_type="text",
                     question_text=quota_answer_template("east", record=False)),
     QuestionCompute(question_name="destination", result_type="text",
@@ -38,7 +40,7 @@ steps = [
     QuestionFreeText(question_name="review", question_text="Review the {{ destination.answer }} clinic."),
 ]
 for name in clinics:
-    clinic = getattr(state, name)
+    clinic = quotas[name]
     steps.extend([
         clinic.record(respondent_id=person), clinic.read(),
         QuestionCompute(question_name="count_" + name, result_type="text",

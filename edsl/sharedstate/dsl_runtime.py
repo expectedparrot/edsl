@@ -18,6 +18,7 @@ from .portable import (
     validate_options as validate_portable_options,
 )
 from .resources import (
+    Budget,
     ExecutionLimits,
     BoundedCollection,
     bounded_operation,
@@ -50,6 +51,29 @@ class CommandResult:
 Algorithm = Callable[[dict[str, Any], dict[str, Any], dict[str, Any]], None]
 
 
+def _sort_scalar(value: Any) -> tuple[str, Any]:
+    if isinstance(value, bool) or value is None:
+        raise DSLValidationError("sort_items keys must be numbers or text")
+    if isinstance(value, (int, float)):
+        if isinstance(value, float) and not math.isfinite(value):
+            raise DSLValidationError("sort_items keys must be finite numbers")
+        return "number", value
+    if isinstance(value, str):
+        return "text", value
+    raise DSLValidationError("sort_items keys must be numbers or text")
+
+
+def _sort_key(value: Any) -> tuple[Any, Any]:
+    """Return (comparable key, shape) for a sort_items key value."""
+    if isinstance(value, (list, tuple)):
+        if not value:
+            raise DSLValidationError("sort_items key lists must be nonempty")
+        pairs = [_sort_scalar(item) for item in value]
+        return tuple(v for _, v in pairs), tuple(kind for kind, _ in pairs)
+    kind, scalar = _sort_scalar(value)
+    return scalar, kind
+
+
 class Runtime:
     def __init__(
         self,
@@ -69,6 +93,39 @@ class Runtime:
         self.limits = limits or ExecutionLimits()
         self.algorithms: dict[tuple[str, int], Algorithm] = {}
         self.validators: dict[tuple[str, int], Callable] = {}
+        # Only private simulation snapshots enter this table. Retaining the
+        # object prevents id reuse for the lifetime of the run.
+        self._prepared: dict[int, tuple[Machine, int]] = {}
+        self._references = {}
+
+    def _prepare_simulation(self, spec: Machine) -> tuple[Machine, dict | None]:
+        """Check one private definition on a fresh, run-local interpreter.
+
+        A frozen Machine still contains mutable dictionaries. Never cache a
+        caller's object. Algorithms can access constants and have their own
+        validators, so retain the ordinary operation checks for those machines.
+        """
+        if spec.algorithms or _active_budget.get() is not None:
+            return spec, None
+        nodes, _ = Budget(self.limits).tree(spec, ast=True)
+        snapshot = deepcopy(spec)
+        initial = self.initial_state(snapshot)
+        self._prepared[id(snapshot)] = (snapshot, nodes)
+        return snapshot, initial
+
+    def session(self, spec: Machine, *, state=None):
+        """Use this interpreter's limits, capabilities and registered callbacks."""
+        from .session import PythonSession
+
+        return PythonSession(self, spec, state)
+
+    def execute_many(self, spec, state, commands, *, events=True):
+        """Return a final state and optional events without changing the input."""
+        from .session import BatchResult
+
+        with self.session(spec, state=state) as session:
+            results = session.execute_many(commands, events=events)
+            return BatchResult(session.snapshot(), results)
 
     def register(
         self,
@@ -86,6 +143,8 @@ class Runtime:
             validate_constants is not None and not callable(validate_constants)
         ):
             raise ValueError("algorithm implementation and validator must be callable")
+        self._prepared.clear()
+        self._references.clear()
         self.algorithms[(name, version)] = implementation
         if validate_constants is not None:
             self.validators[(name, version)] = validate_constants
@@ -101,6 +160,12 @@ class Runtime:
 
     def validate_capabilities(self, spec: Machine) -> None:
         """Reject unsupported requirements before execution or extension validation."""
+        cached = self._prepared.get(id(spec))
+        if cached is not None and (budget := _active_budget.get()) is not None:
+            # requirements() charges one AST walk in addition to the argument
+            # check in bounded_operation. Preserve both per-operation quotas.
+            budget.replay(cached[1])
+            return
         spec.check_capabilities(self.capability_manifest())
         for capability in spec.algorithms:
             name, version = capability.rsplit("@", 1)
@@ -313,8 +378,19 @@ class Runtime:
             return self._evaluate_standalone(value, context)
         budget.charge()
         result = self._evaluate(value, context)
-        budget.tree(result)
+        budget.evaluated(result)
         return result
+
+    def _operands(self, value, context):
+        arguments = BoundedCollection()
+        for item in value.args:
+            arguments.append(self.evaluate(item, context))
+        if not value.kwargs:
+            return arguments.value, {}
+        options = BoundedCollection(mapping=True)
+        for key, item in value.kwargs.items():
+            options.put(key, self.evaluate(item, context))
+        return arguments.value, options.value
 
     def _evaluate(self, value: Any, context: dict[str, Any]) -> Any:
         if not isinstance(value, Expr):
@@ -337,6 +413,36 @@ class Runtime:
                     raise ValueError(
                         f"{value.op} requires {PORTABLE_ARITIES[value.op]} operands"
                     )
+            except ValueError as exc:
+                raise DSLValidationError(str(exc)) from exc
+
+        if value.op == "indexed_get":
+            # The table is an existing binding. Charge the lookup and the selected
+            # result, without walking every unrelated entry once per neighbor.
+            table, key, default = value.args
+            if (
+                not isinstance(table, Expr)
+                or table.op != "ref"
+                or set(table.kwargs) != {"namespace", "name"}
+                or table.kwargs["namespace"]
+                not in ("local", "state", "input", "constant")
+            ):
+                raise DSLValidationError("indexed_get requires a direct map reference")
+            source = self._evaluate(table, context)
+            name = self.evaluate(key, context)
+            fallback = self.evaluate(default, context)
+            if not isinstance(source, dict) or not isinstance(name, str):
+                raise DSLValidationError("indexed_get requires a map and text key")
+            return source.get(name, fallback)
+        if value.op == "neural_network":
+            from .neural import forward
+            from .resources import ResourceLimitError
+
+            features = [self.evaluate(item, context) for item in value.args]
+            try:
+                return forward(value.kwargs, features, _active_budget.get())
+            except ResourceLimitError:
+                raise
             except ValueError as exc:
                 raise DSLValidationError(str(exc)) from exc
 
@@ -418,6 +524,39 @@ class Runtime:
                 )
             return result.value
 
+        if value.op == "sort_items":
+            collection = self.evaluate(value.args[0], context)
+            if not isinstance(collection, (list, tuple)):
+                raise DSLValidationError("sort_items requires a sequence")
+            keys = BoundedCollection()
+            signature = None
+            for position, item in enumerate(collection):
+                nested = context | {
+                    "local": context.get("local", {}) | {value.kwargs["item"]: item}
+                }
+                key, shape = _sort_key(self.evaluate(value.kwargs["key"], nested))
+                if signature is None:
+                    signature = shape
+                elif shape != signature:
+                    raise DSLValidationError(
+                        "sort_items keys must all have the same shape; "
+                        f"item {position} has {shape}, earlier items have {signature}"
+                    )
+                keys.append(key)
+            size = len(collection)
+            width = len(signature) if isinstance(signature, tuple) else 1
+            keys.budget.charge(size * max(1, size.bit_length()) * width)
+            # sorted() is stable in both directions, as the semantics require.
+            ordered = sorted(
+                zip(keys.value, collection),
+                key=lambda pair: pair[0],
+                reverse=bool(value.kwargs.get("descending", False)),
+            )
+            result = BoundedCollection()
+            for _, item in ordered:
+                result.append(item)
+            return result.value
+
         if value.op in {"filter_items", "map_sequence"}:
             collection = self.evaluate(value.args[0], context)
             result = BoundedCollection()
@@ -447,23 +586,45 @@ class Runtime:
                 or self.evaluate(value.args[1], context)
             )
 
-        arguments = BoundedCollection()
-        for item in value.args:
-            arguments.append(self.evaluate(item, context))
-        options = BoundedCollection(mapping=True)
-        for key, item in value.kwargs.items():
-            options.put(key, self.evaluate(item, context))
-        args, kwargs = arguments.value, options.value
-        op = value.op
-        if op == "ref":
-            namespace = value.kwargs["namespace"]
-            name = value.kwargs["name"]
+        if value.op == "ref":
+            budget = _active_budget.get()
+            cached = (
+                self._references.get(id(value))
+                if budget.read_sizes is not None
+                else None
+            )
+            if cached is None:
+                before = budget.steps
+                self._operands(value, context)
+                namespace = value.kwargs["namespace"]
+                parts = value.kwargs["name"].split(".")
+                # Only the cost of literal options is constant. Always read
+                # from the live context, including inside folds and maps.
+                if (
+                    budget.read_sizes is not None
+                    and not value.args
+                    and all(
+                        x is None or type(x) in (str, bool, int, float)
+                        for x in value.kwargs.values()
+                    )
+                ):
+                    self._references[id(value)] = (
+                        value,
+                        namespace,
+                        parts,
+                        budget.steps - before,
+                    )
+            else:
+                _, namespace, parts, steps = cached
+                budget.replay(steps)
             result: Any = context[namespace]
-            for part in name.split("."):
+            for part in parts:
                 if namespace == "current" and part not in result:
                     return self.evaluate(value.kwargs.get("default"), context)
                 result = result[part]
             return result
+        args, kwargs = self._operands(value, context)
+        op = value.op
         if op in PORTABLE_ARITIES:
             from .resources import ResourceLimitError
 
@@ -584,6 +745,12 @@ class Runtime:
             return [*args[0], args[1]]
         if op == "remove_value":
             return [item for item in args[0] if item != args[1]]
+        if op == "without_key":
+            if not isinstance(args[0], dict) or not isinstance(args[1], str):
+                raise DSLValidationError("without_key requires a map and text key")
+            result = args[0].copy()
+            result.pop(args[1], None)
+            return result
         if op == "put_value":
             return dict(args[0]) | {args[1]: args[2]}
         if op == "strip":
@@ -822,8 +989,10 @@ class Runtime:
             }
 
         evaluated = self.evaluate(effect.args, context)
+        # An expression can return a collection borrowed from the snapshot,
+        # inputs or constants. Later writes must only mutate the working copy.
         if effect.op == "set":
-            working[effect.target] = evaluated[0]
+            working[effect.target] = deepcopy(evaluated[0])
             return {"effect": "set", "target": effect.target, "status": "applied"}
         if effect.op == "set_once":
             if working[effect.target] is not None:
@@ -832,7 +1001,7 @@ class Runtime:
                     "target": effect.target,
                     "status": "unchanged",
                 }
-            working[effect.target] = evaluated[0]
+            working[effect.target] = deepcopy(evaluated[0])
             return {"effect": "set_once", "target": effect.target, "status": "applied"}
         if effect.op == "put":
             key, item = evaluated
@@ -857,6 +1026,30 @@ class Runtime:
         context = {"constant": constants, "state": {}, "input": inputs, "current": {}}
         for name, type_expr in command.inputs.items():
             self._validate_type(name, inputs[name], type_expr, context)
+
+    @bounded_operation
+    def _validate_initial_fields(self, spec: Machine, initial: dict[str, Any]) -> None:
+        # Check the input trees once for the whole operation. Starting a new
+        # standalone evaluation for each nested constraint would repeatedly
+        # walk all the records in the same state and constants.
+        from .capabilities import check_capabilities
+        from .exceptions import MachineValidationError
+
+        context = {
+            "constant": spec.constants,
+            "state": initial,
+            "input": {},
+            "current": {},
+        }
+        manifest = self.capability_manifest()
+        for name, definition in spec.fields.items():
+            try:
+                check_capabilities(definition.type, manifest)
+                self._validate_type(name, initial[name], definition.type, context)
+            except (ValueError, TypeError, KeyError) as exc:
+                raise MachineValidationError(
+                    spec.name, f"$.fields[{name!r}].initial", str(exc)
+                ) from exc
 
     def _validate_type(
         self, name: str, value: Any, type_expr: Expr, context: dict[str, Any]

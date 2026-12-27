@@ -170,14 +170,21 @@ def matrix(question, instruction, marker="○"):
     """Render the response grid, leaving piped axes unresolved."""
     rows = question.question_items
     choices = question.question_options
-    labels = getattr(question, "column_labels", None) or question.option_labels
+    labels = question.option_labels
     with_text = getattr(question, "items_with_text", ())
+    row_labels = getattr(question, "item_labels", None) or {}
+    column_labels = getattr(question, "column_labels", None) or {}
+    cell_labels = getattr(question, "cell_labels", None) or {}
     if not isinstance(rows, list) or not isinstance(choices, list):
         parts = [
             instruction,
             f"**Rows** — {option_list(rows)}",
             f"**Options** — {option_list(choices, labels)}",
         ]
+        for name, shown in (("Row labels", row_labels), ("Option labels", column_labels)):
+            if shown:
+                pairs = "; ".join(f"{text(k)}: {text(v)}" for k, v in shown.items())
+                parts.append(f"**{name}** — {pairs}")
         if with_text:
             parts.append(f"**Text response** — {option_list(with_text)}")
         return with_piped_labels("\n\n".join(parts), question)
@@ -185,17 +192,22 @@ def matrix(question, instruction, marker="○"):
     # Keep a cell on one line and give even one-character headings a Markdown delimiter.
     headers = [
         "Item",
-        *(" ".join(option_text(v, labels).splitlines()).ljust(3) for v in choices),
+        *(
+            " ".join(
+                option_text(column_labels.get(v, v), labels).splitlines()
+            ).ljust(3)
+            for v in choices
+        ),
     ]
     if with_text:
         headers.append("Additional text")
     cells = []
     for row in rows:
         response_cells = [marker] * len(choices)
-        if getattr(question, "cell_labels", None):
+        if cell_labels:
             response_cells = [
-                marker + " " + " ".join(value.splitlines()).replace("|", r"\|")
-                for value in question.cell_labels[row]
+                " ".join([marker, *text(cell_labels[row][choice]).splitlines()])
+                for choice in choices
             ]
         if getattr(question, "cell_content", None):
             response_cells = [
@@ -206,7 +218,7 @@ def matrix(question, instruction, marker="○"):
                 )
                 for choice in choices
             ]
-        label = question.item_labels[row] if getattr(question, "item_labels", None) else row
+        label = row_labels.get(row, row)
         if getattr(question, "item_content", None):
             label = "".join(
                 part if isinstance(part, str) else part.get("alt") or part["field"]

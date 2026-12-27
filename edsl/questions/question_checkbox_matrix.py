@@ -17,6 +17,7 @@ from .descriptors import (
 )
 from .exceptions import QuestionCreationValidationError
 from . import markdown_layout as md
+from .matrix_labels import MatrixLabelsMixin
 from .question_base import QuestionBase
 from .option_content import OptionContentMixin, _checked_option_content
 from .response_validator_abc import ResponseValidatorABC
@@ -165,11 +166,13 @@ def resolve_column_bank(data):
         data["max_selections"] = min(data["max_selections"], len(keys))
 
 
-class QuestionCheckboxMatrix(OptionContentMixin, QuestionBase):
+class QuestionCheckboxMatrix(OptionContentMixin, MatrixLabelsMixin, QuestionBase):
     """A checkbox grid with fixed row labels and multiple selections per row.
 
-    Answers are dictionaries mapping each row label to a list of selected option
-    values, for example ``{"Monday": ["Exercise", "Cooking"]}``.
+    Answers are dictionaries mapping each row to a list of selected option values,
+    for example ``{"Monday": ["Exercise", "Cooking"]}``. ``item_labels`` and
+    ``column_labels`` show other text for those rows and options. Columns with
+    labels can be piped: label every key that could be shown.
     """
 
     question_type = "checkbox_matrix"
@@ -209,7 +212,7 @@ class QuestionCheckboxMatrix(OptionContentMixin, QuestionBase):
         question_name: str,
         question_text: str,
         question_items: List[str],
-        question_options: Union[List[Union[int, str, float]], str],
+        question_options: Union[List[Union[int, str, float]], str, dict],
         option_labels: Optional[Dict[Union[int, str, float], str]] = None,
         min_selections: Optional[int] = None,
         max_selections: Optional[int] = None,
@@ -228,18 +231,17 @@ class QuestionCheckboxMatrix(OptionContentMixin, QuestionBase):
     ):
         self.question_name = question_name
         self.question_text = question_text
-        if column_labels is not None:
-            if (
-                not isinstance(column_labels, dict) or not column_labels or option_labels
-                or any(not isinstance(k, str) or not k or not isinstance(v, str)
-                       for k, v in column_labels.items())
-                or (isinstance(question_options, list) and set(question_options) != set(column_labels))
-            ):
-                raise QuestionCreationValidationError(
-                    "column_labels must supply one string per text key without option_labels."
-                )
-            self._column_labels = dict(column_labels)
-        bank = list(column_labels) if column_labels else question_options
+        self.question_items = question_items
+        self.question_options = question_options
+        self.option_labels = option_labels or {}
+        # Profile grids label each cell individually and can omit all headings.
+        self._set_axis_labels(
+            item_labels, column_labels, option_labels,
+            allow_blank_columns=cell_content is not None and isinstance(column_labels, dict)
+            and all(label == "" for label in column_labels.values()),
+        )
+        # Piped columns are limited by the labeled keys until they are resolved.
+        bank = list(self.column_labels) if self.column_labels else question_options
         self.min_selections = 0 if min_selections is None else min_selections
         self.max_selections = (
             len(bank) if max_selections is None else max_selections
@@ -253,13 +255,6 @@ class QuestionCheckboxMatrix(OptionContentMixin, QuestionBase):
             raise QuestionCreationValidationError(
                 "max_selections cannot exceed the number of question_options."
             )
-        self.question_items = question_items
-        self.question_options = question_options
-        if item_labels is not None:
-            if (not isinstance(item_labels, dict) or item_labels.keys() != set(question_items)
-                    or not all(isinstance(label, str) for label in item_labels.values())):
-                raise QuestionCreationValidationError("Supply one string label per matrix row.")
-            self._item_labels = dict(item_labels)
         if cell_content is not None:
             if (not isinstance(cell_content, dict) or cell_content.keys() != set(question_items)
                     or any(mark in row for row in question_items for mark in ("{{", "{%", "{#"))
@@ -317,7 +312,6 @@ class QuestionCheckboxMatrix(OptionContentMixin, QuestionBase):
                     "exact_selections must be a valid checkbox matrix answer."
                 ) from exc
             self._exact_selections = {row: list(keys) for row, keys in exact_selections.items()}
-        self.option_labels = option_labels or {}
         self.include_comment = include_comment
         self.answering_instructions = answering_instructions
         self.question_presentation = question_presentation
@@ -332,7 +326,7 @@ class QuestionCheckboxMatrix(OptionContentMixin, QuestionBase):
                 or any(item not in question_items for item in items_to_pin)
                 or len(set(items_to_pin)) != len(items_to_pin)
             ):
-                raise QuestionCreationValidationError("Pin each matrix row by its unique label")
+                raise QuestionCreationValidationError("items_to_pin must identify distinct matrix rows")
             if items_to_pin:
                 self._items_to_pin = list(items_to_pin)
 
@@ -351,10 +345,6 @@ class QuestionCheckboxMatrix(OptionContentMixin, QuestionBase):
         """Literal text and scenario pictures keyed by row, then column."""
         return getattr(self, "_cell_content", None)
 
-    @property
-    def item_labels(self):
-        return getattr(self, "_item_labels", None)
-
     def option_image_fields(self, options=None):
         if self.cell_content:
             for item in self.question_items:
@@ -362,11 +352,6 @@ class QuestionCheckboxMatrix(OptionContentMixin, QuestionBase):
                     for part in self.cell_content[item][option]:
                         if isinstance(part, dict):
                             yield part["field"]
-
-    @property
-    def column_labels(self) -> Optional[Dict[str, str]]:
-        """Display text by stable column key, including duplicate or piped labels."""
-        return getattr(self, "_column_labels", None)
 
     @property
     def exclusive_options(self) -> list[str]:
@@ -455,10 +440,9 @@ class QuestionCheckboxMatrix(OptionContentMixin, QuestionBase):
             """
         ).render(
             question_name=escape(self.question_name, quote=True),
-            item_labels={escape(k): escape(v) for k, v in (self.item_labels or {}).items()},
             cells={
                 escape(item): {
-                    column: escape("".join(
+                    escape(str(column)): escape("".join(
                         part if isinstance(part, str) else part.get("alt") or f"[{part['field']}]"
                         for part in parts
                     ))
@@ -468,9 +452,18 @@ class QuestionCheckboxMatrix(OptionContentMixin, QuestionBase):
             },
             question_items=[escape(item, quote=True) for item in self.question_items],
             question_options=[escape(str(option), quote=True) for option in self.question_options],
+            # The rows and options above are escaped, so escape their keys here too.
+            item_labels={
+                escape(key, quote=True): escape(label, quote=True)
+                for key, label in (self.item_labels or {}).items()
+            },
             option_labels={
                 key: escape(str(label), quote=True)
-                for key, label in (self.column_labels or self.option_labels).items()
+                for key, label in self.option_labels.items()
+            }
+            | {
+                escape(key, quote=True): escape(label, quote=True)
+                for key, label in (self.column_labels or {}).items()
             },
         )
 

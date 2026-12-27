@@ -131,12 +131,10 @@ def resolve_question_data(
             resolved, answer_dict, scenario, item_randomization_seed
         )
 
-        if resolved.get("item_labels") and isinstance(resolved["question_items"], list):
-            from ..questions.question_matrix import visible_item_labels
+    if resolved.get("question_type") in ("matrix", "checkbox_matrix"):
+        from ..questions.matrix_labels import keep_visible_labels
 
-            resolved["item_labels"] = visible_item_labels(
-                resolved["question_items"], resolved["item_labels"]
-            )
+        keep_visible_labels(resolved)
 
     if _has_piped_headings(resolved):
         if resolved.get("item_labels"):
@@ -224,4 +222,8 @@ def resolve_question_for_validation(
         resolved["question_options"] = job_service._resolve_interview_options(
             question_data, interview_def, answer_dict, scenario
         )
+        if resolved.get("question_type") in ("matrix", "checkbox_matrix"):
+            from ..questions.matrix_labels import keep_visible_labels
+
+            keep_visible_labels(resolved)
     return served_option_content(resolved)

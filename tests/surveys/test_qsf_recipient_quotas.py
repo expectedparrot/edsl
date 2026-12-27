@@ -108,7 +108,7 @@ def test_cli_locates_and_runs_recipient_guide(tmp_path, monkeypatch):
     assert receipt["recipient_inputs"] == {"code": "qsf_code", "region": "qsf_region"}
     assert receipt["recipient_remainders"][0]["field_inputs"] == {"code": "qsf_code"}
     assert receipt["completion_quotas"][0]["checks"][0]["after"] == "qsf_code"
-    guide = invoke(*receipt["recipient_quota_guide"].split()[1:])["files"][0]["content"]
+    guide = invoke(*receipt["recipient_quota_guide"].split()[1:], "--json")["files"][0]["content"]
     (tmp_path / "guide.py").write_text(guide.split("```python\n")[1].split("```")[0])
     runpy.run_path("guide.py")
     assert invoke("surveys", "show", "panel.ep")["completion_quotas"]

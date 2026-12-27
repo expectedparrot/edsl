@@ -308,7 +308,7 @@ def test_cli_publishes_restore_pair_and_rehearses_rank_recipe(tmp_path, monkeypa
     assert Survey.from_dict(pair["survey"])["feedback"].question_type == "rank"
     assert Survey.git.load("live.ep", sync_coop=False).question_names == ["live"]
     assert pair["answer_piping_questions"] == ["feedback"]
-    recipe = invoke(*pair["answer_piping_guide"].split()[1:])["files"][0]["content"]
+    recipe = invoke(*pair["answer_piping_guide"].split()[1:], "--json")["files"][0]["content"]
     script = tmp_path / "stores.py"
     script.write_text(recipe.split("## Rank the three")[1].split("```python\n")[1].split("```")[0])
     runpy.run_path(str(script))

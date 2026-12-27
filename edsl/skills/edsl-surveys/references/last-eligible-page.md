@@ -83,7 +83,7 @@ for seed in range(16):
 assert orders == {("road", "track"), ("track", "road")}
 ```
 
-For a [balanced outer draw](../../edsl-shared-state/references/balanced-section-shuffles.md),
+For a balanced outer draw (`ep skills show edsl-shared-state --reference references/balanced-section-shuffles.md`),
 reserve one section on entry. Gate its pages and eligibility together, and
 use the previous code as the fallback for each unassigned section. Check
 that an unassigned section leaves the earlier result intact.

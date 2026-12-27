@@ -59,11 +59,11 @@ def __getattr__(name):
             )
             return globals()[name]
         except ImportError as e:
-            raise ImportError(
-                f"Service framework component '{name}' requires uvicorn. "
-                f"Install with: pip install 'edsl[services]' or pip install fastapi uvicorn. "
-                f"Original error: {e}"
-            )
+            from edsl.utilities.optional_packages import missing_package
+
+            raise missing_package(
+                f"Service framework component '{name}'", "edsl[services]", e
+            ) from e
     raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
 
 

@@ -101,7 +101,7 @@ def test_rehearse_weekly_budgets_from_skill(tmp_path):
         result = runner.invoke(app, ["skills", "show", "edsl-surveys", "--reference",
                                      "references/matrix-budgets.md"])
         assert result.exit_code == 0, result.output
-        recipe = json.loads(result.output)["data"]["files"][0]["content"]
+        recipe = result.output.split("```sh\n", 1)[1].split("```", 1)[0]
         commands = [line for line in recipe.splitlines() if line.startswith("ep ")]
         assert len(commands) == 5
         for command in commands:

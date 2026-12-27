@@ -6,16 +6,24 @@ To email respondents, deploy the survey via `.humanize()` with an `AgentList` at
 
 ## Check access first
 
-Survey email, including owner alerts, is available on approved accounts only. Check
-before setting up a send, schedule, or email callback:
+Emailing respondents, and any manual or scheduled send, is available on approved
+accounts only. Check before setting up a send, a schedule, or a callback that emails
+respondents:
 
 ```bash
 ep humanize email-access
 ```
 
 If `email_allowed` is `false`, tell the researcher to email info@expectedparrot.com to
-request access, and don't plan the survey around email until it is approved. Callbacks
-that only call webhooks don't need approval.
+request access, and don't plan the survey around emailing respondents until it is
+approved.
+
+These don't need approval, even when `email_allowed` is `false`:
+
+- callbacks that only email the survey owner (response alerts, answer alerts,
+  transcripts, and AI summaries). They go to the owner's account email, which must be
+  verified.
+- callbacks that only call webhooks.
 
 ## CLI workflows
 
@@ -170,6 +178,8 @@ handler.activate_schedule(schedule["schedule_uuid"])
 
 ## Event callbacks
 
+See [answer alerts and webhooks](webhooks.md) for typed comparisons, signature verification, delivery retries and testing.
+
 Callbacks use the configured subject and delivery template; defaults use invitation framing.
 
 Two respondent event types are supported:
@@ -207,12 +217,35 @@ callback = handler.create_callback(
 
 ### Notify the owner on every new response
 
+List the survey's callbacks before adding one, so the owner doesn't get the same email twice. A transcript or summary email already tells them about the response, so they don't need a separate alert.
+
 `create_owner_response_callback` emails the survey owner each time a response is submitted. This fires for **all** responses, including anonymous ones — not just respondents in the agent list.
 
 ```python
 callback = handler.create_owner_response_callback(name="New response notification")
 print(callback["callback_uuid"])
 ```
+
+Pass `summary=True` to add an AI summary of the response to the email. Tell the owner that every summary uses their credits, and get a clear yes first:
+
+```python
+callback = handler.create_owner_response_callback(
+    name="New response with summary",
+    summary=True,
+)
+```
+
+For an email that is only the summary, use the `owner_response_summary` template:
+
+```bash
+ep humanize callbacks create SURVEY_UUID --name "Response summary" \
+  --type human_survey.response_submitted \
+  --owner-email-template owner_response_summary --summary
+```
+
+Summaries are off by default, and are available on owner emails for callbacks that fire when a response is submitted. Each summary uses credits from the survey owner's account. If the account is out of credits, the email is sent without a summary.
+
+After creating the callback, run `ep humanize callbacks get SURVEY_UUID CALLBACK_UUID` and check that the owner route has `config.summary.enabled` set to `true` before saying summaries are on.
 
 For a conditional owner alert, run `ep humanize callbacks create SURVEY_UUID --name "Urgent" --question priority --equals urgent`. This `human_survey.answer_matched` callback fires once per response, the first time the answer matches, even if the respondent never finishes. To check only the final answer at submission, add `--type human_survey.response_submitted`. Use `--contains` to match a member of a checkbox answer. The Python equivalent is `handler.create_answer_callback("Urgent", "priority", "urgent")`; for the submission check, call `handler.create_callback(..., callback_type="human_survey.response_submitted", answer_condition=AnswerCondition(question_name="priority", value="urgent"))`. Supply `--callback-url "$CALLBACK_URL"` (Python `callback_url=url`) to POST JSON to a public HTTPS endpoint. To also email the owner, include `--owner-email-template owner_answer_matched`.
 
@@ -238,6 +271,8 @@ callback = handler.create_transcript_callback(
 
 print(callback["callback_uuid"])
 ```
+
+Owner transcripts can also include an AI summary: pass `summary=True` with `recipient="owner"`. Only do this if the owner has agreed to a summary, since asking for a transcript isn't asking for one.
 
 Toggle callbacks:
 
@@ -383,6 +418,7 @@ handler.patch_agent_list(
 | On-completion callback | `handler.create_callback(name=..., callback_type="human_survey_respondent.completed", ...)` |
 | On-response-submitted callback | `handler.create_callback(name=..., callback_type="human_survey_respondent.response_submitted", ...)` |
 | Notify owner on every response | `handler.create_owner_response_callback(name=...)` |
+| Notify owner with an AI summary | `handler.create_owner_response_callback(name=..., summary=True)` |
 | Send respondent a transcript | `handler.create_transcript_callback(name=..., recipient="respondent")` |
 | Send owner a transcript on every submission | `handler.create_transcript_callback(name=..., recipient="owner")` |
 | Toggle callback | `handler.deactivate_callback(callback_uuid)` / `handler.activate_callback(callback_uuid)` |

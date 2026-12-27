@@ -1959,7 +1959,7 @@ with a nonbreaking space on its own page and set the timer in Humanize.
 Keep `data.archived_spacers` outside the live flow. Check all prompt copies
 for text or media before treating an unmapped display as a spacer.
 
-When importing archives, follow `data.timer_restoration_guide` for [deleted or unplaced timers](../../edsl-human-survey/references/archived-timers.md). Keep the two scopes distinct. Verify the original survey is unchanged and restore the timer only on a deliberately chosen page. Check the condition with matching and nonmatching inputs.
+When importing archives, follow `data.timer_restoration_guide` for deleted or unplaced timers (`ep skills show edsl-human-survey --reference references/archived-timers.md`). Keep the two scopes distinct. Verify the original survey is unchanged and restore the timer only on a deliberately chosen page. Check the condition with matching and nonmatching inputs.
 
 When a follow-up depends on submitting a timed page, inspect
 `data.timer_presence`. A submitted page with zero clicks passes a
@@ -2242,7 +2242,11 @@ sampling. Inspect `assignments` for the successful mappings and `diagnostics`
 for unsupported settings. Unconfigured balanced allocation, mixed layouts, multiple sampling
 pools, and unsafe dependencies still require review. Rehearse imported native
 policies locally and inspect `randomization.planned_question_order` and
-`randomization.exposure_order`; do not assume hosted execution supports them.
+`randomization.exposure_events`. Check [execution support and exposure](randomization.md) before fielding.
+
+Check for choices that must be selected alone and matrices with optional rows.
+For human respondents, review `exclusive_options` and `optional` in the Humanize
+schema before accepting the migration. These settings have no effect on model runs.
 
 For nested samples, keep a child draw inside its parent alternative. Test
 one respondent who reaches it and another who skips it. Check the saved
@@ -3474,7 +3478,7 @@ use a balanced pick-one draw with shared state.
 For an attention check in a shuffled group, match `data.exit_writes` to
 the report's `flow_endings` by `exit_flow_id`. Try an incorrect answer in
 both orders. Only the first failed check should record a reason. Also try
-a passing answer and a skipped group. See the [entry quota rehearsal](../../edsl-shared-state/references/completion-quotas.md#close-a-survey-to-new-respondents-when-a-quota-fills).
+a passing answer and a skipped group. See the entry quota rehearsal (`ep skills show edsl-shared-state --reference references/completion-quotas.md`).
 
 When a quota closes the survey to new respondents (`DontDisplaySurvey`), verify `data.entry_quota` and the first read before opening an attempt. Count qualifying completions only. Test that an existing attempt can finish after closure. Load the construction example with `ep skills show edsl-shared-state --reference references/completion-quotas.md`.
 

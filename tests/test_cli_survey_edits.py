@@ -250,6 +250,29 @@ def test_compose_modules_preserves_boundaries_and_priors(tmp_path):
     assert originals == [p.read_bytes() for p in (path_a, path_b)]
 
 
+def test_replace_refuses_a_linear_scale_for_a_shuffled_question(tmp_path):
+    source = tmp_path / "survey.ep"
+    Survey(
+        [
+            QuestionMultipleChoice(
+                question_name="visit",
+                question_text="How was it?",
+                question_options=["Bad", "Good"],
+            )
+        ],
+        questions_to_randomize=["visit"],
+    ).git.save(source, sync_coop=False)
+    scale = {"question_type": "linear_scale", "question_options": [1, 2, 3]}
+    result = CliRunner().invoke(
+        app,
+        ["surveys", "replace-question", str(source), "visit",
+         "--question-json", json.dumps(scale), "--output", str(tmp_path / "new.ep")],
+    )
+    assert result.exit_code != 0
+    assert "can't be shuffled" in result.output
+    assert not (tmp_path / "new.ep").exists()
+
+
 def test_compose_name_collision_and_input_output_alias(tmp_path):
     source = tmp_path / "survey.ep"
     Survey.example().git.save(source, sync_coop=False)

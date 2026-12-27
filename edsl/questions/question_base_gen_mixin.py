@@ -482,13 +482,6 @@ class QuestionBaseGenMixin:
         else:
             rendered_dict = self._apply_function_dict(render_string)
 
-        if self.question_type == "matrix" and self.data.get("cell_labels"):
-            # Row keys are identities. Only the text in each cell is a template.
-            rendered_dict["cell_labels"] = {
-                key: [render_string(label) for label in cells]
-                for key, cells in self.data["cell_labels"].items()
-            }
-
         if rendered_dict.get("option_content"):
             from .option_content import resolve_numeric_parts
 
@@ -539,7 +532,8 @@ class QuestionBaseGenMixin:
                     raise QuestionValueError("A displayed option is missing its label.")
                 rendered_dict["option_labels"] = {key: labels[key] for key in keys}
 
-        if self.question_type == "matrix" and rendered_dict.get("column_labels"):
+        if (self.question_type == "matrix" and rendered_dict.get("column_labels")
+                and isinstance(rendered_dict.get("question_options"), list)):
             from .question_matrix import visible_column_labels
 
             rendered_dict["column_labels"] = visible_column_labels(
@@ -564,14 +558,18 @@ class QuestionBaseGenMixin:
             except Exception:
                 pass
 
-        # A dynamic matrix can resolve to a subset of its authored row bank.
-        # Drop hidden labels even for callers requesting the raw serving dict.
-        rows = rendered_dict.get("question_items")
-        labels = rendered_dict.get("item_labels")
-        if isinstance(rows, list) and labels:
-            from .question_matrix import visible_item_labels
+        if self.question_type in ("matrix", "checkbox_matrix"):
+            from .matrix_labels import keep_visible_labels
 
-            rendered_dict["item_labels"] = visible_item_labels(rows, labels)
+            keep_visible_labels(rendered_dict)
+        elif self.question_type == "side_by_side" and rendered_dict.get("item_labels"):
+            rows = rendered_dict.get("question_items")
+            if isinstance(rows, list):
+                from .question_matrix import visible_item_labels
+
+                rendered_dict["item_labels"] = visible_item_labels(
+                    rows, rendered_dict["item_labels"]
+                )
 
         # Numerical bounds must retain their native type after template
         # substitution. The regular string renderer intentionally returns text,
@@ -645,6 +643,12 @@ class QuestionBaseGenMixin:
             exclude_components = ["question_name", "question_type"]
 
         d = copy.deepcopy(self.to_dict(add_edsl_version=False))
+        # The keys of labeled matrix rows and columns are identifiers, not display text.
+        keys = set()
+        if d.get("item_labels") or d.get("cell_labels"):
+            keys.add("question_items")
+        if d.get("column_labels") or d.get("cell_labels"):
+            keys.add("question_options")
         for key, value in d.items():
             if key in exclude_components or key in ("permissive", "choice_fields"):
                 continue
@@ -653,6 +657,14 @@ class QuestionBaseGenMixin:
                     func(label) if isinstance(label, str) else [func(part) for part in label]
                     for label in value
                 ]
+                continue
+            if key in keys and isinstance(value, list):
+                continue
+            if key == "cell_labels":
+                d[key] = {
+                    row: {column: func(label) for column, label in cells.items()}
+                    for row, cells in value.items()
+                }
                 continue
             if isinstance(value, dict):
                 for k, v in value.items():

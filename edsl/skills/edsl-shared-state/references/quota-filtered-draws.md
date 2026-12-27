@@ -30,19 +30,23 @@ from edsl.sharedstate.balanced_allocation import allocation_answer_template
 from edsl.sharedstate.completion_quota import quota_answer_template
 
 clinics = ["east", "west"]
-state = SharedStateMap(SharedState(
-    east=completion_quota(1), west=completion_quota(1),
+scope = "clinic-reviews"
+allocator = SharedStateMap(SharedState(
     clinic=balanced_allocator(clinics, with_eligibility=True),
-)).by("clinic-reviews")
+)).by(scope).clinic
+quotas = {}
+for name, limit in {"east": 1, "west": 1}.items():
+    counter = SharedStateMap(SharedState(**{name: completion_quota(limit)}))
+    quotas[name] = getattr(counter.by(scope), name)
 person = current.agent.respondent_id
 
 def observe(key):
-    return [getattr(state, key).read(),
+    return [quotas[key].read(),
             QuestionCompute(question_name=key, result_type="text",
                             question_text=quota_answer_template(key, record=False))]
 
 def record(key):
-    quota = getattr(state, key)
+    quota = quotas[key]
     return [quota.record(respondent_id=person), quota.read(),
             QuestionCompute(question_name="count_" + key, result_type="text",
                             question_text=quota_answer_template(key, record=True))]
@@ -54,8 +58,8 @@ pool = QuestionCompute(
 )
 survey = Survey([
     *observe("east"), *observe("west"), pool,
-    state.clinic.allocate(respondent_id=person, eligible=pool.answer),
-    state.clinic.read(),
+    allocator.allocate(respondent_id=person, eligible=pool.answer),
+    allocator.read(),
     QuestionCompute(question_name="assigned", result_type="text",
                     question_text=allocation_answer_template("clinic", 1)),
     QuestionFreeText(question_name="review", question_text="Review the {{ assigned.answer }} clinic."),

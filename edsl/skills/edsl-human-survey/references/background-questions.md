@@ -12,8 +12,8 @@ their input. This is the "auto-advance" behavior: the survey walks forward past 
 thinking question, running each one, until it lands on the next human-input question,
 instruction, or the end of the survey.
 
-`QuestionImageGeneration` rides the same auto-advance path — see "Image generation as a
-background question" below.
+`QuestionImageGeneration` and `QuestionDetectAI` also run automatically. Keep these
+and thinking questions out of surveys using shared state.
 
 ## Contents
 
@@ -21,6 +21,7 @@ background question" below.
 - Worked example — classify silently, then ask a tailored follow-up
 - Worked example — upload an image, analyze it, then interview about it
 - Image generation as a background question
+- AI-text detection with QuestionDetectAI
 - Cost
 - Notes and limitations
 - When a background question fails — debugging with `ep humanize background`, what
@@ -211,11 +212,61 @@ Notes specific to image generation:
   answer referenced in the prompt is attached as a real input image. An image not
   referenced in the prompt is not sent.
 
+## AI-text detection with QuestionDetectAI
+
+`QuestionDetectAI` sends the rendered text to Pangram and stores its response as
+a dictionary. Check that sharing this text with the service fits the study's
+consent and privacy requirements.
+
+**Skip detection on missing or blank text.** Otherwise the participant can get
+stuck. Check for a missing essay or `None` before splitting the text.
+When detection is skipped, its answer can be absent. Keep the follow-up check
+inside one Jinja expression so it stops before reading `fraction_ai`.
+
+```python
+from edsl import QuestionDetectAI, QuestionFreeText, Survey
+
+essay = QuestionFreeText(
+    question_name="essay",
+    question_text="In a few sentences, why did you choose your current job?",
+)
+
+detection = QuestionDetectAI(
+    question_name="detection",
+    question_text="{{ essay.answer }}",
+)
+
+follow_up = QuestionFreeText(
+    question_name="follow_up",
+    question_text="Can you tell us more, in your own words?",
+)
+
+survey = Survey([essay, detection, follow_up])
+essay_answer = "{{ essay.answer if essay else None }}"
+survey = survey.add_skip_rule(
+    "detection",
+    f"{essay_answer} is None or {essay_answer}.split() == []",
+)
+survey = survey.add_skip_rule(
+    "follow_up",
+    "{{ not detection or not detection.answer "
+    "or detection.answer.fraction_ai < 0.5 }}",
+)
+```
+
+The threshold here illustrates routing. `fraction_ai` measures the share of
+text classified as AI-generated. It does not establish who wrote the response.
+Other fields include `headline`, `fraction_human`, `fraction_ai_assisted` and
+`windows`. Pipe a field with `{{ detection.answer.fraction_ai }}` only when a
+result exists. Test skipped, whitespace-only and populated answers.
+
 ## Cost
 
 Thinking questions **incur AI inference cost**, billed to the **survey owner's** Expected
 Parrot balance as a background charge per response. Image generation questions are billed
-the same way, against the image model's own pricing. See `edsl:edsl-surveys-cost`.
+the same way, against the image model's own pricing. Humanize runs AI detection
+without a researcher-supplied Pangram key. It charges the owner $0.05 per 100
+words, rounded up per analysis. Blank input incurs no charge. See `edsl:edsl-surveys-cost`.
 
 While the owner's balance is empty, new respondents can't start the survey (they see
 "This survey is temporarily unavailable"). A respondent already partway through is
@@ -301,7 +352,8 @@ questions** tab).
 | `parse_error` | The model's reply couldn't be read as an answer. | Read `generated_tokens`. Tighten the question text or `system_prompt` so the model answers in the expected form, or use a simpler question type (free text). |
 | `invalid_answer` | The reply was read but didn't fit the question (an option that doesn't exist, a number out of range). | Same as `parse_error`; check the options or constraints against what the model returned. |
 | `provider_incomplete` | The reply was cut short: token limit, content filter, or a refusal (`reason` says which). | Token limit: raise the model's `max_tokens` (see "Raising the output token limit" below) or ask for a shorter answer. Filter or refusal: reword the prompt. |
-| `timeout` | No answer within the time limit (about 4 minutes for thinking, 3 for an image). | Use a faster model or lower reasoning effort, or shorten the prompt. |
+| `input_too_short` | Detection received empty text. | Guard the source answer before detection. See the skip rule above. |
+| `timeout` | No answer within the time limit (about 4 minutes for thinking or AI detection, 3 for an image). | Use a faster model or lower reasoning effort, or shorten the prompt. |
 | `rate_limited` | The provider was busy (HTTP 429). Retried after a wait. | Usually transient. If many runs show it, the survey is busier than the model's limits: try another model. |
 | `provider_error` | The provider failed (5xx) or couldn't be reached. | Usually transient. If it persists, try another model or service. |
 | `provider_rejected` | The provider refused the request (another 4xx). | Read the prompt and `model_parameters`: an unsupported parameter or input is the usual cause. |

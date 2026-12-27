@@ -66,6 +66,6 @@ for value, arm in [(None, None), (0, "price"), (0.499, "price"), (0.5, "service"
 ```
 
 For different eligibility rules on each alternative, determine the eligible
-set before sampling. For [balanced draws among eligible alternatives](../../edsl-shared-state/references/eligible-randomizers.md)
+set before sampling. For balanced draws among eligible alternatives (`ep skills show edsl-shared-state --reference references/eligible-randomizers.md`)
 use a shared allocator. If a screen controls just one page inside an
 already assigned arm, use [conditional page shuffles](conditional-arm-shuffles.md).

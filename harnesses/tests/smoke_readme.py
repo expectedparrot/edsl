@@ -31,10 +31,10 @@ if command -v ep || command -v "$2"; then
 fi
 # Docker supplies no controlling terminal, so --launch should print next steps.
 bash -o pipefail -c "$1"
-test -r "$HOME/$3/edsl-harness/SKILL.md"
+test -r "$HOME/$3/expectedparrot/SKILL.md"
 # Discover the executable and the shared ep launcher in a fresh login shell.
 bash -lc 'command -v "$1" && command -v ep' _ "$2"
-ep skills show edsl-harness | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["status"] == "ok" and r["data"]["name"] == "edsl-harness", r'
+ep skills show expectedparrot --json | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["status"] == "ok" and r["data"]["name"] == "expectedparrot", r'
 ep surveys create --question-type free_text --question-name coffee --question-text "How do you make coffee?" --output coffee.ep |
     python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["status"] == "ok", r'
 ep surveys questions coffee.ep |
@@ -48,7 +48,7 @@ def main():
     commands = {
         slug: command
         for command, slug in re.findall(
-            r"^```bash\n(curl [^\n]+ \| bash -s -- ([\w-]+) --launch)\n```",
+            r"^```bash\n(curl [^\n]+ \| bash -s -- ([\w-]+)(?: --launch)?)\n```",
             readmes,
             re.MULTILINE,
         )

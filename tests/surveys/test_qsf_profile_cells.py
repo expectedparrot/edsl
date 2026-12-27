@@ -30,7 +30,7 @@ def test_profile_labels_keep_source_row_and_column_ids_after_reload(tmp_path):
     matrix, = Survey.git.load(path, sync_coop=False).questions
     assert matrix.randomize_items
     assert matrix.question_options == ["[4]", "[7]"]
-    assert matrix.cell_labels == {
+    assert {k: list(row.values()) for k, row in matrix.cell_labels.items()} == {
         "Juice": ["85\n|\n76", "B2"], "Tea": ["A19", "B19"], "Water": ["A8", "B8"]
     }
     assert matrix._validate_answer({"answer": {"Juice": "[4]"}})["answer"] == {"Juice": "[4]"}

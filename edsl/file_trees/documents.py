@@ -8,6 +8,8 @@ import subprocess
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from edsl.utilities.pandoc import pandoc_path
+
 
 def select_markdown(tree, source):
     candidates = [
@@ -32,7 +34,7 @@ def read_document(tree, source, *, reader="markdown"):
     if isinstance(content, bytes):
         content = content.decode("utf-8-sig")
     parsed = subprocess.run(
-        ["pandoc", "--sandbox", "--from", reader, "--to=json"],
+        [pandoc_path(), "--sandbox", "--from", reader, "--to=json"],
         input=content,
         encoding="utf-8",
         capture_output=True,

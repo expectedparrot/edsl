@@ -33,6 +33,10 @@ class Budget:
     def __init__(self, limits):
         self.limits = limits
         self.steps = 0
+        # Only enabled during one prepared, callback-free operation.
+        self.read_sizes = None
+        self._retained_nodes = self._retained_bytes = 0
+        self._last = None
 
     def check(self, resource, actual):
         maximum = getattr(self.limits, resource)
@@ -43,7 +47,69 @@ class Budget:
         self.steps += count
         self.check("max_steps", self.steps)
 
+    def replay(self, steps):
+        """Charge a previously checked walk up to the first excess step."""
+        self.steps += steps
+        if self.steps > self.limits.max_steps:
+            self.steps = self.limits.max_steps + 1
+            raise _exceeded("max_steps", self.limits.max_steps)
+
+    def evaluated(self, value):
+        """Account for a read-only expression result, charging every use."""
+        sizes = self.read_sizes
+        if sizes is None:
+            self.tree(value)
+            return
+        if type(value) not in (list, dict, tuple):
+            self._last = (value, *self._measure(value))
+            return
+        key = id(value)
+        known = sizes.get(key)
+        if known is not None:
+            self.replay(known[1])
+            self._last = known
+            return
+        nodes, size, depth = self._measure(value)
+        # A fold can create many temporary lists. Bound the amount kept
+        # alive for reuse, even if the final accumulator is tiny.
+        if (
+            self._retained_nodes + nodes > self.limits.max_value_nodes
+            or self._retained_bytes + size > self.limits.max_value_bytes
+        ):
+            sizes.clear()
+            self._retained_nodes = self._retained_bytes = 0
+        self._last = sizes[key] = (value, nodes, size, depth)
+        self._retained_nodes += nodes
+        self._retained_bytes += size
+
+    def entry(self, pair):
+        """Reuse a measured value inside an append or put. Fall back to the
+        full walk near any limit to preserve failure order and step count.
+        """
+        # The collection builder normally inserts the value just evaluated.
+        if self._last is not None and self._last[0] is pair[-1]:
+            _, nodes, size, depth = self._last
+            width = len(pair)
+            if width == 1 or (width == 2 and type(pair[0]) is str):
+                nodes += width
+                size += 3 if width == 1 else 6 + 6 * len(pair[0])
+                limits = self.limits
+                if (
+                    depth + 2 <= limits.max_depth
+                    and width <= limits.max_collection_items
+                    and nodes <= limits.max_value_nodes
+                    and size <= limits.max_value_bytes
+                    and self.steps + nodes <= limits.max_steps
+                ):
+                    self.steps += nodes
+                    return nodes, size
+        return self.tree(pair, start_depth=1)
+
     def tree(self, value, *, ast=False, start_depth=0):
+        nodes, size, _ = self._measure(value, ast=ast, start_depth=start_depth)
+        return nodes, size
+
+    def _measure(self, value, *, ast=False, start_depth=0):
         """Iterative walk: reject excessive depth before recursive interpreter work.
 
         JSON byte accounting is a conservative upper bound (including escaping),
@@ -64,11 +130,13 @@ class Budget:
         max_bytes = limits.max_value_bytes
         pending = [(value, start_depth)]
         pop = pending.pop
-        count = size = 0
+        count = size = deepest = 0
         steps = self.steps
         try:
             while pending:
                 item, depth = pop()
+                if depth > deepest:
+                    deepest = depth
                 count += 1
                 steps += 1
                 if steps > max_steps:
@@ -114,13 +182,11 @@ class Budget:
         finally:
             # As with charge(): the steps taken count even when a limit stops the walk.
             self.steps = steps
-        return count, size
+        return count, size, deepest
 
 
 def _exceeded(resource, maximum):
-    return ResourceLimitError(
-        f"Machine resource limit {resource} exceeded ({maximum})"
-    )
+    return ResourceLimitError(f"Machine resource limit {resource} exceeded ({maximum})")
 
 
 _FIELD_NAMES = {}
@@ -153,6 +219,12 @@ def bounded_operation(method):
         try:
             # Check all external trees before deepcopy, recursion or JSON encoding.
             for index, arg in enumerate(args):
+                if index == 0 and (cached := self._prepared.get(id(arg))) is not None:
+                    # The private machine snapshot was checked against these
+                    # limits at preparation. Dynamic arguments are still walked.
+                    budget.replay(cached[1])
+                    budget.read_sizes = {}
+                    continue
                 budget.tree(
                     arg,
                     ast=is_dataclass(arg)
@@ -188,7 +260,7 @@ class BoundedCollection:
         self.members = {}
 
     def _include(self, item, previous=(0, 0)):
-        nodes, size = self.budget.tree(item, start_depth=1)
+        nodes, size = self.budget.entry(item)
         self.nodes += nodes - previous[0]
         self.size += size - previous[1]
         self.budget.check("max_value_nodes", self.nodes)

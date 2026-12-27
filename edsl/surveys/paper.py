@@ -318,7 +318,9 @@ def _render(
         from reportlab.lib.utils import simpleSplit
         from reportlab.pdfgen.canvas import Canvas
     except ImportError as exc:
-        raise ImportError("Install edsl[paper] to print surveys.") from exc
+        from edsl.utilities.optional_packages import missing_package
+
+        raise missing_package("Printing surveys", "edsl[paper]", exc) from exc
 
     if code and not survey.questions:
         raise ValueError("Add a question before collecting responses.")

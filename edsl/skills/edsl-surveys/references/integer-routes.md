@@ -8,7 +8,7 @@ Use one `QuestionRandom` per interview. Convert its value in the half-open
 interval from zero to one into a ticket from 1 through 4. Tickets 1 to 3
 go to the café and ticket 4 goes to the park. The probabilities apply to
 each visitor independently. For a target count across visitors, see
-[balanced assignments](../../edsl-shared-state/references/balanced-arms.md).
+balanced assignments (`ep skills show edsl-shared-state --reference references/balanced-arms.md`).
 
 ```python
 from edsl import QuestionCompute, QuestionFreeText, QuestionRandom, Survey

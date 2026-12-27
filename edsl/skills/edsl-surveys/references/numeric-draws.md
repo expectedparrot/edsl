@@ -84,4 +84,4 @@ Follow the pool, saved draw and alternative IDs. For an empty pool, neither
 the ticket nor its selection should have an answer. For a full permutation,
 all qualifying sections run. A shuffled sibling cannot establish an earlier
 submission. To balance counts across people, see
-[eligible block samples](../../edsl-shared-state/references/eligible-block-samples.md).
+eligible block samples (`ep skills show edsl-shared-state --reference references/eligible-block-samples.md`).

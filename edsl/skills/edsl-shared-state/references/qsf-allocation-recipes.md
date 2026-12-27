@@ -16,9 +16,9 @@ For [balanced images within groups](stratified-images.md), keep counters separat
 
 For [arm-specific passages and matrix labels](treatment-scales.md), derive both from one reservation and render each arm before launch.
 
-If the brief asks for equal odds on each visit, [screen before a uniform draw](../../edsl-surveys/references/screened-draws.md). To [balance one assignment across people](balanced-arms.md), screen before reserving. Count the writes and the offers shown separately. For [balance within strata](stratified-randomizers.md), check counts in each stratum separately.
+If the brief asks for equal odds on each visit, screen before a uniform draw (`ep skills show edsl-surveys --reference references/screened-draws.md`). To [balance one assignment across people](balanced-arms.md), screen before reserving. Count the writes and the offers shown separately. For [balance within strata](stratified-randomizers.md), check counts in each stratum separately.
 
-For [screening without a saved response](../../edsl-human-survey/references/discard-on-exit.md), place the record step after the exit and check that the discarded path never writes. Discarding the response cannot undo a counter update.
+For screening without a saved response (`ep skills show edsl-human-survey --reference references/discard-on-exit.md`), place the record step after the exit and check that the discarded path never writes. Discarding the response cannot undo a counter update.
 
 For a quota check inside a shuffled section, use the [moving quota example](moving-quotas.md). Keep the read with its qualifying page. Guard the final write against a skipped read and test a blank answer before filling the quota.
 

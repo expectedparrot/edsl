@@ -75,15 +75,16 @@ class QuestionHumanizeSchemaBase(HumanizeSchemaBase):
 
 
 class OptionalQuestionHumanizeSchema(QuestionHumanizeSchemaBase):
-    """An optional question can remind a respondent before accepting a blank."""
+    """Base for question types that can be left unanswered."""
 
     optional: bool = False
+    # Ask the respondent to confirm before leaving the question unanswered.
     request_response: bool = False
 
     @model_validator(mode="after")
-    def check_response_reminder(self):
+    def check_request_response(self):
         if self.request_response and not self.optional:
-            raise ValueError("A response reminder requires an optional question.")
+            raise ValueError("request_response requires optional to be true.")
         return self
 
 
@@ -147,6 +148,12 @@ class MCSubclassFormatSchema(HumanizeSchemaBase):
     """Display format for MC-style questions: radio list or dropdown."""
 
     type: Literal["radio", "dropdown"] = "radio"
+
+
+class LinearScaleFormatSchema(HumanizeSchemaBase):
+    """Display format for linear scales: radio list, dropdown or a row of stars."""
+
+    type: Literal["radio", "dropdown", "stars"] = "radio"
 
 
 class PercentBarLabel(HumanizeSchemaBase):
@@ -1027,7 +1034,7 @@ class DistributionSummary(HumanizeSchemaBase):
         return self
 
 
-class DrawingHumanizeSchema(QuestionHumanizeSchemaBase):
+class DrawingHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Drawing geometry and limits belong to the question itself.
 
     No ``time_limit``: on expiry the page submits what's there, and a half-finished
@@ -1037,7 +1044,6 @@ class DrawingHumanizeSchema(QuestionHumanizeSchemaBase):
 
     drawing_size: Literal["small", "medium", "large"] = "large"
     show_background_text: bool = Field(default=False, strict=True)
-    optional: bool = False
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
@@ -1272,6 +1278,7 @@ class FileUploadHumanizeSchema(OptionalQuestionHumanizeSchema):
 
     max_files: int = Field(default=10, strict=True, ge=1, le=10)
     max_file_size_bytes: int = Field(default=1024**3, strict=True, ge=1, le=1024**3)
+    # Lowercase, without the dot. Matched against the end of the filename.
     blocked_extensions: list[
         Annotated[str, StringConstraints(pattern=r"^[a-z0-9]+$")]
     ] = Field(default_factory=list)
@@ -1565,6 +1572,8 @@ class InterviewHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the interview question type."""
 
     interview_mode: Literal["text", "voice", "both"] = "text"
+    # The AI's conversational role. Transcript speaker IDs stay unchanged.
+    interview_role: Literal["interviewer", "interviewee"] = "interviewer"
     # The intro screen shown before the interview starts. The intro screen is
     # always shown; None falls back to the default text ("This will be a
     # conversation with an AI agent."). When set, ``instruction`` supplies the
@@ -1573,6 +1582,24 @@ class InterviewHumanizeSchema(OptionalQuestionHumanizeSchema):
     voice_interview_config: Optional[VoiceInterviewConfig] = None
     text_interview_config: Optional[TextInterviewConfig] = None
     javascript: Optional[QuestionJavaScript] = None
+
+    @model_validator(mode="after")
+    def _validate_interview_role(self) -> "InterviewHumanizeSchema":
+        text = self.text_interview_config
+        if (
+            self.interview_role == "interviewee"
+            and text
+            and (
+                (text.checklist and text.checklist.initial.items)
+                or text.structured_questions
+                or text.end_policy.control == "interviewer_gated"
+            )
+        ):
+            raise ValueError(
+                "An AI interviewee cannot lead a checklist, ask structured questions, "
+                "or control when the participant may end the interview."
+            )
+        return self
 
 
 class LikertHumanizeSchema(OptionalQuestionHumanizeSchema):
@@ -1591,7 +1618,7 @@ class LinearScaleHumanizeSchema(OptionalQuestionHumanizeSchema):
 
     paper: Optional[PaperScaleSettings] = None
     time_limit: Optional[TimeLimit] = None
-    format: MCSubclassFormatSchema = Field(default_factory=MCSubclassFormatSchema)
+    format: LinearScaleFormatSchema = Field(default_factory=LinearScaleFormatSchema)
     comment: Optional[CommentConfig] = None
     submitting_indicator: Optional[SubmittingIndicator] = None
     javascript: Optional[QuestionJavaScript] = None
@@ -1612,13 +1639,7 @@ class MatrixFormatTableSchema(HumanizeSchemaBase):
     type: Literal["table"] = "table"
 
 
-class MatrixFormatBipolarSchema(HumanizeSchemaBase):
-    """Use the first and last cell labels as opposite ends of each row."""
-
-    type: Literal["bipolar"] = "bipolar"
-
-
-class MatrixFormatDragDropSchema(HumanizeSchemaBase):
+class MatrixFormatSortSchema(HumanizeSchemaBase):
     """Sort statements into scale points while retaining one value per row."""
 
     type: Literal["drag_drop"] = "drag_drop"
@@ -1648,12 +1669,35 @@ class MatrixFormatCarouselSchema(HumanizeSchemaBase):
     advance_on_select: bool = True
 
 
+class MatrixFormatDragDropSchema(HumanizeSchemaBase):
+    """Each row a card, moved into a box for the option it gets. Answers are the
+    same as the table's. There are no cells, so it can't show ``cell_labels``."""
+
+    type: Literal["drag_and_drop"] = "drag_and_drop"
+    # Whether to show only the next card to place, rather than every unplaced one.
+    # Placed cards always show.
+    one_by_one: bool = False
+
+
+class MatrixFormatBipolarSchema(HumanizeSchemaBase):
+    """Each row a scale between two opposites: the row's ``cell_labels`` for the
+    first and last column. Answers are the same as the table's."""
+
+    type: Literal["bipolar"] = "bipolar"
+
+
 # Discriminated on ``type`` so each shape carries only the options it can act on,
-# and so a third rendering can join as a sibling without reshaping stored configs.
+# and so another rendering can join as a sibling without reshaping stored configs.
 # "table" is the default, which is what every matrix rendered before this field
 # existed, so stored configs are unaffected.
 MatrixFormatSchema = Annotated[
-    Union[MatrixFormatTableSchema, MatrixFormatCarouselSchema, MatrixFormatDragDropSchema, MatrixFormatBipolarSchema],
+    Union[
+        MatrixFormatTableSchema,
+        MatrixFormatCarouselSchema,
+        MatrixFormatSortSchema,
+        MatrixFormatDragDropSchema,
+        MatrixFormatBipolarSchema,
+    ],
     Field(discriminator="type"),
 ]
 
@@ -1865,7 +1909,6 @@ class MultipleChoiceHumanizeSchema(OptionalQuestionHumanizeSchema):
             raise ValueError("Choose preselect_from or preselected_option, not both")
         return self
 
-
 class MultipleChoiceWithOtherHumanizeSchema(OptionalQuestionHumanizeSchema):
     """Humanize options for the multiple choice with other question type."""
 
@@ -1933,14 +1976,29 @@ def validate_slider_answers(slider, allowed_values):
             raise ValueError("Distinct slider tick_values must match the numerical question's allowed_values.")
 
 
-class NumericalFormatSliderSchema(HumanizeSchemaBase):
-    """Display as a slider with min, max, and step."""
+class NumericalScaleFormatSchema(HumanizeSchemaBase):
+    """What the formats that pick a number from a scale share."""
 
-    type: Literal["slider"] = "slider"
     min: float = 0.0
     max: float = 100.0
     step: float = 1.0
 
+    @model_validator(mode="after")
+    def check_scale_bounds(self) -> "NumericalScaleFormatSchema":
+        name = self.type.capitalize()
+        if self.min >= self.max:
+            raise ValueError(f"{name} minimum must be less than maximum.")
+        if self.step <= 0:
+            raise ValueError(f"{name} step must be positive.")
+        if self.step > (self.max - self.min):
+            raise ValueError(f"{name} step must not exceed (max - min).")
+        return self
+
+
+class NumericalFormatSliderSchema(NumericalScaleFormatSchema):
+    """Display as a slider."""
+
+    type: Literal["slider"] = "slider"
     appearance: Literal["slider", "bar", "vertical_bar", "stacked_bar", "thermometer", "gauge", "stars"] = "slider"
     initial_position: Optional[float] = None
     keyboard_start: Optional[Literal["midpoint"]] = None
@@ -1954,7 +2012,7 @@ class NumericalFormatSliderSchema(HumanizeSchemaBase):
     labels: list[Union[str, list[Union[str, PromptElement]]]] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def check_slider_bounds(self) -> "NumericalFormatSliderSchema":
+    def check_slider_settings(self) -> "NumericalFormatSliderSchema":
         validate_slider_ticks(self)
         if self.appearance in ("vertical_bar", "stacked_bar") and (
             not self.min.is_integer() or not self.max.is_integer()
@@ -1971,12 +2029,6 @@ class NumericalFormatSliderSchema(HumanizeSchemaBase):
             or self.step != 1 or self.initial_position is not None or self.grid_intervals
         ):
             raise ValueError("Stars require a whole number of stars (1–100), a zero minimum, unit steps and no grid or thumb.")
-        if self.min >= self.max:
-            raise ValueError("Slider minimum must be less than maximum.")
-        if self.step <= 0:
-            raise ValueError("Slider step must be positive.")
-        if self.step > (self.max - self.min):
-            raise ValueError("Slider step must not exceed (max - min).")
         if self.initial_position is not None and not self.min <= self.initial_position <= self.max:
             raise ValueError("Slider starting position must lie within its bounds.")
         if self.keyboard_start == "midpoint":
@@ -2001,10 +2053,24 @@ class NumericalFormatSliderSchema(HumanizeSchemaBase):
         return self
 
 
+class NumericalFormatThermometerSchema(NumericalScaleFormatSchema):
+    """Display as a thermometer that fills up to the answer."""
+
+    type: Literal["thermometer"] = "thermometer"
+
+
+class NumericalFormatGaugeSchema(NumericalScaleFormatSchema):
+    """Display as a half-circle dial with a needle."""
+
+    type: Literal["gauge"] = "gauge"
+
+
 NumericalFormatSchema = Union[
     NumericalFormatInputSchema,
     NumericalRowSchema,
     NumericalFormatSliderSchema,
+    NumericalFormatThermometerSchema,
+    NumericalFormatGaugeSchema,
 ]
 
 
@@ -2478,11 +2544,6 @@ def validate_bipolar_matrix(question, config):
             or not all(isinstance(r, str) and r.strip() for r in rows)
             or len(set(rows)) != len(rows) or not isinstance(cells, dict) or set(cells) != set(rows)):
         raise ValueError("A bipolar matrix needs static rows and cell_labels for every row.")
-    for labels in cells.values():
-        if (not isinstance(labels, list) or len(labels) != len(options)
-                or not all(isinstance(label, str) for label in labels)
-                or not labels[0].strip() or not labels[-1].strip() or any(labels[1:-1])):
-            raise ValueError("A bipolar row needs two endpoint labels and empty intermediate cells.")
     if (get("item_content") or get("require_all_columns")
             or get("unique_columns") or get("neutral_option") is not None
             or config.hot_spot or config.text_highlight or config.row_text_questions):
@@ -2506,11 +2567,6 @@ def _validate_preselection_targets(
     literal, a typo would otherwise be a silent no-op that previews fine and
     preselects nothing in the field.
     """
-    if isinstance(question_schema, MatrixHumanizeSchema) and question_schema.format.type == "bipolar":
-        try:
-            validate_bipolar_matrix(question, question_schema)
-        except ValueError as exc:
-            raise HumanizeSchemaValidationError(f"{question_name}: {exc}") from exc
     if isinstance(question_schema, MatrixHumanizeSchema) and question_schema.text_highlight is not None:
         try:
             question_schema.text_highlight.validate_matrix(
@@ -2577,6 +2633,111 @@ def _validate_preselection_targets(
                 f"names option {rule.option.value!r}, which is not one of that "
                 "question's options."
             )
+
+
+MAX_STARS = 10
+
+
+def _validate_stars_format(
+    question_name: str,
+    question: QuestionBase,
+    question_schema: BaseModel,
+    *,
+    reverses_scale: bool,
+) -> None:
+    """Refuse stars for a scale that a count of stars would misrepresent."""
+    if not isinstance(question_schema, LinearScaleHumanizeSchema):
+        return
+    if question_schema.format.type != "stars":
+        return
+    options = question.question_options
+    # The answer is the number of filled stars, so the options have to count up.
+    if (
+        not isinstance(options, list)
+        or not options
+        or options not in (list(range(len(options))), list(range(1, len(options) + 1)))
+        or not 1 <= options[-1] <= MAX_STARS
+    ):
+        raise HumanizeSchemaValidationError(
+            f"Question {question_name!r} can't be shown as stars. Its options must be "
+            f"whole numbers that count up from 0 or 1 to at most {MAX_STARS}, written "
+            "out in the question. Change question_options or use another format."
+        )
+    if reverses_scale:
+        raise HumanizeSchemaValidationError(
+            f"Question {question_name!r} has its scale direction randomized, which the "
+            "stars format can't show. Remove it from randomize_scale_direction() or use "
+            "another format."
+        )
+
+
+def _validate_matrix_format(
+    question_name: str,
+    question: QuestionBase,
+    question_schema: BaseModel,
+    *,
+    shuffles_columns: bool,
+) -> None:
+    """Refuse a format that can't show this question as its author wrote it."""
+    if not isinstance(question_schema, MatrixHumanizeSchema):
+        return
+    cell_labels = getattr(question, "cell_labels", None)
+    if question_schema.format.type in ("drag_drop", "drag_and_drop") and cell_labels:
+        # It has no cells, and dropping the text silently would change the question.
+        raise HumanizeSchemaValidationError(
+            f"Question {question_name!r} has cell labels, which the drag_and_drop "
+            "format can't show. Remove cell_labels or use another format."
+        )
+    if question_schema.format.type == "bipolar":
+        _validate_bipolar_matrix(
+            question_name, question, cell_labels or {}, shuffles_columns
+        )
+        try:
+            validate_bipolar_matrix(question, question_schema)
+        except ValueError as exc:
+            raise HumanizeSchemaValidationError(f"{question_name}: {exc}") from exc
+
+
+def _validate_bipolar_matrix(
+    question_name: str,
+    question: QuestionBase,
+    cell_labels: Dict[str, Dict[str, str]],
+    shuffles_columns: bool,
+) -> None:
+    rows, columns = question.question_items, question.question_options
+    if isinstance(columns, list) and len(columns) < 2:
+        raise HumanizeSchemaValidationError(
+            f"Question {question_name!r} needs at least two columns for the bipolar "
+            "format."
+        )
+    if not cell_labels or not isinstance(rows, list) or not isinstance(columns, list):
+        raise HumanizeSchemaValidationError(
+            f"Question {question_name!r} needs cell_labels for the bipolar format, "
+            "with text for the first and last column of every row."
+        )
+    first, *middle, last = columns
+    for row in rows:
+        labels = cell_labels.get(row, {})
+        if not all(labels.get(end, "").strip() for end in (first, last)):
+            raise HumanizeSchemaValidationError(
+                f"Question {question_name!r} needs cell_labels for columns {first!r} "
+                f"and {last!r} of row {row!r}. The bipolar format shows them as the "
+                "ends of the scale."
+            )
+        if any(labels.get(column, "").strip() for column in middle):
+            raise HumanizeSchemaValidationError(
+                f"Question {question_name!r} has cell labels between the ends of row "
+                f"{row!r}, which the bipolar format can't show. Label only columns "
+                f"{first!r} and {last!r}, or use another format."
+            )
+    if shuffles_columns:
+        # The columns only mean something in order: an answer picked for being near
+        # "Fast" could be saved as one that means slow.
+        raise HumanizeSchemaValidationError(
+            f"Question {question_name!r} shuffles its columns, so the bipolar format "
+            "can't show them as a scale. Remove it from questions_to_randomize or use "
+            "another format."
+        )
 
 
 def _is_background_question(question: Any) -> bool:
@@ -2889,18 +3050,18 @@ def describe_humanize_layout(survey: Survey, schema: Dict[str, Any]) -> dict:
     }
 
 
-def _slider_answer_warnings(question, slider: NumericalFormatSliderSchema) -> list[str]:
+def _slider_answer_warnings(question, slider: NumericalScaleFormatSchema) -> list[str]:
     """Report actual selectable values outside static, enforced numerical bounds."""
     from fractions import Fraction
     from math import isfinite
 
-    if slider.tick_values is not None:
+    if isinstance(slider, NumericalFormatSliderSchema) and slider.tick_values is not None:
         # Every value has already passed the numerical question's constraints.
         return []
     if question.permissive:
         return []
     if not all(isfinite(value) for value in (slider.min, slider.max, slider.step)):
-        return [f"{question.question_name}: specify finite slider endpoints and step."]
+        return [f"{question.question_name}: specify finite {slider.type} endpoints and step."]
     # The browser's range input starts its grid at min. A displayed maximum
     # between grid points is not an answer the respondent can select.
     first, limit, step = (Fraction(str(v)) for v in (slider.min, slider.max, slider.step))
@@ -2918,8 +3079,8 @@ def _slider_answer_warnings(question, slider: NumericalFormatSliderSchema) -> li
         if outside:
             value = int(endpoint) if endpoint.denominator == 1 else float(endpoint)
             messages.append(
-                f"{question.question_name}: the slider offers {value}, outside the "
-                f"question's {side} of {bound}. Adjust the slider {side} or review "
+                f"{question.question_name}: the {slider.type} offers {value}, outside the "
+                f"question's {side} of {bound}. Adjust the {slider.type} {side} or review "
                 "the questionnaire's answer bounds."
             )
     return messages
@@ -3192,6 +3353,19 @@ def validate_humanize_schema(
                 )
             except ValueError as exc:
                 raise HumanizeSchemaValidationError(str(exc)) from exc
+        _validate_matrix_format(
+            question_name,
+            q,
+            validated_entry,
+            shuffles_columns=question_name in (survey.questions_to_randomize or []),
+        )
+        _validate_stars_format(
+            question_name,
+            q,
+            validated_entry,
+            reverses_scale=question_name
+            in (survey.scale_direction_randomization or {}).get("questions", ()),
+        )
         _validate_attention_check_sampling(question_name, q, validated_entry)
         if isinstance(validated_entry, NumericalHumanizeSchema) and isinstance(
             validated_entry.format, NumericalFormatSliderSchema
@@ -3200,7 +3374,8 @@ def validate_humanize_schema(
                 validate_slider_answers(validated_entry.format, q.allowed_values)
             except ValueError as exc:
                 raise HumanizeSchemaValidationError(f"{question_name}: {exc}") from exc
-            if warnings is not None:
+        if warnings is not None and isinstance(validated_entry, NumericalHumanizeSchema):
+            if isinstance(validated_entry.format, NumericalScaleFormatSchema):
                 warnings.extend(_slider_answer_warnings(q, validated_entry.format))
 
     try:

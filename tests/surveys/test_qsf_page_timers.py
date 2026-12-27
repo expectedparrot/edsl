@@ -2887,7 +2887,7 @@ def test_cli_returns_executable_timer_restoration_guide(tmp_path, monkeypatch):
     command = json.loads(result.output)["data"]["timer_restoration_guide"]
     result = runner.invoke(app, command.split()[1:])
     assert result.exit_code == 0, result.output
-    content = json.loads(result.output)["data"]["files"][0]["content"]
+    content = result.output
     (code,) = re.findall(r"```python\n(.*?)\n```", content, re.S)
     exec(code, {})
 

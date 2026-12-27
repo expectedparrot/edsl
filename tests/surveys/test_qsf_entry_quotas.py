@@ -128,7 +128,7 @@ def test_cli_entry_guide_rehearses_all_shop_groups(tmp_path, monkeypatch):
     )
     gate = result["completion_quotas"][0]["checks"][0]["question"]
     assert result["entry_quota"] == {"question": gate, "has_closed_text": True}
-    guide = invoke(*result["quota_guide"].split()[1:])["files"][0]["content"]
+    guide = invoke(*result["quota_guide"].split()[1:], "--json")["files"][0]["content"]
     code = guide.split("## Close a survey")[1].split("```python\n")[1].split("```")[0]
     (tmp_path / "example.py").write_text(code)
     runpy.run_path("example.py")

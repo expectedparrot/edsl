@@ -424,11 +424,12 @@ class FileStore(Scenario):
             from playwright.async_api import (
                 async_playwright,
             )  # ty: ignore[unresolved-import]
-        except ImportError:
+        except ImportError as exc:
+            from edsl.utilities.optional_packages import playwright_command
+
             raise ImportError(
-                "Screenshot functionality requires additional dependencies.\n"
-                "Install them with: pip install 'edsl[screenshot]'"
-            )
+                f"Taking screenshots needs Playwright. Install it with: {playwright_command()}"
+            ) from exc
 
         if download_path is None:
             download_path = os.path.join(
@@ -1460,10 +1461,10 @@ class FileStore(Scenario):
 
         try:
             from PIL import Image  # ty: ignore[unresolved-import]
-        except ImportError:
-            raise ImportError(
-                "PIL (Pillow) is required to get image dimensions. Install it with: pip install pillow"
-            )
+        except ImportError as exc:
+            from edsl.utilities.optional_packages import missing_package
+
+            raise missing_package("Reading image dimensions", "pillow", exc) from exc
 
         with Image.open(self.path) as img:
             return img.size  # Returns (width, height)

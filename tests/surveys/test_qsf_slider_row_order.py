@@ -192,7 +192,7 @@ def test_midpoint_start_keeps_shuffled_row_id_and_links_to_runnable_guide(tmp_pa
     runner = CliRunner()
     guide = runner.invoke(app, shlex.split(response["data"]["slider_start_guide"])[1:])
     assert guide.exit_code == 0, guide.output
-    text = json.loads(guide.output)["data"]["files"][0]["content"]
+    text = guide.output
     with runner.isolated_filesystem(temp_dir=tmp_path):
         Path("starts.json").write_text(re.search(r"```json\n(.*?)\n```", text, re.S)[1])
         commands = re.findall(r"^ep .*", text, re.MULTILINE)

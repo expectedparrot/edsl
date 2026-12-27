@@ -216,6 +216,12 @@ class DirectAnswerRegistry:
             )
             if isinstance(options, list):
                 if (
+                    question.question_type == "checkbox_matrix"
+                    and question.column_labels
+                ):
+                    # Piped columns can be fewer than the labeled keys.
+                    question.max_selections = min(question.max_selections, len(options))
+                if (
                     question.question_type == "linear_scale"
                     and options != sorted(options)
                 ):
@@ -238,27 +244,24 @@ class DirectAnswerRegistry:
         )
         if isinstance(items, list) and hasattr(question, "question_items"):
             question.question_items = items
-            if getattr(question, "item_labels", None):
-                from ..questions.question_matrix import visible_item_labels
-
-                question._item_labels = visible_item_labels(items, question.item_labels)
-        if question.question_type == "matrix" and question.column_labels:
-            from ..questions.question_matrix import visible_column_labels
-            from .question_resolution import resolve_table_labels
-
-            question._column_labels = resolve_table_labels(
-                visible_column_labels(question.question_options, question.column_labels),
-                current_answers, entry.scenario,
+        labels = [
+            setting
+            for setting in ("item_labels", "column_labels", "cell_labels")
+            if getattr(question, setting, None)
+        ]
+        if labels:
+            from ..invigilators.question_template_replacements_builder import (
+                QuestionTemplateReplacementsBuilder,
             )
-        if getattr(question, "item_labels", None) and (
-            question.question_type == "side_by_side"
-            or (question.question_type == "matrix" and question.column_labels)
-        ):
-            from .question_resolution import resolve_table_labels
 
-            question._item_labels = resolve_table_labels(
-                question.item_labels, current_answers, entry.scenario
+            builder = QuestionTemplateReplacementsBuilder.from_stored_answers(
+                entry.scenario, question, current_answers, entry.agent
             )
+            shown = question.render(
+                builder.build_replacement_dict(question.data), return_dict=True
+            )
+            for setting in labels:
+                setattr(question, f"_{setting}", shown[setting])
         return question
 
     async def _execute_functional(self, entry: DirectAnswerEntry) -> dict:
