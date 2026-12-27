@@ -8,7 +8,7 @@ from harbor.agents.installed.codex import Codex
 
 ROUTER = (
     "Work as an EDSL research assistant. Before starting the task, run "
-    "`ep skills show edsl-harness` and follow its task-specific guidance. "
+    "`ep skills show expectedparrot` and follow its task-specific guidance. "
     "Use local EDSL guidance when remote discovery is unavailable. "
     "Save reusable EDSL objects in /study. Work offline. Only the supplied "
     "local fixtures may be used for remote operations."

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -109,7 +110,8 @@ class SQLiteStateBackend:
         return connection
 
     def _initialize(self) -> None:
-        with self._connect() as connection:
+        # Close the file even when the definition is refused, so it can be moved.
+        with closing(self._connect()) as connection, connection:
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS state_events (

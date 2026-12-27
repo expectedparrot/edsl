@@ -11,6 +11,7 @@ from edsl.cli_commands import account as account_commands
 from edsl.cli_commands import agents as agents_commands
 from edsl.cli_commands import auth as auth_commands
 from edsl.cli_commands.compare import compare
+from edsl.cli_commands.causal import causal
 from edsl.cli_commands import costs as costs_commands
 from edsl.cli_commands import collections as collections_commands
 from edsl.cli_commands import dossier as dossier_commands
@@ -42,9 +43,9 @@ from edsl.cli_commands import scenarios as scenarios_commands
 from edsl.cli_commands import state as state_commands
 from edsl.cli_commands import surveys as surveys_commands
 from edsl.cli_commands import study as study_commands
-from edsl.skills.cli import skills as skills_commands
+from edsl.skills.cli import guide as guide_command, skills as skills_commands
 from edsl.cli_commands import validate as validate_commands
-from edsl.skills.cli import skills as skills_commands
+from edsl.skills.cli import guide as guide_command, skills as skills_commands
 from edsl.cli_commands.workflow_gates import cli as workflow_commands
 from edsl.cli_shared import (
     EXIT_AUTH,
@@ -103,6 +104,7 @@ def app(ctx):
                 "research-agent",
                 "schema",
                 "state",
+                "causal",
                 "orchestration",
                 "agents",
                 "personas",
@@ -122,6 +124,7 @@ def app(ctx):
                 "user-input",
                 "report",
                 "study",
+                "guide",
                 "skills",
                 "playbooks",
             ],
@@ -529,6 +532,7 @@ def research_agent(ctx):
 
 
 app.add_command(compare)
+app.add_command(causal)
 account_commands.register(app)
 agents_commands.register(agents)
 app.add_command(agents, "personas")
@@ -580,6 +584,7 @@ surveys_commands.register(surveys)
 study_commands.register(app)
 playbooks_commands.register(app)
 app.add_command(skills_commands)
+app.add_command(guide_command)
 validate_commands.register(app)
 workflow_commands.register(workflow, gate)
 

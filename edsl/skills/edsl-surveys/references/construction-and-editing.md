@@ -18,7 +18,7 @@ For optional settings, read `constructor_parameters` in `ep schema show --questi
 
 ## Constraints, dynamic choices and rehearsal
 
-For one choice per grid row use `matrix`. For multiple choices per fixed row use `checkbox_matrix`. When each column needs its own kind of input use `side_by_side`. For a sketch or curves drawn on a plot use `drawing` ([example](survey-reference.md#questiondrawing)). To generate matrix rows from a checkbox, pass `--param 'question_items={{ used.answer }}'` as the complete row list. A `NESTED_MATRIX_ROWS` warning supplies a patch. To restrict a follow-up menu to earlier selections, pass `--question-json '{"question_options":"{{ priorities.answer }}"}'` to `add-question`.
+For one choice per grid row use `matrix`. For multiple choices per fixed row use `checkbox_matrix`. To show wording that differs from the saved row or column values, use [matrix labels](survey-reference.md#matrix-labels). When each column needs its own kind of input use `side_by_side`. For a sketch or curves drawn on a plot use `drawing` ([example](survey-reference.md#questiondrawing)). To generate matrix rows from a checkbox, pass `--param 'question_items={{ used.answer }}'` as the complete row list. A `NESTED_MATRIX_ROWS` warning supplies a patch. To restrict a follow-up menu to earlier selections, pass `--question-json '{"question_options":"{{ priorities.answer }}"}'` to `add-question`.
 
 Hard checkbox limits require `min_selections`, `max_selections` and `permissive=false`. With permissive mode the count is advisory but choices must still come from the menu. Test saved constraints offline:
 
@@ -51,9 +51,11 @@ Both inputs map question names to values. Use `--expect-rejection QUESTION` for 
 
 ## Randomization and inspection
 
+Use the [design and Results field guide](randomization.md) to check execution support and denominators.
+
 When a researcher asks for randomization, identify what varies and who shares the draw. Use `questions_to_randomize` for answer order, `option_sample_size` for a subset of choices, and `randomize_items` / `items_to_pin` for matrix rows. For matched model comparisons, `sample_questions`, `randomize_question_order`, and `randomize_scale_direction` share draws by agent/scenario/iteration. For a probabilistic path, route on a named `QuestionRandom` answer. For exact arm counts or a stable treatment per respondent, assign a precomputed schedule with `Jobs.set_treatment_assignment`. Verify the displayed choices, planned order, omitted questions, or treatment exposure in Results according to the design. See the [survey randomization recipes](https://docs.expectedparrot.com/en/latest/guides/survey_randomization).
 
-For model surveys that branch on answers from shuffled questions, declare the named block with `survey.randomize_question_order("filters", ["natural", "rating"])`, then call `survey.add_block_exit_rule("filters", expression, next_question)`. The expression sees both named answers after either presentation order. Use an ordinary rule on an earlier question to bypass the entire block. Check the join with `ep surveys check-paths` and an `expected_path` such as `[{"any_order":["natural","rating"]},"followup","closing"]`. For actual presentation order, inspect `randomization.exposure_order` alongside the saved answers.
+For model surveys that branch on answers from shuffled questions, declare the named block with `survey.randomize_question_order("filters", ["natural", "rating"])`, then call `survey.add_block_exit_rule("filters", expression, next_question)`. The expression sees both named answers after either presentation order. Use an ordinary rule on an earlier question to bypass the entire block. Check the join with `ep surveys check-paths` and an `expected_path` such as `[{"any_order":["natural","rating"]},"followup","closing"]`. Inspect `randomization.planned_question_order` for the draw and [check exposure](randomization.md) separately.
 
 For a different random subset on each multiple-choice interview, use `ep surveys update-question draft.ep NAME --patch '{"option_sample_size":2}' -o revised.ep`. Keep the original option template so new scenarios work. Each resolved list needs at least that many choices, with no duplicates. Sampling cannot be combined with pinned options. Check `ep results exposure results.ep --question NAME --options` for the recorded menu and one-based answer position. A null order match means comparison evidence is missing.
 
@@ -61,7 +63,7 @@ Use `set-option-randomization --add --question stall --pin-options '{"stall":["N
 
 `ep surveys set-block-order survey.ep --name sections --blocks '{"A":["a1","a2"],"B":["b1","b2"]}'` takes adjacent blocks in authored order. Use `--allowed-orders` to restrict permutations. A nested order’s blocks must fit inside one outer block. `randomization.planned_block_order` records the assignment shared across model variants for the same agent, scenario and iteration. [Counterbalancing](counterbalancing.md)
 
-`ep surveys show survey.ep --markdown --expand-options` expands dropdowns. For an editable wording sheet, `ep surveys export-wording survey.ep --source-heading English --translation-heading Spanish --output wording.csv` preserves placeholders, line breaks and scale-anchor codes. Inspect warnings for runtime-only text.
+`ep surveys show survey.ep --markdown --expand-options` expands dropdowns. For an editable wording sheet, `ep surveys export-wording survey.ep --source-heading English --translation-heading Spanish --output wording.csv` preserves placeholders, line breaks and scale-anchor codes. Labeled matrix rows and columns export their labels instead of their keys. Inspect warnings for runtime-only text.
 
 For signed revisions use `ep surveys questions survey.ep --ref COMMIT`. To identify a draft by known fields, `ep surveys find-revisions pilot.ep --question '{"question_text":"Why?"}' --output appendix.ep` exports only a unique match. Group fields for one question in the same JSON object.
 

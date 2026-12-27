@@ -30,8 +30,8 @@ Choose a numerical slider when 73 and 75 are different possible answers. Set `qu
 | Pick several and add missing options | `checkbox_with_other` | `QuestionCheckBoxWithOther` | Include an Other bubble and a comma-separated write-in. |
 | Pick exactly K without ordering | `top_k` | `QuestionTopK` | Fill K distinct bubbles. |
 | Put selections in order | `rank` | `QuestionRank` | Use a rank grid or `boxes` for handwritten ranks. Use each rank once. Leave unranked items blank. |
-| Give one rating per row | `matrix` | `QuestionMatrix` | Print the same choice columns for each row. |
-| Choose several time slots per day | `checkbox_matrix` | `QuestionCheckboxMatrix` | Use days as rows and discrete slots as columns. Mark each available slot. |
+| Give one rating per row | `matrix` | `QuestionMatrix` | Print the same choice columns for each row. A matrix with `item_labels`, `column_labels` or `cell_labels` is answered online. |
+| Choose several time slots per day | `checkbox_matrix` | `QuestionCheckboxMatrix` | Use days as rows and discrete slots as columns. Mark each available slot. A grid with `item_labels` or `column_labels` is answered online. |
 | Rate rows and explain selected items | `matrix_with_text` | `QuestionMatrixWithText` | **Local only.** Add comment lines to the rows designated by the survey author. For a live form, use `matrix` with a separate `free_text` question. |
 | Mix choices, numbers and text in one row | `side_by_side` | `QuestionSideBySide` | Print one column group per response domain. Check that the headers and cells fit. Results keep row and column keys. |
 

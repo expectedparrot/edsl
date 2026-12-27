@@ -2,6 +2,7 @@
 package's history to the git repo that uuid names."""
 
 import json
+import re
 import shutil
 import subprocess
 import uuid
@@ -49,6 +50,7 @@ def coop(monkeypatch, tmp_path):
         assert "uuid" not in kwargs and kwargs["git_repo"] is True
         object_uuid = str(uuid.uuid4())
         state["pushed"].append(object_uuid)
+        state["alias"] = kwargs["alias"]
         if state["make_repo"]:
             _bare_repo(host, object_uuid)
         return {"uuid": object_uuid, "owner_username": "tester", **remote(object_uuid)}
@@ -133,3 +135,16 @@ def test_a_failed_git_push_keeps_the_coop_result(tmp_path, coop, git_host):
     _bare_repo(git_host, object_uuid)
     assert survey.git.coop_push()["git"]["status"] == "ok"
     assert coop["pushed"] == [object_uuid]
+
+
+def test_first_push_names_the_object_after_its_file(tmp_path, coop):
+    survey = Survey.example()
+    survey.git.save(tmp_path / "bakery_nps.ep")
+    survey.git.coop_push()
+    assert re.fullmatch("bakery-nps-[0-9a-f]{8}", coop["alias"])
+
+
+def test_first_push_keeps_the_alias_it_was_given(tmp_path, coop):
+    survey = _saved_survey(tmp_path)
+    survey.git.coop_push(alias="mine")
+    assert coop["alias"] == "mine"

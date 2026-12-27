@@ -62,6 +62,8 @@ class BaseException(Exception):
             silent (bool): If True, suppress all output when the exception is caught.
         """
         self.silent = silent
+        # The error alone, without the general help added below.
+        self.summary = message.strip()
 
         # Format main error message
         formatted_message = [message.strip()]

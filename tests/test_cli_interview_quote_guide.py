@@ -81,7 +81,7 @@ def test_inspected_recipe_exports_verbatim_respondent_turns(tmp_path):
         return json.loads(result.stdout)["data"]
 
     command = invoke("inspect", path)["commands"]["export_interview_quotes_guide"]
-    guide = invoke(*shlex.split(command)[1:])["files"][0]["content"]
+    guide = invoke(*shlex.split(command)[1:], "--json")["files"][0]["content"]
     query = guide.split("```sql\n", 1)[1].split("\n```", 1)[0]
     dest = tmp_path / "quotes.csv"
     assert (
