@@ -333,11 +333,15 @@ class FileTreeAccessor(GitBackedInstanceAccessor):
             )
             binding.update(dict(receipt))
         else:
+            from edsl.coop.suggested_alias import suggested_alias
+
             binding = dict(
                 client.push(
                     self._instance,
                     description=description,
-                    alias=alias,
+                    alias=(
+                        suggested_alias(Path(self.path).stem) if alias is None else alias
+                    ),
                     visibility=visibility or "private",
                     force=force,
                     git_repo=True,

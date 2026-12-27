@@ -18,7 +18,7 @@ For optional settings, read `constructor_parameters` in `ep schema show --questi
 
 ## Constraints, dynamic choices and rehearsal
 
-For one choice per grid row use `matrix`. For multiple choices per fixed row use `checkbox_matrix`. When each column needs its own kind of input use `side_by_side`. For a sketch or curves drawn on a plot use `drawing` ([example](survey-reference.md#questiondrawing)). To generate matrix rows from a checkbox, pass `--param 'question_items={{ used.answer }}'` as the complete row list. A `NESTED_MATRIX_ROWS` warning supplies a patch. To restrict a follow-up menu to earlier selections, pass `--question-json '{"question_options":"{{ priorities.answer }}"}'` to `add-question`.
+For one choice per grid row use `matrix`. For multiple choices per fixed row use `checkbox_matrix`. To show wording that differs from the saved row or column values, use [matrix labels](survey-reference.md#matrix-labels). When each column needs its own kind of input use `side_by_side`. For a sketch or curves drawn on a plot use `drawing` ([example](survey-reference.md#questiondrawing)). To generate matrix rows from a checkbox, pass `--param 'question_items={{ used.answer }}'` as the complete row list. A `NESTED_MATRIX_ROWS` warning supplies a patch. To restrict a follow-up menu to earlier selections, pass `--question-json '{"question_options":"{{ priorities.answer }}"}'` to `add-question`.
 
 Hard checkbox limits require `min_selections`, `max_selections` and `permissive=false`. With permissive mode the count is advisory but choices must still come from the menu. Test saved constraints offline:
 
@@ -63,7 +63,7 @@ Use `set-option-randomization --add --question stall --pin-options '{"stall":["N
 
 `ep surveys set-block-order survey.ep --name sections --blocks '{"A":["a1","a2"],"B":["b1","b2"]}'` takes adjacent blocks in authored order. Use `--allowed-orders` to restrict permutations. A nested order’s blocks must fit inside one outer block. `randomization.planned_block_order` records the assignment shared across model variants for the same agent, scenario and iteration. [Counterbalancing](counterbalancing.md)
 
-`ep surveys show survey.ep --markdown --expand-options` expands dropdowns. For an editable wording sheet, `ep surveys export-wording survey.ep --source-heading English --translation-heading Spanish --output wording.csv` preserves placeholders, line breaks and scale-anchor codes. Inspect warnings for runtime-only text.
+`ep surveys show survey.ep --markdown --expand-options` expands dropdowns. For an editable wording sheet, `ep surveys export-wording survey.ep --source-heading English --translation-heading Spanish --output wording.csv` preserves placeholders, line breaks and scale-anchor codes. Labeled matrix rows and columns export their labels instead of their keys. Inspect warnings for runtime-only text.
 
 For signed revisions use `ep surveys questions survey.ep --ref COMMIT`. To identify a draft by known fields, `ep surveys find-revisions pilot.ep --question '{"question_text":"Why?"}' --output appendix.ep` exports only a unique match. Group fields for one question in the same JSON object.
 

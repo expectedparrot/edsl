@@ -549,12 +549,24 @@ def _summary(obj, sample: int | None) -> dict:
         )
     elif class_name == "ResearchAgentSession":
         data.update(session_id=obj.session_id, title=obj.title, description=obj.description,
-                    captured_at=obj.captured_at, message_count=len(obj.messages), file_count=len(obj.files))
+                    captured_at=obj.captured_at, message_count=len(obj.messages), file_count=len(obj.files),
+                    tool_call_count=len(obj.tool_calls), tool_error_count=sum(c["is_error"] for c in obj.tool_calls))
     elif class_name == "FileTree":
         data.update(file_count=len(obj), paths=list(islice(obj, sample)),
                     directory_count=len(obj.directories))
     elif class_name == "Collection":
         data.update(name=obj.name, purpose=obj.purpose, sample=[item.to_dict() for item in obj.items[:sample]])
+    elif class_name == "SharedStateMap":
+        machine = obj.machine
+        data.update(
+            state_id=obj.state_id,
+            description=obj.description,
+            machine_name=obj.machine_name,
+            machine=machine.name,
+            fields=sorted(machine.fields),
+            commands=sorted(machine.commands),
+            views=sorted(machine.view),
+        )
     elif class_name == "Prompt":
         data.update(_prompt_summary(obj))
     else:

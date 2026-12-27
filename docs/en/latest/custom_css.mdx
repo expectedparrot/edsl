@@ -686,6 +686,48 @@ To style the row of a selected option, use `.edsl-option:has(.edsl-radio:checked
 </div>
 ```
   </Tab>
+  <Tab title="Stars">
+    When humanize format is `stars`:
+
+```html
+<div class="edsl-question edsl-linear-scale-question">
+  <div class="edsl-question-text">How was your visit?</div>
+  <div class="edsl-options">
+    <div class="edsl-stars">
+      <!-- Only when the scale includes 0 -->
+      <label class="edsl-star">
+        <input class="edsl-radio" type="radio" value="0" />
+        <span class="edsl-star-zero">0</span>
+      </label>
+      <!-- data-filled is on every star up to the answer, data-checked on the answer -->
+      <label class="edsl-star" data-filled data-checked>
+        <input class="edsl-radio" type="radio" value="1" />
+        <svg class="edsl-star-icon">…</svg>
+        <span class="edsl-star-label">Terrible</span>
+      </label>
+      <label class="edsl-star">
+        <input class="edsl-radio" type="radio" value="2" />
+        <svg class="edsl-star-icon">…</svg>
+      </label>
+      <!-- … -->
+    </div>
+  </div>
+  <p class="edsl-error">…</p>
+</div>
+```
+
+    To recolor the stars:
+
+```css
+.edsl-star[data-filled] .edsl-star-icon {
+  color: #7c3aed;
+  fill: #c4b5fd;
+}
+```
+
+    The radio buttons are unseen but take the clicks and key presses, so don't hide
+    or move them.
+  </Tab>
 </Tabs>
 
 ### Likert five
@@ -919,6 +961,120 @@ rest. To change that, set `--edsl-matrix-item-column` to a percentage, on
 </div>
 ```
   </Tab>
+  <Tab title="Drag and drop">
+    When humanize format is `drag_and_drop`, rows are cards to sort into a box for each option:
+
+```html
+<div class="edsl-question edsl-matrix-question">
+  <div class="edsl-question-text">Rate each item.</div>
+  <div class="edsl-matrix-drag-drop">
+    <p>Drag each item into a box, or select it and then select a box.</p>
+    <p class="edsl-matrix-drag-status">1 of 3 placed</p>
+    <div>
+      <!-- the cards not placed yet -->
+      <div class="edsl-matrix-zone edsl-matrix-unplaced">
+        <button class="edsl-matrix-zone-heading" type="button">Unassigned</button>
+        <div class="edsl-matrix-card">
+          <button type="button">
+            <span>
+              <span class="edsl-option-content">
+                <span class="edsl-option-text">Price</span>
+              </span>
+            </span>
+          </button>
+          <span class="edsl-matrix-card-handle"><svg>…</svg></span>
+        </div>
+        <!-- … -->
+      </div>
+
+      <!-- one box per option -->
+      <div class="edsl-matrix-zones">
+        <div class="edsl-matrix-zone">
+          <button class="edsl-matrix-zone-heading" type="button">
+            <span class="edsl-option-content">
+              <span class="edsl-option-text">1 - Poor</span>
+            </span>
+          </button>
+          <!-- the cards placed here -->
+        </div>
+        <!-- … -->
+      </div>
+    </div>
+  </div>
+  <p class="edsl-error">…</p>
+</div>
+```
+
+A box has `data-over` while a card is held over it. A card has `data-picked` once it's
+selected, and the copy that follows the pointer has `data-dragging`.
+
+As many boxes are shown side by side as fit, with one per line on phones. To choose the
+number on wider screens:
+
+```css
+@media (min-width: 768px) {
+  .edsl-matrix-zones { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+```
+  </Tab>
+  <Tab title="Bipolar">
+    When humanize format is `bipolar`, each row is a scale between two opposites:
+
+```html
+<div class="edsl-question edsl-matrix-question">
+  <div class="edsl-question-text">How was the service?</div>
+  <div class="edsl-matrix-bipolar">
+   <div>
+    <!-- hidden below 768px -->
+    <div class="edsl-matrix-bipolar-header">
+      <!-- one per option, between empty corner cells -->
+      <span class="edsl-matrix-bipolar-column">
+        <span class="edsl-option-content">
+          <span class="edsl-option-text">1</span>
+        </span>
+      </span>
+      <!-- … -->
+    </div>
+    <!-- one per row -->
+    <div class="edsl-matrix-bipolar-row">
+      <!-- only when the question has item_labels -->
+      <div class="edsl-matrix-bipolar-heading">
+        <span class="edsl-option-content">
+          <span class="edsl-option-text">Speed of service</span>
+        </span>
+      </div>
+      <label class="edsl-matrix-bipolar-end">Slow</label>
+      <div class="edsl-matrix-bipolar-scale">
+        <!-- one per option -->
+        <label class="edsl-matrix-bipolar-point">
+          <span>
+            <span class="edsl-radio-control" data-unchecked>
+              <input class="edsl-radio" type="radio" value="1" />
+              <span class="edsl-radio-indicator" data-unchecked></span>
+            </span>
+          </span>
+          <!-- shown below 768px -->
+          <span>
+            <span class="edsl-option-content">
+              <span class="edsl-option-text">1</span>
+            </span>
+          </span>
+        </label>
+        <!-- … -->
+      </div>
+      <label class="edsl-matrix-bipolar-end">Fast</label>
+    </div>
+    <!-- … -->
+   </div>
+  </div>
+  <p class="edsl-error">…</p>
+</div>
+```
+
+Below 768px, the two ends sit above the points instead of beside them.
+
+The chosen `edsl-matrix-bipolar-point` has `data-checked`.
+  </Tab>
 </Tabs>
 
 ### Multiple choice
@@ -1067,6 +1223,40 @@ rest. To change that, set `--edsl-matrix-item-column` to a percentage, on
   <p class="edsl-error">…</p>
 </div>
 ```
+  </Tab>
+  <Tab title="Thermometer and gauge">
+    When humanize format is `thermometer` or `gauge`:
+
+```html
+<div class="edsl-question edsl-numerical-question">
+  <div class="edsl-question-text">How warmly do you feel about the proposal?</div>
+  <div class="edsl-numerical-rating" data-format="thermometer">
+    <div>
+      <input class="edsl-numerical-rating-input" type="range" min="0" max="100" step="1" value="70" />
+      <svg class="edsl-numerical-rating-picture">
+        <!-- The thermometer's outline or the gauge's arc -->
+        <path class="edsl-numerical-rating-track" />
+        <!-- The filling or the needle, once answered -->
+        <g class="edsl-numerical-rating-fill">…</g>
+        <text class="edsl-numerical-rating-tick">0</text>
+        <!-- … -->
+      </svg>
+    </div>
+    <div class="edsl-numerical-rating-value">70</div>
+  </div>
+  <p class="edsl-error">…</p>
+</div>
+```
+
+    Recolor the drawing with `color`:
+
+```css
+.edsl-numerical-rating-picture { color: #334155; } /* lines and numbers */
+.edsl-numerical-rating-fill { color: #7c3aed; }    /* filling or needle */
+```
+
+    The range input is unseen, but the keyboard and screen readers use it, so don't
+    hide or move it.
   </Tab>
 </Tabs>
 

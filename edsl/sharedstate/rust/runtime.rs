@@ -441,6 +441,86 @@ pub fn absolute(a: V) -> R<V> {
         finite(number(&a)?.abs())
     }
 }
+pub struct DenseLayer {
+    pub weights: &'static [f64],
+    pub bias: &'static [f64],
+    pub activation: &'static str,
+}
+
+pub fn neural_network(c: &Context, features: &[V], layers: &[DenseLayer]) -> R<V> {
+    let mut values = features.iter().map(number).collect::<R<Vec<_>>>()?;
+    let mut outputs = Vec::new();
+    for layer in layers {
+        c.budget.charge_by(layer.weights.len() + layer.bias.len())?;
+        // The compiler checks the dimensions before generating these slices.
+        outputs.clear();
+        for (row, bias) in layer.weights.chunks_exact(values.len()).zip(layer.bias) {
+            let mut z = *bias;
+            for (x, w) in values.iter().zip(row) {
+                z += x * w;
+            }
+            ensure(z.is_finite(), "non-finite neural network result")?;
+            outputs.push(match layer.activation {
+                "relu" => z.max(0.0),
+                "sigmoid" => {
+                    let e = (-z.abs()).exp();
+                    (if z >= 0.0 { 1.0 } else { e }) / (1.0 + e)
+                }
+                "tanh" => z.tanh(),
+                "softmax" | "linear" => z,
+                _ => return Err("unknown neural network activation".into()),
+            });
+        }
+        if layer.activation == "softmax" {
+            let high = outputs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let mut total = 0.0;
+            for x in &mut outputs {
+                *x = (*x - high).exp();
+                total += *x;
+            }
+            for x in &mut outputs {
+                *x /= total;
+            }
+        }
+        std::mem::swap(&mut values, &mut outputs);
+    }
+    if values.len() == 1 {
+        finite(values[0])
+    } else {
+        values
+            .into_iter()
+            .map(finite)
+            .collect::<R<Vec<_>>>()
+            .map(V::Array)
+    }
+}
+
+pub fn sqrt(a: V) -> R<V> {
+    finite(number(&a)?.sqrt())
+}
+pub fn log(a: V) -> R<V> {
+    finite(number(&a)?.ln())
+}
+pub fn sin(a: V) -> R<V> {
+    finite(number(&a)?.sin())
+}
+pub fn cos(a: V) -> R<V> {
+    finite(number(&a)?.cos())
+}
+pub fn atan2(y: V, x: V) -> R<V> {
+    finite(number(&y)?.atan2(number(&x)?))
+}
+pub fn power(a: V, b: V) -> R<V> {
+    finite(number(&a)?.powf(number(&b)?))
+}
+pub fn floor(a: V) -> R<V> {
+    let n = number(&a)?.floor();
+    ensure(
+        (-9223372036854775808.0..9223372036854775808.0).contains(&n),
+        "floor outside i64",
+    )?;
+    Ok(V::from(n as i64))
+}
 pub fn exp(a: V) -> R<V> {
     finite(number(&a)?.exp())
 }
@@ -545,6 +625,12 @@ pub fn get(v: &V, key: V, default: V) -> R<V> {
 pub fn values(v: V) -> R<V> {
     Ok(V::Array(map(&v)?.values().cloned().collect()))
 }
+pub fn without_key(mut v: V, key: V) -> R<V> {
+    v.as_object_mut()
+        .ok_or("expected map")?
+        .shift_remove(text(&key)?);
+    Ok(v)
+}
 pub fn put_value(mut v: V, key: V, x: V) -> R<V> {
     map(&v)?;
     v[text(&key)?] = x;
@@ -574,8 +660,37 @@ pub fn count_equal(v: V, opts: V) -> R<V> {
             .count(),
     ))
 }
+// Boolean indicators count as 0 or 1, so their mean is a share.
+fn indicator(value: &V) -> V {
+    match value {
+        V::Bool(b) => V::from(i64::from(*b)),
+        _ => value.clone(),
+    }
+}
 pub fn sum(v: V, _: V) -> R<V> {
-    array(&v)?.iter().cloned().try_fold(json!(0), add)
+    array(&v)?.iter().map(indicator).try_fold(json!(0), add)
+}
+pub fn mean(c: &Context, v: V, _: V) -> R<V> {
+    let n = array(&v)?.len();
+    if n == 0 {
+        return Ok(V::Null);
+    }
+    c.budget.charge_by(n)?;
+    divide(sum(v, V::Null)?, V::from(n))
+}
+pub fn median(c: &Context, v: V, _: V) -> R<V> {
+    let n = array(&v)?.len();
+    if n == 0 {
+        return Ok(V::Null);
+    }
+    // Reuse the bounded stable sort, including exact mixed numeric comparison.
+    let sorted = sort_items(c, v, false, |value| Ok(indicator(value)))?;
+    let mid = n / 2;
+    if n % 2 == 1 {
+        return Ok(sorted[mid].clone());
+    }
+    let pair = add(indicator(&sorted[mid - 1]), indicator(&sorted[mid]))?;
+    divide(pair, V::from(2))
 }
 pub fn max(v: V, _: V) -> R<V> {
     let mut best = None;
@@ -700,6 +815,58 @@ fn sort_field(rows: &mut [V], scratch: &mut [V], field: &str, reverse: bool) -> 
     rows.swap_with_slice(&mut scratch[..n]);
     Ok(())
 }
+// Evaluate each key once and validate its entire shape before comparing.
+// Keep the key collection under the same aggregate limits as other values.
+pub fn sort_items(c: &Context, mut items: V, reverse: bool, key: impl Fn(&V) -> R<V>) -> R<V> {
+    let rows = items
+        .as_array_mut()
+        .ok_or("sort_items requires a sequence")?;
+    let mut keys = Vec::with_capacity(rows.len());
+    let mut nodes = 0;
+    let mut bytes = 0;
+    let mut signature = None;
+    let mut width = 1;
+    for row in rows.iter() {
+        let k = key(row)?;
+        c.budget.visit(&k, 1, &mut nodes, &mut bytes)?;
+        let parts = match &k {
+            V::Array(a) => a.as_slice(),
+            _ => std::slice::from_ref(&k),
+        };
+        ensure(!parts.is_empty(), "sort_items key lists must be nonempty")?;
+        ensure(
+            parts.iter().all(|x| x.is_number() || x.is_string()),
+            "sort_items keys must be numbers or text",
+        )?;
+        let shape = (
+            k.is_array(),
+            parts.iter().map(V::is_string).collect::<Vec<_>>(),
+        );
+        width = parts.len();
+        ensure(
+            signature.get_or_insert_with(|| shape.clone()) == &shape,
+            "sort_items keys must all have the same shape",
+        )?;
+        keys.push(k);
+    }
+    c.budget
+        .charge_by(rows.len() * rows.len().max(1).ilog2().saturating_add(1) as usize * width)?;
+    let mut decorated: Vec<_> = keys
+        .into_iter()
+        .zip(rows.iter_mut())
+        .map(|(k, v)| object([("key", k), ("value", v.take())]))
+        .collect();
+    sort_field(
+        &mut decorated,
+        &mut vec![V::Null; rows.len()],
+        "key",
+        reverse,
+    )?;
+    for (slot, mut pair) in rows.iter_mut().zip(decorated) {
+        *slot = pair["value"].take();
+    }
+    Ok(items)
+}
 pub fn sort_records(mut v: V, opts: V) -> R<V> {
     let rows = v.as_array_mut().ok_or("expected sequence")?;
     let keys = array(&opts["fields"])?;
@@ -725,55 +892,188 @@ pub fn sort_records(mut v: V, opts: V) -> R<V> {
 }
 
 // Version 1 portable primitives, matching edsl/sharedstate/portable.py.
-fn component(hash: &mut Sha256, v: &V) -> R<()> {
-    let s = text(v)?;
+fn component(hash: &mut Sha256, s: &str) -> R<()> {
     ensure(!s.is_empty(), "empty random text component")?;
     hash.update((s.len() as u32).to_be_bytes());
     hash.update(s.as_bytes());
     Ok(())
 }
-fn prefix(op: &str, seed: &V, opts: &V) -> R<Sha256> {
+fn prefix(op: &str, seed: &str, scope: &str, key: &str) -> R<Sha256> {
     let mut hash = Sha256::new();
-    hash.update(format!("edsl.machine.{op}@1\0"));
-    for part in [seed, &opts["scope"], &opts["key"]] {
+    hash.update(b"edsl.machine.");
+    hash.update(op.as_bytes());
+    hash.update(b"@1\0");
+    for part in [seed, scope, key] {
         component(&mut hash, part)?;
     }
     Ok(hash)
 }
-pub fn seeded_order(v: V, opts: V) -> R<V> {
-    let base = prefix("seeded_order", &opts["seed"], &opts)?;
-    let mut ranked = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for item in array(&v)? {
-        let mut hash = base.clone();
-        component(&mut hash, item)?;
-        let key = text(item)?;
-        ensure(seen.insert(key), "duplicate ID")?;
-        ranked.push((hash.finalize(), key));
+// Explicit simulation operators. The existing keyed SHA draws and
+// order-independent assignment protocol never enter this code.
+#[derive(Clone, Copy)]
+pub struct SplitMix(u64);
+impl SplitMix {
+    #[inline]
+    fn feed(mut self, bytes: &[u8]) -> Self {
+        for &byte in bytes {
+            self.0 = (self.0 ^ u64::from(byte)).wrapping_mul(1099511628211);
+        }
+        self
     }
-    ranked.sort();
+    fn component(self, value: &str) -> Option<Self> {
+        if value.is_empty() {
+            return None;
+        }
+        Some(
+            self.feed(&u32::try_from(value.len()).ok()?.to_be_bytes())
+                .feed(value.as_bytes()),
+        )
+    }
+    pub fn prefix(tag: u64, seed: &str, scope: &str) -> Option<Self> {
+        Self(14695981039346656037u64 ^ tag)
+            .component(seed)?
+            .component(scope)
+    }
+    pub fn new(tag: u64, seed: &str, scope: &str, key: &str) -> Option<Self> {
+        Self::prefix(tag, seed, scope)?.component(key)
+    }
+    // Feed the standard "round:step:machine:index" key without allocating
+    // or revalidating its UTF-8 on every draw.
+    #[inline]
+    pub fn for_step(self, round: i64, step: u64, machine: &str, index: usize) -> Option<Self> {
+        let (mut a, mut b, mut c) = (
+            itoa::Buffer::new(),
+            itoa::Buffer::new(),
+            itoa::Buffer::new(),
+        );
+        let (r, s, i) = (a.format(round), b.format(step), c.format(index));
+        let length = u32::try_from(r.len() + s.len() + machine.len() + i.len() + 3).ok()?;
+        Some(
+            self.feed(&length.to_be_bytes())
+                .feed(r.as_bytes())
+                .feed(b":")
+                .feed(s.as_bytes())
+                .feed(b":")
+                .feed(machine.as_bytes())
+                .feed(b":")
+                .feed(i.as_bytes()),
+        )
+    }
+    #[inline]
+    fn below(&mut self, width: u64) -> Option<u64> {
+        for _ in 0..1_000_000 {
+            self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15);
+            let mut x = self.0;
+            x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+            x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
+            let product = (x ^ (x >> 31)) as u128 * width as u128;
+            let low = product as u64;
+            if low >= width || low >= width.wrapping_neg() % width {
+                return Some((product >> 64) as u64);
+            }
+        }
+        None
+    }
+
+    #[inline]
+    pub fn integer(&mut self, lo: i64, hi: i64) -> Option<i64> {
+        if hi <= lo {
+            return None;
+        }
+        Some(lo.wrapping_add(self.below(hi.wrapping_sub(lo) as u64)? as i64))
+    }
+
+    pub fn shuffle<T>(&mut self, items: &mut [T]) -> Option<()> {
+        for i in (1..items.len()).rev() {
+            let j = self.below((i + 1) as u64)? as usize;
+            items.swap(i, j);
+        }
+        Some(())
+    }
+}
+pub fn splitmix_integer(seed: V, lo: V, hi: V, opts: V) -> R<V> {
+    let mut rng = SplitMix::new(1, text(&seed)?, text(&opts["scope"])?, text(&opts["key"])?)
+        .ok_or("invalid random components")?;
+    Ok(V::from(
+        rng.integer(integer(&lo)?, integer(&hi)?)
+            .ok_or("invalid random bounds")?,
+    ))
+}
+pub fn splitmix_shuffle(mut items: V, opts: V) -> R<V> {
+    let mut rng = SplitMix::new(
+        2,
+        text(&opts["seed"])?,
+        text(&opts["scope"])?,
+        text(&opts["key"])?,
+    )
+    .ok_or("invalid random components")?;
+    rng.shuffle(items.as_array_mut().ok_or("expected sequence")?)
+        .ok_or("shuffle budget exhausted")?;
+    Ok(items)
+}
+
+pub fn permutation(items: &[&str], seed: &str, scope: &str, key: &str) -> R<Vec<usize>> {
+    let base = prefix("seeded_order", seed, scope, key)?;
+    let mut ranked = Vec::with_capacity(items.len());
+    let mut seen = std::collections::HashSet::with_capacity(items.len());
+    for (i, &id) in items.iter().enumerate() {
+        let mut hash = base.clone();
+        component(&mut hash, id)?;
+        ensure(seen.insert(id), "duplicate ID")?;
+        ranked.push((hash.finalize(), id, i));
+    }
+    ranked.sort_unstable();
+    Ok(ranked.into_iter().map(|(_, _, i)| i).collect())
+}
+pub fn seeded_order(v: V, opts: V) -> R<V> {
+    let items = array(&v)?.iter().map(text).collect::<R<Vec<_>>>()?;
+    let order = permutation(
+        &items,
+        text(&opts["seed"])?,
+        text(&opts["scope"])?,
+        text(&opts["key"])?,
+    )?;
     Ok(V::Array(
-        ranked.into_iter().map(|(_, s)| V::from(s)).collect(),
+        order.into_iter().map(|i| V::from(items[i])).collect(),
     ))
 }
 pub fn seeded_integer(seed: V, lo: V, hi: V, opts: V) -> R<V> {
-    let low = integer(&lo)? as i128;
-    let width = integer(&hi)? as i128 - low;
+    draw(
+        text(&seed)?,
+        integer(&lo)?,
+        integer(&hi)?,
+        text(&opts["scope"])?,
+        text(&opts["key"])?,
+    )
+    .map(V::from)
+}
+pub fn draw(seed: &str, lo: i64, hi: i64, scope: &str, key: &str) -> R<i64> {
+    let low = lo as i128;
+    let width = hi as i128 - low;
     ensure(width > 0, "invalid random bounds")?;
     let width = width as u128;
-    let base = prefix("seeded_integer", &seed, &opts)?;
+    let base = prefix("seeded_integer", seed, scope, key)?;
     // The rejected tail is shorter than 2^64, so only its low word can vary.
-    let tail = (0..32).fold(1u128, |r, _| (r << 8) % width);
+    // The width fits in u64. Each remainder therefore leaves 64 bits
+    // free in u128 for the next big-endian word.
+    let tail = if width.is_power_of_two() {
+        0
+    } else {
+        (0..4).fold(1u128, |r, _| (r << 64) % width)
+    };
     for i in 0..1_000_000u64 {
         let bytes = base.clone().chain_update(i.to_be_bytes()).finalize();
-        let low_word = bytes[24..].iter().fold(0u128, |n, b| (n << 8) + *b as u128);
+        let low_word = u64::from_be_bytes(bytes[24..].try_into().unwrap()) as u128;
+        if width.is_power_of_two() {
+            return Ok((low + (low_word & (width - 1)) as i128) as i64);
+        }
         if low_word >= (1u128 << 64) - tail && bytes[..24].iter().all(|b| *b == 255) {
             continue;
         }
-        let offset = bytes
-            .iter()
-            .fold(0u128, |r, b| ((r << 8) + *b as u128) % width);
-        return Ok(V::from((low + offset as i128) as i64));
+        let offset = bytes.chunks_exact(8).fold(0u128, |r, word| {
+            ((r << 64) + u64::from_be_bytes(word.try_into().unwrap()) as u128) % width
+        });
+        return Ok((low + offset as i128) as i64);
     }
     Err("random draw budget exhausted".into())
 }
@@ -831,4 +1131,48 @@ pub fn decimal_units(v: V, opts: V) -> R<V> {
         half,
         &opts,
     )
+}
+
+// Rescale near the limits of binary64 to avoid comparing two infinities
+// or treating a tiny nonzero displacement as an exact match.
+#[inline]
+pub fn in_radius(dx: f64, dy: f64, r: f64) -> bool {
+    let limit = r * r;
+    if limit.is_normal() {
+        dx * dx + dy * dy <= limit
+    } else if r == 0. {
+        dx == 0. && dy == 0.
+    } else {
+        let (u, v) = (dx / r, dy / r);
+        u * u + v * v <= 1.
+    }
+}
+
+pub fn within_radius(table: V, x: V, y: V, r: V, opts: V) -> R<V> {
+    let (w, h) = (number(&opts["width"])?, number(&opts["height"])?);
+    let (xf, yf) = (text(&opts["x_field"])?, text(&opts["y_field"])?);
+    let periodic = boolean(&opts["periodic"])?;
+    let coord = |v: &V, extent: f64| -> R<f64> {
+        let n = number(v)?;
+        ensure(
+            n >= 0. && n < extent,
+            "within_radius coordinate outside domain",
+        )?;
+        Ok(n)
+    };
+    let (x, y, r) = (coord(&x, w)?, coord(&y, h)?, number(&r)?);
+    ensure(r >= 0., "within_radius requires nonnegative radius")?;
+    let mut result = vec![];
+    for row in map(&table)?.values() {
+        let mut dx = (coord(&row[xf], w)? - x).abs();
+        let mut dy = (coord(&row[yf], h)? - y).abs();
+        if periodic {
+            dx = dx.min(w - dx);
+            dy = dy.min(h - dy);
+        }
+        if in_radius(dx, dy, r) {
+            result.push(row.clone());
+        }
+    }
+    Ok(V::Array(result))
 }

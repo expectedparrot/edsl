@@ -167,8 +167,11 @@ def _file_anchor(relative_path: str) -> str:
 
 def _render_html(name: str, description: str, files: list[dict]) -> Path:
     """Render skill Markdown and linked references to an opened temporary HTML file."""
-    if shutil.which("pandoc") is None:
-        error("DEPENDENCY_ERROR", "Pandoc is required for HTML skill output.", "Install Pandoc, then retry 'ep skills show <name> --html'.")
+    from edsl.utilities.pandoc import pandoc_missing, pandoc_path
+
+    pandoc = pandoc_path()
+    if shutil.which(pandoc) is None:
+        error("DEPENDENCY_ERROR", pandoc_missing("HTML skill output"), "Then retry 'ep skills show <name> --html'.")
 
     chunks = [f"# {name}\n\n{description}\n"]
     for item in files:
@@ -220,7 +223,7 @@ def _render_html(name: str, description: str, files: list[dict]) -> Path:
     temp.close()
     try:
         result = subprocess.run(
-            ["pandoc", "--from=gfm", "--to=html5", "--standalone", "--metadata", f"title={name}", "--output", str(html_path)],
+            [pandoc, "--from=gfm", "--to=html5", "--standalone", "--metadata", f"title={name}", "--output", str(html_path)],
             input=markdown,
             text=True,
             capture_output=True,
@@ -248,7 +251,7 @@ def skills(ctx: click.Context):
                 {"task": task, "show_command": _show_command(name, "--reference", "SKILL.md")}
                 for task, name in routes
             ],
-            "search_command": 'ep skills search "<task topic>" --snippets',
+            "search_command": 'ep search "<task topic>" --kind skill --kind package',
             "commands": list(skills.commands),
             "help": "Run the show_command for your task. For other tasks, use search_command.",
         })
@@ -535,6 +538,25 @@ def package_guide(name: str, human: bool):
                 "show_command": f"ep skills show {skill['name']}"})
 
 
+@click.command("guide")
+@click.argument("name", required=False, default=ROUTER)
+@click.option("--human", is_flag=True, help="Print the guide as Markdown.")
+@click.pass_context
+def guide(ctx, name: str, human: bool):
+    """Start here: read the Expected Parrot guide, or another skill's or package's guide.
+
+    With no NAME this prints the expectedparrot overview, which routes each
+    kind of task to the right command or skill. NAME works as in 'ep skills guide'.
+
+    \b
+    Examples:
+      ep guide
+      ep guide --human
+      ep guide edsl-shared-state
+    """
+    ctx.invoke(package_guide, name=name, human=human)
+
+
 def _show_package_guide(package: dict, human: bool):
     url = package["guide_url"]
     try:
@@ -695,7 +717,7 @@ def install_skills(target: Path, skill_names: tuple[str, ...], link: bool, execu
         dest = target / skill["name"]
         if dest.is_symlink() and dest.readlink() == skill["path"]:
             continue
-        if dest.is_symlink() or (link and dest.exists()):
+        if (dest.is_symlink() and not _is_edsl_link(dest)) or (link and dest.exists() and not dest.is_symlink()):
             error("SKILL_CONFLICT", f"Skill already exists at {dest}.",
                   "Move the existing entry to a backup directory and rerun the command.",
                   exit_code=EXIT_USAGE)
@@ -703,12 +725,17 @@ def install_skills(target: Path, skill_names: tuple[str, ...], link: bool, execu
             error("USAGE_ERROR", f"Cannot install over non-directory: {dest}", "Choose a directory target without conflicting files.", EXIT_USAGE)
 
     removed = _remove_legacy_entries(target) if any(s["name"] in LEGACY_NAMES.values() for s in selected) else []
-    if not link:
-        # Copying replaces an earlier linked install from this EDSL, so its other skills stop loading.
-        for dest in sorted(target.iterdir()):
-            if dest.is_symlink() and dest.readlink().parent == SKILLS_ROOT:
-                dest.unlink()
-                removed.append(str(dest))
+    # Replace links from an earlier install, including one in another environment. When copying,
+    # the other linked skills go too, so that they stop loading alongside the copies.
+    removed_links = {}
+    selected_paths = {target / skill["name"]: skill["path"] for skill in selected}
+    for dest in sorted(target.iterdir()):
+        if _is_edsl_link(dest) and (
+            not link or (dest in selected_paths and dest.readlink() != selected_paths[dest])
+        ):
+            removed.append(str(dest))
+            removed_links[str(dest)] = str(dest.readlink())
+            dest.unlink()
     installed = []
     for skill in selected:
         destination = target / skill["name"]
@@ -739,7 +766,16 @@ def install_skills(target: Path, skill_names: tuple[str, ...], link: bool, execu
         for path in installed:
             click.echo(f"- {path}")
     else:
-        output({"target": str(target.resolve()), "installed": installed, "removed": removed})
+        output({"target": str(target.resolve()), "installed": installed, "removed": removed,
+                "removed_links": removed_links})
+
+
+def _is_edsl_link(entry: Path) -> bool:
+    """Whether ``entry`` links to the same-named skill in some EDSL package."""
+    if not entry.is_symlink():
+        return False
+    source = entry.readlink()
+    return source.name == entry.name and source.parts[-3:-1] == ("edsl", "skills")
 
 
 def _remove_legacy_entries(target: Path) -> list[str]:

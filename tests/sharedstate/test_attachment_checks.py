@@ -15,6 +15,7 @@ from edsl.sharedstate import (
     MachineValidationError,
     SharedState,
     SharedStateMap,
+    StateRead,
     SharedStateAuthoringError,
     StateCheckError,
     current,
@@ -173,8 +174,15 @@ def test_scheduling_enforces_completion_only_for_requested_machine(condition_fie
 
 
 def test_unused_machine_does_not_gate_an_unrelated_read():
-    space = SharedStateMap(SharedState(good=seat(), unused=seat(False))).by("a")
-    Survey([space.good.read(), question()])
+    # A SharedStateMap holds one machine, but a step's definition may hold more.
+    read = StateRead(
+        state_id="seats",
+        definition=SharedState(good=seat(), unused=seat(False)),
+        scope="a",
+        target="good",
+        step_id="read-good",
+    )
+    Survey([read, question()])
 
 
 def test_malformed_declaration_uses_edsl_error():

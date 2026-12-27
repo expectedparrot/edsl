@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Learning to bid · EDSL</title>
+<style>
+*{box-sizing:border-box}
+body{background:#f4f4ee;color:#173338;font:16px/1.5 system-ui,sans-serif;max-width:1120px;padding:30px 24px 54px;margin:auto}
+header,.row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+header,.label{font:600 11px/1.5 monospace;letter-spacing:1.5px;text-transform:uppercase}
+header{border-bottom:1px solid #78948d;padding:12px 0}
+h1,h2,b{font:normal 54px/1.1 Georgia,serif;letter-spacing:-.035em;margin:24px 0 12px}
+h2{font-size:28px;margin:0 0 10px}p{max-width:820px;margin:8px 0 18px}.lead{font-size:19px}
+button{font:600 14px/1.4 system-ui;color:#134a46;background:white;cursor:pointer;border:1px solid #92a9a3;border-radius:7px;padding:8px 13px}
+button[aria-pressed=true],button:hover{background:#144343;color:white}
+section{background:white;padding:20px;border:1px solid #dbdfda;border-radius:13px;margin-top:16px;min-width:0}
+.grid,.stats{display:grid;gap:14px;grid-template-columns:1fr 1fr}.stats{grid-template-columns:repeat(4,1fr);margin-top:14px}
+.stats div{padding:16px;background:#103e43;color:white;border-radius:11px}
+b{font-size:36px;display:block;margin:5px 0}.note,.stats span{color:#4b6969;font-size:14px}.stats span{color:#d3e5dc}
+svg{display:block;width:100%;height:auto}svg text{font:12px system-ui;fill:#4b6969}
+.scroll{overflow:auto}table{border-collapse:collapse;width:100%;font-size:15px;white-space:nowrap;font-variant-numeric:tabular-nums}th,td{text-align:right;border-bottom:1px solid #d8e2df;padding:9px 11px}td:first-child,th:first-child{text-align:left}th{background:#eaf2ed;font-size:13px}tr.active{background:#e2f3ec;font-weight:600}
+details{margin:20px 0}summary{cursor:pointer;font-weight:600}a{color:#066c65}section p:last-child{margin-bottom:0}
+@media(max-width:820px){.grid{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr}.stats div{padding:12px}body{padding:12px}section{padding:13px}b{font-size:31px}h1{font-size:42px}}
+</style>
+</head>
+<body>
+<header><span>EDSL / Labor market experiments</span><span>100 workers · 20 jobs · Typed Rust</span></header>
+<h1>Learning to bid</h1>
+<p class="lead">Workers can get an offer after a higher-ranked applicant declines. Does anticipating those offers change where workers search and what they ask to be paid?</p>
+<div class="row"><div class="label">What do workers forecast?</div><div><button id="first">Ranking first</button> <button id="offer">Receiving an offer</button></div></div>
+<div class="stats" id="stats"></div>
+<div class="grid">
+<section><h2>Do beliefs settle?</h2><div class="note">Distance between beliefs and simulated competition</div><svg id="trace" viewBox="0 0 450 235" role="img" aria-label="Forecast error by training iteration"></svg>
+<p class="note" id="criterion"></p></section>
+<section><h2>Are forecasts accurate?</h2><div class="note">Observed rate by predicted probability on fresh markets</div><svg id="cal" viewBox="0 0 450 235" role="img" aria-label="Forecast calibration against perfect agreement"></svg>
+<p class="note">Each dot summarizes one ten-point probability band. The diagonal marks perfect agreement. Hover over a dot to inspect its bids.</p></section>
+</div>
+<section><h2>What changed in the market?</h2>
+<p class="note">The same 4,096 fresh markets under each policy. Counts and earnings are per market. Ranking, offer and hiring rates are per submitted bid.</p>
+<div class="scroll"><table><thead><tr><th>Belief rule</th><th>Searchers</th><th>Listings</th><th>Bids</th><th>Hires</th><th>First</th><th>Offers</th><th>Hired</th><th>Net earnings</th></tr></thead><tbody id="markets"></tbody></table></div>
+<p class="note">Net earnings subtract search and application costs from wages. The initial rule assumes two rivals and uses the same search calculation as the fitted rules.</p></section>
+<section><h2>Could one worker do better?</h2>
+<p>Only one worker changes strategy. Other workers face the same listings and use the fitted policy. Positive values favor the change.</p>
+<div class="scroll"><table><thead><tr><th>Change</th><th>Paired markets</th><th>Average gain</th><th>Approx. 95% interval</th></tr></thead><tbody id="probes"></tbody></table></div>
+<p class="note">Payoff subtracts the reservation wage on employment and all search and application costs. Wage tests move the surplus used to compute a bid by 5% in either direction and recheck whether to apply. Only eligible workers enter each comparison. Intervals use paired standard errors and are unadjusted for multiple comparisons.</p></section>
+<details><summary>Model and limitations</summary>
+<p>In training, one worker sits out so each job reveals the competition that a potential entrant would face from 99 other workers. The model groups jobs by the expected productivity of a random worker. It estimates the distribution of the match surplus needed to rank first or to reach the last offer. Empty jobs count too.</p>
+<p>Workers pay for a random sample before seeing actual job vectors. They use 24 hypothetical jobs to estimate the return to another listing and price each application separately. Employers rank applicants by output less wage. Workers retain the highest wage offered, and employers can turn to their next candidate.</p>
+<p>Convergence measures consistency within this approximation. The model pools similar jobs, approximates search by the value of a first win, and tests only four unilateral changes. A full equilibrium would require checking more strategies, including jointly optimizing several bids.</p></details>
+<p class="note"><a id="plan">Fitted EDSL plan</a> · <a id="results">Held-out results</a> · <a id="training">Belief table and training history</a></p>
+<script>
+const data=DATA_HERE;
+const by=id=>document.getElementById(id),pct=x=>(x*100).toFixed(1)+'%',f=x=>x.toFixed(2);
+function plot(id,series,max,xt,yt,other){
+ const x=v=>46+385*v,y=v=>197-177*v/max;
+ let html=yt.map(t=>'<path d="M46 '+y(t)+'H431" stroke="#d7e3df"/><text x="39" y="'+(y(t)+4)+'" text-anchor="end">'+pct(t)+'</text>').join('');
+ for(const [t,k] of xt)html+='<text x="'+x(t)+'" y="221" text-anchor="middle">'+k+'</text>';
+ html+='<path d="'+other(x,y)+'" stroke="#ae592b" stroke-dasharray="5 4" stroke-width="1.5"/>';
+ html+='<polyline points="'+series.map(([a,b])=>x(a)+','+y(b)).join(' ')+'" fill="none" stroke="#087e74" stroke-width="2.4"/>';
+ for(const [a,b,label] of series)html+='<circle cx="'+x(a)+'" cy="'+y(b)+'" r="4.4" stroke="white" fill="#00675f"><title>'+label+'</title></circle>';
+ by(id).innerHTML=html;
+}
+function show(k){
+ for(const b of ['first','offer'])by(b).setAttribute('aria-pressed',b===k);
+ const report=data[k+'_report'],history=data[k+'_training'].trace, v=report.after,n=history.length;
+ const outcome=k==='offer'?'offered':'first',title=k==='offer'?'Offer rate':'First-choice rate';
+ by('stats').innerHTML=[['Forecast',pct(v.predicted),'Average across bids'],[title,pct(v[outcome]),'Observed on fresh markets'],['Applications',f(v.bids),'Per market'],['Hires',f(v.hires),'Out of 20 vacancies']].map(([l,a,d])=>'<div><div class="label">'+l+'</div><b>'+a+'</b><span>'+d+'</span></div>').join('');
+ plot('trace',history.map((t,i)=>[i/(n-1),t.response_rmse,'Iteration '+(i+1)+' · '+pct(t.response_rmse)]),.23,[1,5,9,13,n].map(i=>[(i-1)/(n-1),i]),[0,.05,.10,.15,.2],(x,y)=>'M46 '+y(.005)+'H431');
+ by('criterion').textContent='The weighted root mean square difference stayed below 0.5 percentage points for three consecutive iterations. The fit stopped after '+n+' iterations of 2,048 markets each.';
+ const ticks=[0,.25,.5,.75,1];
+ plot('cal',report.calibration.filter(t=>t.n).map(t=>[t.predicted/t.n,t[outcome]/t.n,t.n+' bids · expected '+pct(t.predicted/t.n)+' · observed '+pct(t[outcome]/t.n)]),1,ticks.map(t=>[t,pct(t)]),ticks,(x,y)=>'M46 197L431 20');
+ by('markets').innerHTML=[['Initial',report.before,''],['Ranking first',data.first_report.after,'first'],['Receiving an offer',data.offer_report.after,'offer']].map(([name,m,id])=>'<tr class="'+(id===k?'active':'')+'">'+[name,f(m.searchers),f(m.views),f(m.bids),f(m.hires),pct(m.first),pct(m.offered),pct(m.hired),f(m.labor_earnings)].map(t=>'<td>'+t+'</td>').join('')+'</tr>').join('');
+ const labels={one_more:'Buy one more listing',one_less:'Buy one fewer listing',lower_wage:'Ask for lower wages',higher_wage:'Ask for higher wages'};
+ by('probes').innerHTML=report.probes.map(d=>'<tr><td>'+labels[d.change]+'</td><td>'+d.n+'</td><td>'+d.mean.toFixed(4)+'</td><td>'+(d.mean-1.96*d.se).toFixed(4)+' to '+(d.mean+1.96*d.se).toFixed(4)+'</td></tr>').join('');
+ by('plan').href=k+'_plan.json';by('results').href=k+'_report.json';by('training').href=k+'_training.json';
+}
+by('first').onclick=()=>show('first');by('offer').onclick=()=>show('offer');show('offer');
+</script></body></html>

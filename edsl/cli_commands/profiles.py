@@ -319,7 +319,13 @@ def _check_connectivity(
     url = config.get("EXPECTED_PARROT_URL") or "https://www.expectedparrot.com"
     api_key = config.get("EXPECTED_PARROT_API_KEY")
 
+    from edsl.config import account_key
     from edsl.coop import Coop
+
+    # A shell key would override the saved one, but profiles do not fall back to it.
+    shell_key = os.environ.get(account_key.KEY_VAR) and not account_key.in_use()
+    if not _has_value(api_key) and not shell_key:
+        api_key = account_key.load(url)
 
     coop = Coop(api_key=api_key, url=url)
     checks = {
@@ -342,7 +348,7 @@ def _check_connectivity(
         error(
             "CHECK_AUTH_REQUIRED",
             "No EXPECTED_PARROT_API_KEY is configured for this profile.",
-            suggestion="Run 'ep profiles update <name> --api-key <key>' or update .env.",
+            suggestion="Run 'ep auth login', 'ep profiles update <name> --api-key <key>', or update .env.",
             details=[data],
             exit_code=EXIT_USAGE,
         )
@@ -458,7 +464,12 @@ def _read_profile(path: Path) -> dict[str, str]:
 
 
 def _current_profile_values(env_path: Path) -> dict[str, str]:
+    from edsl.config import account_key
+
     values = dict(os.environ)
+    # A key saved for the user account is not copied into project files.
+    if account_key.in_use():
+        values.pop(account_key.KEY_VAR, None)
     values.update(_read_env_file(env_path))
     return {
         key: value
