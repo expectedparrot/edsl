@@ -8,7 +8,11 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
+foldhash = "0.2"
+itoa = "1"
+serde = "1"
+indexmap = { version = "2", features = ["serde"] }
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision", "float_roundtrip"] }
 sha2 = "0.10"
 unicode-casefold = "0.2"
 

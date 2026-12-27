@@ -60,15 +60,17 @@ def test_different_definitions_are_each_checked(count_full_checks):
     assert len(count_full_checks) == 3
 
 
-def test_list_constant_does_not_validate_decoded_tuple():
+def test_list_constant_does_not_validate_tuple():
     machine = counter()
     machine.constants["xs"] = [1]
     machine.fields["items"] = state_field(StateType.sequence(), constant("xs") + [2])
     machine.validate()
 
-    # Decoding turns the constant into a tuple, but the literal evaluates to a list.
+    # JSON round trips preserve lists. A hand-built tuple is different at runtime.
     decoded = Machine.from_dict(machine.to_dict())
-    assert decoded.to_dict() == machine.to_dict()
+    assert decoded.constants["xs"] == [1]
+    decoded.validate()
+    decoded.constants["xs"] = (1,)
     with pytest.raises(MachineValidationError, match="tuple"):
         decoded.validate()
 
