@@ -1,6 +1,6 @@
 ---
 name: edsl-shared-state-rust
-description: Compile an EDSL shared-state machine to Rust or WebAssembly, check parity with pure Python, benchmark simulations, or train a reinforcement learning (RL) agent through self-play using the compiled game.
+description: Compile EDSL simulation plans to Rust, benchmark compiled workers and verify Python parity, or compile individual machines to Rust or WebAssembly for reinforcement learning (RL) and self-play.
 ---
 
 # Compile and simulate EDSL shared state
@@ -13,6 +13,14 @@ Start with one serialized machine and a short trace of real commands. For author
 - For a standalone process, generate a native JSON Lines executable. For many candidate moves per decision, generate a Rust project and keep states in memory. For a browser host, choose WebAssembly.
 - For RL, start with the [self-play example](scripts/self_play.py) and [training and evaluation guide](references/self-play.md). The guide also covers adapting the Gruntz trainer to another game.
 
+## Compile a whole simulation plan
+
+For authoring discrete-event simulations and SimPy ports, start with `edsl:edsl-simulations`. Use `ep state plan plan.json` for a saved Simulation. `ep state run-plan plan.json --backend rust -o tables.json` runs the complete schedule and parameter grid. Compare against `--backend python`. Plans with `Ask` require the Python EDSL host. Use `ep state run-plan` or `plan.run(backend="rust")` for live decisions and `--replay tables.json` for offline playback. For plans without `Ask`, use `ep state compile plan.json --target native -o experiment` for a standalone executable that writes the result tables to stdout once. Check the exit code. Plans support native and rust source targets. The server and Wasm targets below apply to individual machines or bundles.
+
+For trusted plans, request typed Rust with `ep state run-plan plan.json --backend rust --optimize -o optimized.json` or `plan.compile(optimize=True)`. The default uses the general scheduler. Check the generated executable with `--require-typed` to catch runtime fallback. See [typed plans and event queues](references/typed-plans.md) for a runnable parity check, worker timing and the conditions for compiling a sorted sequence into a heap.
+
+For derived outcomes, [check the measured plan](references/typed-plans.md#derived-outcomes) before benchmarking. To analyze existing saved runs without compiling, use `ep skills show edsl-simulations --reference references/paired-experiments.md`.
+
 ## Compile and inspect
 
 Try one target in a fresh location. Replace `--example survey_quota` with a local Machine, SharedState or SharedStateMap JSON file, or a Survey or Jobs package with machine bindings.
@@ -20,10 +28,15 @@ Try one target in a fresh location. Replace `--example survey_quota` with a loca
 ```sh
 ep state compile --example survey_quota --target rust -o quota-src
 ep state compile --example survey_quota --target native -o quota
+ep state compile --example survey_quota --target server -o quota-server
 ep state compile --example survey_quota --target wasm -o quota.wasm
 ```
 
 Check the CLI exit code, JSON `status` and `warnings`. Use `data.machines` for the machine keys. An empty `data.native_modules` means the general Rust implementation is available without typed state accessors. Source generation needs only EDSL. Binary builds need stable Rust and Cargo, which may fetch locked dependencies. Wasm needs the `wasm32-unknown-unknown` target. Machine constants are embedded in the artifacts. Keep sensitive builds and the cache private.
+
+## Serve a compiled machine
+
+Use the server target for a standalone loopback HTTP API. Set a private random `EDSL_SERVER_TOKEN` (at least 16 visible ASCII characters) and run `./quota-server --port 0`. Read the JSON startup line for `url`, `docs` and `storage`. Send a bearer token for `/openapi.json` and all session requests. Use `POST /sessions` for a new ID. Discover command paths and input objects from the contract. Inspect `status` even on HTTP 200. The trusted host supplies `X-EDSL-Current` as a JSON object. Keep the token away from participants. Memory sessions end on shutdown. Set `EDSL_SERVER_DATABASE_URL` to a local PostgreSQL database for durable sessions and event logs.
 
 ## Check behavior before timing
 
