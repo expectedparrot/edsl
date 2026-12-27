@@ -70,6 +70,7 @@ edsl models
 edsl docs
 edsl skills
 edsl collections
+edsl knowledge
 edsl playbooks
 edsl search
 edsl clone
@@ -190,6 +191,80 @@ before running the clone example. Collection visibility does not change member
 visibility.
 See [Collections](/en/latest/collections) for a complete guide and a search
 example.
+
+## Knowledge bases
+
+A knowledge base is an evidence-backed, versioned record of facts about entities. Each
+fact is a typed claim that cites its evidence (source, verbatim excerpt,
+retrieval date) and says when it was true. Nothing is overwritten: when a value
+changes, `end` the old claim and `record` the new one; `supersede` corrects a
+wrong claim and `retract` withdraws one. Earlier values and beliefs stay in the
+history, and `records` can show any date.
+
+You can keep a knowledge base in one `.ep` file. Every command takes it with `--path` (or
+`EP_KNOWLEDGE`); each write is saved into the file as a new version, and a read
+adds nothing. `--snapshot FILE` keeps a copy of the source (saved page, PDF, API
+response) inside the knowledge base with its evidence.
+
+```bash
+ep knowledge init acme.ep --name "Acme research"
+export EP_KNOWLEDGE=acme.ep
+ep knowledge kind Company
+ep knowledge entity Company Acme
+ep knowledge question employees --for Company --type Int --label Employees
+ep knowledge record --subject Acme --question employees --value 12 --valid-from 2026-01-01 \
+  --source-title "Acme profile" --source-type web --url https://example.com/acme \
+  --retrieved-at 2026-01-02 --excerpt "Acme has 12 employees." --snapshot acme-profile.html \
+  --idempotency-key acme-employees-1
+ep knowledge records --kind Company
+ep knowledge end "$CLAIM_ID" --valid-to 2026-06-01 --reason "Headcount changed"
+ep knowledge record --subject Acme --question employees --value 15 --valid-from 2026-06-01 \
+  --source-title "Hiring post" --source-type web --url https://example.com/jobs \
+  --retrieved-at 2026-06-02 --excerpt "We are now 15 people."
+ep knowledge records --kind Company --valid-at 2026-03-01
+ep knowledge snapshot "$EVIDENCE_ID" -o acme-profile.html   # the source copy, byte for byte
+ep knowledge log acme.ep                                     # one version per write
+ep knowledge export --format agent-list --kind Company --output acme-agents.ep
+ep knowledge export --format html --output acme.html   # self-contained explorer; click a value for its evidence
+ep knowledge doctor
+```
+
+For many writes in a row, a directory is faster: `ep knowledge unpack acme.ep acme`,
+work with `--path acme`, then `ep knowledge pack acme.ep -m "message"` to save one
+version. `unpack --ref HEAD~1` restores an older version.
+Retried writes with the same `--idempotency-key` write nothing new. `records`
+and EDSL exports show what is true now: `--valid-at DATE` shows another date,
+`--known-at DATE` shows only what had been recorded by then, and `--any-time`
+ignores claim dates. Two claims valid at the same time show as a list and appear
+in `conflicts` until one is ended or superseded. Set `CLAIM_ID` and `EVIDENCE_ID`
+from `ep knowledge claims`.
+
+The earlier Dossier preview used different names. Use `ep knowledge`,
+`EP_KNOWLEDGE` and `from edsl import KnowledgeBase` with existing files.
+Opening a directory preserves its layout. Saving a new version of an older
+`.ep` file keeps the earlier commits readable.
+
+Pushing knowledge bases to Expected Parrot is not supported yet.
+
+In Python:
+
+```python
+from edsl import KnowledgeBase
+
+kb = KnowledgeBase("Acme research", path="acme")
+kb.kind("Company")
+kb.entity("Company", "Acme")
+kb.question("employees", "Company", "Int")
+kb.record("Acme", "employees", 12, valid_from="2026-01-01", source_title="Acme profile",
+         source_type="web", url="https://example.com/acme", retrieved_at="2026-01-02",
+         excerpt="Acme has 12 employees.")
+kb.records("Company")          # [{'entity_id': ..., 'entity_name': 'Acme', 'employees': 12}]
+kb.records("Company", valid_at="2026-03-01", known_at="2026-03-15")
+kb.git.save("acme.ep", "First pass")
+kb.kind("Market")
+kb.git.save("acme.ep", "Add markets")
+KnowledgeBase.git.load("acme.ep", ref="HEAD~1")
+```
 
 ## Documentation Search
 
