@@ -98,6 +98,9 @@ def supports(q, settings=None):
     data = q.to_dict(add_edsl_version=False)
     if "{{" in str(data) or "{%" in str(data):
         return False
+    if any(data.get(setting) for setting in ("item_labels", "column_labels", "cell_labels")):
+        # The printed grid shows rows and options, which here are keys, not wording.
+        return False
     if k == "drawing" and q.initial_lines and not _PRINTED_GEOMETRY.get():
         # Locked geometry must never be read as respondent ink. Only a reader that
         # subtracts the blank form (paper_local) can print it.

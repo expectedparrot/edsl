@@ -78,6 +78,27 @@ prices = map_sequence(
 )
 ```
 
+Sequences can be sorted. `sort_items` computes a key from each item: a number,
+text, or a list of numbers and text compared position by position. It is
+stable: items with equal keys keep their input order in either direction.
+Combine it with `take` for a leaderboard view:
+
+```python
+from edsl.sharedstate import local, sort_items, take
+
+top_10 = take(
+    sort_items(field("scores"), item="entry", key=local("entry").get("score"), descending=True),
+    10,
+)
+# or, chained:
+top_10 = field("scores").sorted_by(
+    item="entry", key=local("entry").get("score"), descending=True
+).taken(10)
+```
+
+Every key must have the same shape: all numbers, all text, or lists whose
+positions agree. Booleans, missing values and records are rejected.
+
 These operations traverse finite collections and are serializable; the current
 interpreter does not impose general collection-size or execution-cost limits. `choose`, `and`, and `or`
 short-circuit so guarded lookups are safe.

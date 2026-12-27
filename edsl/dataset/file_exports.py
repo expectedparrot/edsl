@@ -301,10 +301,12 @@ class DocxExport(FileExport):
         try:
             from docx import Document  # type: ignore
         except ImportError as exc:
+            from ..utilities.optional_packages import install_command
             from .exceptions import DatasetImportError
 
             raise DatasetImportError(
-                "The python-docx package is required for DOCX export. Install it with 'pip install python-docx'."
+                "The python-docx package is required for DOCX export. "
+                f"Install it with: {install_command('edsl[file-formats]')}"
             ) from exc
 
         import json

@@ -15,7 +15,7 @@
     "call_market_settle@1"
   ],
   "artifact_sha256": {
-    "experiment.json": "b81a6360d995ed6afded4c23c6137ec4aeaae3760395d6cb420cd8a4c232c65d",
+    "experiment.json": "f4466598b60bafaa329a8eac06f65365fc800ec349f76796b5a1fd50f482fb75",
     "responses.json": "5bd862c057f82d6c56c33ab735ac9c16cf0c279e1b8ba639da5b1a51bc2b956e",
     "expected.json": "87e62599ea9b6c55abfa9d77bc780d9f9181862cb08d7c151c7996b08c732f74"
   },

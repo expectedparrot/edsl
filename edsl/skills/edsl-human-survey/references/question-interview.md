@@ -4,7 +4,26 @@ For a fixed questionnaire spoken one item at a time, see [voice surveys](voice-s
 
 Use `ep open survey.ep` to review the saved interview guide and turn limit in the local HTML before fielding the survey.
 
-`QuestionInterview` is supported by humanize. Respondents get a chat interface for text mode or a voice call interface for voice mode. The `question_text` is not displayed to the respondent — it is used internally. The input mode is controlled via `humanize_schema`:
+`QuestionInterview` is supported by humanize. Respondents get a chat interface for text mode or a voice call interface for voice mode. The `question_text` is not displayed to the respondent — it is used internally. Set the input mode in `humanize_schema`.
+
+Before deploying, confirm the researcher's choice of text, voice or both if
+they haven't specified one. Set the chosen mode explicitly. The product
+defaults to text. Recommend `multilingual` unless a specific language is needed.
+For example, when respondents can choose either mode, configure both paths.
+
+```json
+{
+  "questions": {
+    "interview": {
+      "interview_mode": "both",
+      "text_interview_config": {"language": "multilingual"},
+      "voice_interview_config": {"language": "multilingual"}
+    }
+  }
+}
+```
+
+Replace `interview` with the saved question name.
 
 | `interview_mode` | Behavior |
 |-----------------|----------|
@@ -13,6 +32,17 @@ Use `ep open survey.ep` to review the saved interview guide and turn limit in th
 | `"both"` | Respondent chooses between text and voice |
 
 In a text interview, respondents can dictate into the composer and edit their messages before sending. A voice interview is a live conversation with the AI interviewer. Under `both`, respondents choose between the two. Ordinary survey questions can separately use [voice surveys](voice-surveys.md).
+
+### Who asks the questions
+
+The default `interview_role` is `"interviewer"`. Choose `"interviewee"` for a participant-led interview in text, voice or both. Put the AI's identity in the question text and its background, perspective and knowledge limits in the guide. The AI greets the participant in character and waits for a question. Give the participant their instructions in `intro_screen.instruction`.
+
+```bash
+ep humanize schema create --survey survey.ep --interview-mode conversation=both --interview-role conversation=interviewee --output web.json
+ep humanize schema validate --survey survey.ep --schema web.json
+```
+
+The equivalent Python setting is `{"questions": {"conversation": {"interview_role": "interviewee"}}}`. Use participant-controlled ending. Interviewer checklists, structured questions and interviewer-gated ending conflict with the participant leading the interview. Transcript labels stay the same in both modes. The AI's messages use `interviewer` and the human's use `respondent`.
 
 ### Intro screen (`intro_screen`)
 
@@ -67,7 +97,7 @@ When talking to the researcher, ask which **voice** or how the interviewer shoul
 
 Allowed `voice_option` ids: `alloy`, `ash`, `ballad`, `cedar`, `coral`, `echo`, `marin`, `sage`, `shimmer`, `verse`. Unknown ids are rejected.
 
-GPT-Live only ids: `beacon`, `bossa`, `brise`, `cinder`, `delta`, `flitz`, `gleam`, `harema`, `juni`, `meridian`, `nira`, `noeul`, `nuri`, `quartz`, `ripple`, `shida`, `sillage`, `stone`, `tempo`, `vesper`, `willow`. These are spoken only in Voice only interviews, which run on GPT-Live; a Voice + live transcript interview uses the default voice instead. If the researcher picks one, tell them that in plain words.
+GPT-Live only ids: `beacon`, `bossa`, `brise`, `cinder`, `delta`, `flitz`, `gleam`, `harema`, `juni`, `meridian`, `nira`, `noeul`, `nuri`, `quartz`, `ripple`, `shida`, `sillage`, `stone`, `tempo`, `vesper`, `willow`. These are spoken only in Voice only interviews, which run on GPT-Live; a Voice + live transcript interview uses the default voice instead. If the researcher picks one, tell them that in plain words. The owner can change this preference under Settings → Interviews → Interview preferences.
 
 Full supported language list and multilingual guidance → `references/interview-languages.md` (shared with text mode). If a **prior question** selects the interview language, fork one `QuestionInterview` per language and skip-route — do not try to Jinja the language field (see that reference).
 
@@ -199,7 +229,14 @@ scenarios = ScenarioList([Scenario({key: FileStore(path) for key, path in stimul
 info = Survey([q_design_reactions]).by(scenarios).humanize(
     human_survey_name="Package design interviews",
     scenario_list_method="single_scenario",
-    humanize_schema={"questions": {"design_reactions": {"interview_mode": "text"}}},
+    humanize_schema={
+        "questions": {
+            "design_reactions": {
+                "interview_mode": "text",
+                "text_interview_config": {"language": "multilingual"},
+            }
+        }
+    },
 )
 ```
 

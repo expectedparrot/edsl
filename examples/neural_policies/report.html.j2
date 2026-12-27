@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Who wanted to move? · Expected Parrot</title>
+<style>
+*{box-sizing:border-box}
+body{--ink:#142e35;--accent:#07695f;--muted:#4c6468;--line:#d4e1de;margin:0;color:var(--ink);background:#fbfcf9;font:16px/1.53 -apple-system,BlinkMacSystemFont,Arial,sans-serif}
+main{max-width:1080px;margin:auto;padding:34px 32px 70px}
+header,.bar,.legend,.controls,.measures{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+header{font-size:13px;border-bottom:1px solid var(--line);padding-bottom:14px;color:var(--muted)}
+header strong{font-size:16px;color:var(--accent)}
+h1{font:normal clamp(42px,6vw,66px)/1.07 Georgia,serif;letter-spacing:-.04em;margin:32px 0 14px}
+h2{font-size:23px;letter-spacing:-.03em;margin:0}
+p{max-width:78ch;margin:12px 0 22px}
+.lead{font:21px/1.48 Georgia,serif;max-width:75ch}
+select{font:inherit;color:var(--ink);background:white;border:1px solid #b0c8c2;border-radius:6px;padding:6px}
+label{font-size:14px;font-weight:550}
+.bar{margin:28px 0 14px}
+section{margin-top:32px;padding-top:24px;border-top:1px solid var(--line)}
+.grids,.scores{display:grid;grid-template-columns:repeat(3,1fr);gap:24px}
+figure{margin:0}
+canvas{display:block;width:100%;aspect-ratio:1}
+figcaption{padding:6px 0 13px;font-weight:650}
+.measures{gap:5px;margin:8px 0 4px;font-size:14px;font-variant-numeric:tabular-nums}
+.measures b{font-size:21px}
+.muted,.legend{color:var(--muted);font-size:14px}
+.legend{justify-content:center;gap:18px;margin:16px 0}
+.legend span:before{content:'';display:inline-block;width:11px;height:11px;margin-right:5px;background:#d8e1df}
+.legend .a:before{border-radius:50%;background:#176e9c}
+.legend .b:before{background:#e17a31}
+.callout{background:#e9f3ef;border-left:4px solid var(--accent);padding:15px 20px}
+.scores{margin:20px 0}
+.scores>div{border-top:1px solid var(--line);padding-top:10px}
+.scores b{display:block;font-size:21px;color:var(--accent);font-variant-numeric:tabular-nums}
+details summary{cursor:pointer;font-weight:bold}
+@media(max-width:700px){
+main{padding:20px 16px 40px}.lead{font-size:18px}label,select{font-size:16px}
+.grids,.scores{grid-template-columns:1fr;gap:11px}
+figure{display:grid;grid-template-columns:45% 1fr;column-gap:15px;align-content:center;align-items:center}
+figure canvas{grid-area:1/1/4/2}
+figcaption{padding:0;font-size:15px}
+.measures{margin:0;align-items:baseline;flex-direction:column;font-size:13px;gap:0}
+.muted{font-size:13px}.legend{font-size:12px;gap:10px}
+}
+</style>
+</head>
+<body>
+<main>
+<header><strong>Expected Parrot</strong><span>Simulation study &nbsp; / &nbsp; Synthetic data</span></header>
+<h1>Who wanted to move?</h1>
+<p class="lead">A resident can ask for a new home and lose the vacancy lottery. What happens if we train a neural network to predict who moved, then let it decide who asks?</p>
+<div class="bar"><h2>One starting city, three decision rules</h2>
+<div class="controls"><label>Lottery seed <select id="seed"></select></label>
+<label>Score cutoff <select id="cutoff"><option value="0.5">0.50</option><option value="0.25">0.25</option></select></label></div></div>
+<div id="grids" class="grids"></div>
+<div class="legend"><span class="a">Group A</span><span class="b">Group B</span><span>Vacant</span></div>
+<div class="callout" id="result" aria-live="polite"></div>
+<p class="muted" id="context"></p>
+<section>
+<h2>Inspect a single decision</h2>
+<p>Change the neighborhood to see what each resident would do. The original rule asks for a move below 40% of occupied neighbors in the resident’s group. Each network asks when its score exceeds the cutoff above.</p>
+<div class="controls"><label>Occupied neighbors <select id="occupied"></select></label>
+<label>In the resident’s group <select id="same"></select></label></div>
+<div id="scores" class="scores" aria-live="polite"></div>
+<p id="agreement" class="muted"></p>
+</section>
+<section>
+<h2>What did the networks learn?</h2>
+<p id="training"></p>
+<p id="holdout"></p>
+<p>Completed moves reflect both the desire to leave and the supply of vacancies. Applying a cutoff to that combined score and then running another lottery can suppress demand twice. The same issue arises with job offers and hires, or with loan applications and approvals.</p>
+<details><summary>Design and limitations</summary>
+<p>Both models use the same two counts, four hidden tanh units and one sigmoid output. Training uses the first decision in each of twelve 10 × 10 cities. Four other cities supply the test cases. Each network was fitted once. We evaluated the frozen networks in the resident machines using the same starting layout and matched lottery seeds for all policies. The cutoff affects only the neural policies. Changing the neighborhood above inspects a hypothetical decision and leaves the city runs unchanged.</p>
+<p>These are synthetic outcomes under a known rule. The test cities share the training mechanism. Matching it says nothing about the external validity of a model of human preferences. Seeds change the lottery, so variation across these runs omits uncertainty from fitting a new network or drawing a new starting city.</p>
+</details>
+</section>
+</main>
+<script>
+const study=__STUDY_DATA__;
+const names=['Original rule','Trained on requests','Trained on moves'];
+const el=id=>document.getElementById(id);
+const pct=x=>(x*100).toFixed(2)+'%';
+const actions=['Stay','Request a move'];
+function options(id,items,value){
+ const select=el(id);
+ select.replaceChildren(...items.map(n=>new Option(n,n)));
+ select.value=String(value);
+}
+const seeds=[...new Set(study.runs.map(r=>r.seed))];
+options('seed',seeds,seeds[0]);
+const range=n=>Array.from({length:n+1},(_,i)=>i);
+options('occupied',range(8),8);
+function sameOptions(){options('same',range(+el('occupied').value),Math.min(+el('occupied').value,+el('same').value))}
+options('same',range(8),3);
+el('grids').innerHTML=names.map((name,i)=>'<figure><figcaption>'+name+'</figcaption><canvas width="900" height="900" role="img" id="board'+i+'"></canvas><div class="measures"><b id="pairs'+i+'"></b><span id="round'+i+'"></span></div><div class="muted" id="requests'+i+'"></div></figure>').join('');
+function draw(canvas,grid){
+ const ctx=canvas.getContext('2d'),size=study.side,w=canvas.width/size;
+ ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);
+ for(let j=0;j<grid.length;j++){
+  const x=j%size*w,y=Math.floor(j/size)*w;
+  ctx.fillStyle=grid[j]==='A'?'#176e9c':grid[j]==='B'?'#e17a31':'#d8e1df';
+  if(grid[j]==='A'){ctx.beginPath();ctx.arc(x+w/2,y+w/2,w*.46,0,Math.PI*2);ctx.fill()}
+  else ctx.fillRect(x+w*.06,y+w*.06,w*.88,w*.88);
+ }
+}
+function showChoice(){
+ const cut=+el('cutoff').value;
+ const choice=study.choices.find(r=>r.s===+el('same').value&&r.o===+el('occupied').value);
+ el('scores').innerHTML=names.map((name,i)=>{
+  const yes=i===0?choice.rule:choice.scores[i-1]>cut;
+  const score=i===0?(choice.o?pct(choice.s/choice.o)+' in group':'No occupied neighbors'):'Score '+choice.scores[i-1].toFixed(4);
+  return '<div>'+name+'<b>'+actions[+yes]+'</b>'+score+'</div>'
+ }).join('');
+ const matches=i=>study.choices.filter(r=>(r.scores[i]>cut)===r.rule).length;
+ el('agreement').textContent='Across all 45 possible count combinations, the request model matches the original rule in '+matches(0)+' cases and the move model in '+matches(1)+'. Each combination counts once.';
+}
+function showBoards(){
+ const seed=+el('seed').value,cut=+el('cutoff').value;
+ const trials=study.runs.filter(r=>r.seed===seed&&(r.policy==='rule'||r.cutoff===cut));
+ trials.forEach((trial,i)=>{
+  const canvas=el('board'+i);
+  const value=pct(trial.similarity);
+  const time='Round '+trial.rounds;
+  const count=trial.initial_requests+' initial requests';
+  canvas.setAttribute('aria-label',names[i]+', '+time+', '+value+' same-group pairs, '+count);
+  draw(canvas,trial.grid);
+  el('pairs'+i).textContent=value;el('round'+i).textContent=time;el('requests'+i).textContent=count;
+ });
+ const [rule,req,move]=trials;
+ const first=req.grid===rule.grid?'The request model reproduces the original final board. ':'The request model produces a different final board. ';
+ el('result').textContent=first+(move.rounds===0?'The move model stops at setup. Nobody scores above '+cut.toFixed(2)+', even though '+rule.initial_requests+' people wanted to move under the original rule.':'At a cutoff of '+cut.toFixed(2)+', the move model starts with '+move.initial_requests+' requests and ends with '+pct(move.similarity)+' same-group pairs.');
+ el('context').textContent='Final boards for a '+study.side+' × '+study.side+' city. Percentages are the shares of occupied neighboring pairs in the same group. '+(trials.every(r=>r.stop_reason==='until')?'Every run shown stopped with no outstanding requests.':'At least one run shown hit the round limit.');
+ showChoice();
+}
+el('training').textContent='Of '+study.train.n+' training decisions, '+study.train.requested+' were requests and only '+study.train.moved+' became moves. The two models saw the same neighborhoods. Only the training label changed.';
+el('holdout').textContent='At a 0.50 cutoff, the request model correctly identified '+study.test.correct[0]+' of '+study.test.n+' held-out decisions about whether to ask. The move model correctly identified '+study.test.correct[1]+'. Predicting that everyone stays would correctly identify '+(study.test.n-study.test.requested)+'.';
+el('occupied').onchange=()=>{sameOptions();showChoice()};
+el('same').onchange=showChoice;el('seed').onchange=el('cutoff').onchange=showBoards;
+showBoards();
+</script>
+</body>
+</html>

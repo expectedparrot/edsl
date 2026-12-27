@@ -87,7 +87,7 @@ def register(app):
         "-o",
         "destination",
         type=click.Path(path_type=Path),
-        help="Write one .md, .html, or .pdf file.",
+        help="Write one .md, .html, .docx or .pdf file.",
     )
     @click.option(
         "--output-dir",

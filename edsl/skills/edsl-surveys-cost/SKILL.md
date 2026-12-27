@@ -6,7 +6,7 @@ tags: [edsl, reference]
 
 # Estimated and recorded costs
 
-`ep jobs cost jobs.ep` estimates spend. `ep results cost results.ep` separates explicitly priced fresh replies from cached values, unpriced replies and unknown cache status. A recorded zero is priced. Null `actual_cost_usd` means the package cannot establish new charges. Inspect `by_cache_status` and `issues` before recording a total. [Estimation details](references/estimation-details.md) · [Calibration and branching](references/calibration-and-branching.md).
+`ep jobs cost jobs.ep` estimates the survey job only. When presenting estimates through the Research Agent, explain that Research Agent compute costs are deducted separately from the same credit balance. `ep results cost results.ep` separates explicitly priced fresh replies from cached values, unpriced replies and unknown cache status. A recorded zero is priced. Null `actual_cost_usd` means the package cannot establish new charges. Inspect `by_cache_status` and `issues` before recording a total. [Estimation details](references/estimation-details.md) · [Calibration and branching](references/calibration-and-branching.md).
 
 For a JSON delivery, convert with `ep inspect pilot.json --save pilot.ep` and audit the saved copy. Use `--by-question` for item costs and `--issue-limit` for more missing-price examples. Use the provider or account ledger to confirm charges.
 

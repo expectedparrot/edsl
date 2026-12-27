@@ -151,10 +151,12 @@ def _capture_review_screenshots_sync(
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as exc:
+        from edsl.utilities.optional_packages import playwright_command
+
         raise ImportError(
-            "Creating review screenshots requires Playwright. Install it with "
-            "`pip install playwright`, then run `playwright install chromium`, or "
-            "pass screenshot_paths to create_review_survey()."
+            "Creating review screenshots requires Playwright. Pass screenshot_paths "
+            "to create_review_survey(), or install Playwright with: "
+            f"{playwright_command()}"
         ) from exc
 
     destination = Path(output_dir)

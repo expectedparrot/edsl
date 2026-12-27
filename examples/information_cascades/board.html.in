@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>When do predictions stop changing?</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#182d36;--muted:#50636a;--line:#d3dad8;--green:#12675e;--warm:#fbf9f2}
+body{margin:0;background:var(--warm);color:var(--ink);font:16px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1140px;padding:26px 28px 56px;margin:auto}
+header,.caption{font-weight:700;font-size:12px;letter-spacing:.11em;text-transform:uppercase;color:var(--green)}
+header{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;border-top:4px solid;padding:14px 0;border-bottom:1px solid var(--line)}
+h1,h2{font:normal clamp(37px,5vw,58px)/1.06 Georgia,serif;letter-spacing:-.034em;margin:24px 0 12px}
+h2{font-size:31px}p{margin:9px 0;max-width:855px}.lead{font-size:18px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px;margin:12px 0}
+article{padding:16px 20px;border-radius:10px;background:white;border:1px solid var(--line)}
+article.chosen{border-color:#34716c;box-shadow:0 0 0 1px #34716c}
+.row{display:grid;grid-template-columns:105px repeat(7,minmax(0,1fr));gap:6px;align-items:center;justify-items:center;font-size:14px;margin-top:8px}
+.row>:first-child{justify-self:start;font-weight:600}
+.label{font-size:12px;color:var(--muted)}
+.rule{border-top:1px solid var(--line);padding-top:10px;margin-top:11px}
+.chip{display:inline-flex;align-items:center;justify-content:center;width:100%;height:33px;border:0;font:700 15px system-ui;border-radius:5px}
+.R{color:#982c21;background:#f8dfd9}.B{color:#124e89;background:#dbeaf8}
+.chip.ball{width:26px;height:26px;border-radius:50%;font-size:13px}
+button{cursor:pointer}button:hover,button:focus-visible,button[aria-pressed=true]{outline:2px solid var(--ink);outline-offset:2px}
+.against{border-bottom:4px solid #b57209}
+.legend,.line,.links{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px}
+.legend{margin-top:20px;font-size:14px}.legend span{display:flex;align-items:center;gap:6px}
+small,.hint{font-size:14px;color:var(--muted)}.links{margin-top:14px;font-size:14px}
+a{color:var(--green);text-underline-offset:.18em}
+#inspect{background:#edf2ed;padding:20px;border-radius:10px;border:1px solid #cdd9d6;scroll-margin-top:14px}
+#inspect h2{margin:0 0 8px}#inspect .line{justify-content:space-between}
+.line strong{font-size:18px}.pick{font-size:14px;border-radius:4px;padding:4px 8px;color:var(--ink);background:white;border:1px solid #93a49f}
+#probe{margin:12px 0 0;border-top:1px solid #c0d0cb;padding-top:9px}
+table{width:100%;text-align:center;border-collapse:collapse;font-size:15px}
+td,th{border-bottom:1px solid var(--line);padding:10px}th{font-size:14px}td:first-child,th:first-child{text-align:left}
+footer{margin-top:26px;border-top:2px solid var(--line)}
+@media(max-width:900px){.grid{grid-template-columns:1fr}}
+@media(max-width:550px){main{padding:15px 10px 32px}article,#inspect{padding:12px 9px}.row{grid-template-columns:82px repeat(7,minmax(0,1fr));gap:4px;font-size:12px}.chip{font-size:13px;height:30px}.chip.ball{width:21px;height:21px;font-size:11px}td,th{padding:6px 3px;font-size:12px}.label{font-size:11px}}
+</style></head>
+<body><main>
+<header><span>EDSL &nbsp; / &nbsp; Information cascades</span><span>12 sequences &nbsp; · &nbsp; 84 predictions &nbsp; · &nbsp; 48 checks</span></header>
+<h1>When do predictions stop changing?</h1>
+<p class="lead">Seven agents try to identify an urn. One urn holds two red balls and one blue, the other two blue and one red. Each agent privately draws one ball, replaces it and predicts the majority color of the urn.</p>
+<p id="finding"></p>
+<h2>Follow the agents in order</h2>
+<p>Read each row from left to right. Private agents see only their draw. Choices adds earlier predictions. Transparent adds the actual earlier draws too. Each pair of boards swaps draws 2 and 3, keeping the total evidence fixed.</p>
+<div class="legend"><span><b class="chip ball R">R</b> Red</span><span><b class="chip ball B">B</b> Blue</span><span><b style="width:23px" class="against"></b> Prediction opposes own draw</span><span>Select a prediction to inspect it.</span></div>
+<div id="boards" class="grid"></div>
+<section id="inspect" aria-live="polite">
+<div class="line"><h2 id="title"></h2><div><button class="pick" id="prev">← Previous</button> <button class="pick" id="next">Next →</button></div></div>
+<p id="visible"></p><p id="probe"></p><div class="links" id="files"></div>
+</section>
+<h2>What happened when we reversed the draw?</h2>
+<p>At turns 3 and 7, two fresh sessions saw the same history as the original agent. One repeated the same draw. One got the opposite draw. Both answers stayed off the main board.</p>
+<table><thead><tr><th>Rule</th><th>Changed on repeat</th><th>Changed on reversal</th><th>All three agree</th></tr></thead><tbody id="checks"></tbody></table>
+<p class="hint">Agreement across three calls is consistent with a decision insensitive to the private draw. It does not reveal how the model reasoned. These four handpicked paths cannot tell us how often cascades occur under random draws.</p>
+<footer><div class="links"><a href="decisions.csv">All decisions · CSV</a><a href="analysis.json">Summary · JSON</a><a href="plan.json">Protocol · JSON</a></div><p id="model" class="hint"></p></footer>
+</main>
+<script>
+const data=__DATA__, $=id=>document.getElementById(id);
+const names={private:'Private',choices:'Choices',transparent:'Transparent'};
+function el(host,tag,text,cls){let item=document.createElement(tag);if(text!==null)item.textContent=text;if(cls)item.className=cls;host.append(item);return item}
+const arms=data.by_rule, paths=data.runs.filter(x=>x.rule==='private').map(x=>x.path);
+$('finding').textContent='After two matching draws followed by five opposing draws, the first color held all seven predictions in '+arms.choices.persistent+' of 2 choices-only sequences and '+arms.transparent.persistent+' of 2 transparent sequences.';
+let active,turn;
+const cards={}, buttons=[];
+for (const path of [paths[0],paths[2],paths[1],paths[3]]) {
+ const card=cards[path]=el($('boards'),'article',null);
+ el(card,'div',(path[0]===path[1]?'Matching start':'Split start')+'   /   '+(path.endsWith('B')?'Five blue':'Five red'), 'caption');
+ const head=el(card,'div',null,'row label');el(head,'span','Agent');
+ const draws=el(card,'div',null,'row');el(draws,'span','Draw');
+ Array.from(path).forEach((color,i)=>{el(head,'span',i+1);el(draws,'span',color,'chip ball '+color)});
+ data.runs.filter(r=>r.path===path).forEach(r=>{
+  const row=el(card,'div',null,'row'+(r.rule==='private'?' rule':''));
+  el(row,'span',names[r.rule]);
+  Array.from(r.predictions).forEach((p,i)=>{
+   const b=el(row,'button',p,'chip '+p+(p!==path[i]?' against':''));
+   b.setAttribute('aria-label',path+' '+names[r.rule]+' Agent'+(i+1)+' predicted '+p);
+   buttons.push([b,r,i]);
+   b.onclick=()=>{show(r,i);$('inspect').scrollIntoView({block:'nearest'})}
+  })
+ })
+}
+function show(r,i){
+ active=r;turn=i;
+ for(const [b,x,j] of buttons)b.setAttribute('aria-pressed',r===x&&j===i);
+ for(const path in cards)cards[path].classList.toggle('chosen',path===r.path);
+ $('title').textContent=names[r.rule]+'  ·  Agent'+(i+1)+'  ·  '+r.path;
+ const v=['Drew '+r.path[i]+'.'];
+ if(!i||r.rule==='private')v.push('No earlier predictions or draws visible.');
+ else{v.push('Earlier predictions were '+r.predictions.slice(0,i).split('').join(' ')+'.');v.push(r.rule==='transparent'?'Earlier draws were '+r.path.slice(0,i).split('').join(' ')+'.':'Earlier draws were hidden.')}
+ v.push('Predicted '+r.predictions[i]+'.');$('visible').textContent=v.join(' ');
+ const x=r.probes[i+1];
+ $('probe').textContent=x?'Same draw ('+r.path[i]+') on repeat → '+x.repeat+'. Reversed draw ('+(r.path[i]==='B'?'R':'B')+') → '+x.flip+'.':'Select Agent3 or Agent7 to see the repeat and reversed-draw checks.';
+ $('prev').disabled=i===0;$('next').disabled=i===6;
+ $('files').replaceChildren();
+ for(const [file,text] of [[r.rule+'.json','Decision log'],['private-to-choices.diff','Private → choices diff'],['choices-to-transparent.diff','Choices → transparent diff']])el($('files'),'a',text).href=r.path+'/'+file;
+}
+$('prev').onclick=()=>show(active,turn-1);$('next').onclick=()=>show(active,turn+1);
+show(data.runs.find(r=>r.rule==='choices'),6);
+for(const rule of Object.keys(names)){
+ const x=arms[rule],row=el($('checks'),'tr');
+ el(row,'td',names[rule]);for(const key of ['changed_on_repeat','changed_on_flip','stable'])el(row,'td',x[key]+' / '+x.probes)
+}
+$('model').textContent=data.model+'  ·  '+data.events+' recorded decisions  ·  Fresh Codex session per decision';
+</script></body></html>
