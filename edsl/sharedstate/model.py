@@ -12,10 +12,13 @@ from typing import Any, Mapping
 from uuid import uuid4
 
 from edsl._data_contracts import canonical_data
+from edsl.base import Base
+from ..utilities.object_markdown import MarkdownPreviewMixin
 
 from .dsl import Machine
-from .exceptions import SharedStateAuthoringError
+from .exceptions import SharedStateAuthoringError, StateStepDecodeError
 from .refs import AnswerRef, ContextRef
+from .state_git import SharedStateGitDescriptor
 
 
 def canonical_json(value: Any) -> str:
@@ -62,6 +65,12 @@ class SharedState:
             machine.validate()
         object.__setattr__(self, "machines", dict(machines))
         object.__setattr__(self, "definition_version", 1)
+
+    def compile(self, target="rust"):
+        """Generate one Rust project containing all named machines."""
+        from .rust_compiler import RustCompiler
+
+        return RustCompiler(self, target=target)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -142,6 +151,90 @@ class StateWrite(StateStep):
 @dataclass(frozen=True)
 class StateRead(StateStep):
     pass
+
+
+def validate_step_binding(step, question, available):
+    """Check a read/write at its actual question anchor before executing a survey."""
+    from edsl._data_contracts import validate_data
+    from .dsl import Expr, walk
+    from .dsl_runtime import Runtime
+
+    action = step.command if isinstance(step, StateWrite) else "read"
+    label = f"Question {question!r}, {step.target}.{action}"
+    values = (step.scope, getattr(step, "inputs", {}))
+    try:
+        validate_data(_encode_ref(values), path=label)
+    except (TypeError, ValueError) as exc:
+        raise SharedStateAuthoringError(f"{label}: {exc}") from exc
+    for ref in walk(values):
+        if isinstance(ref, ContextRef) and (
+            not ref.path or ref.path[0] not in ("agent", "run", "interview_id")
+        ):
+            raise SharedStateAuthoringError(
+                f"{label}: unknown context reference {ref.path!r}"
+            )
+        if isinstance(ref, AnswerRef) and not isinstance(ref.question_name, str):
+            raise SharedStateAuthoringError(
+                f"{label}: expected a question name in answer reference"
+            )
+    machine = step.definition.machines.get(step.target)
+    if machine is None:
+        raise SharedStateAuthoringError(f"{label}: unknown machine target")
+    unavailable = {ref.question_name for ref in step.answer_refs} - available
+    if unavailable:
+        raise SharedStateAuthoringError(
+            f"{label}: unavailable answers {sorted(unavailable)}"
+        )
+    if isinstance(step, StateRead):
+        return
+    if not isinstance(step.inputs, Mapping):
+        raise SharedStateAuthoringError(
+            f"{label}: expected a mapping of command inputs"
+        )
+    if action == "$close":
+        if step.inputs:
+            raise SharedStateAuthoringError(f"{label}: explicit close takes no inputs")
+        return
+    command = machine.commands.get(action)
+    if command is None:
+        raise SharedStateAuthoringError(f"{label}: unknown command")
+    if command.timing not in ("before_question", "after_answer"):
+        raise SharedStateAuthoringError(
+            f"{label}: unknown command timing {command.timing!r}"
+        )
+    expected, supplied = set(command.inputs), set(step.inputs)
+    if expected != supplied:
+        raise SharedStateAuthoringError(
+            f"{label}: missing inputs {sorted(expected - supplied)}, extra inputs {sorted(supplied - expected)}"
+        )
+
+    dynamic = {
+        key
+        for key, value in step.inputs.items()
+        if any(isinstance(item, (AnswerRef, ContextRef)) for item in walk(value))
+    }
+    runtime = Runtime()
+    context = {
+        "constant": machine.constants,
+        "input": step.inputs,
+        "state": {},
+        "current": {},
+    }
+    for key, type_ in command.inputs.items():
+        if key in dynamic or any(
+            isinstance(item, Expr)
+            and item.op == "ref"
+            and item.kwargs.get("namespace") == "input"
+            and item.kwargs["name"].split(".")[0] in dynamic
+            for item in walk(type_)
+        ):
+            continue
+        try:
+            runtime._validate_type(key, step.inputs[key], type_, context)
+        except (ValueError, TypeError, LookupError, ArithmeticError) as exc:
+            raise SharedStateAuthoringError(
+                f"{label}: invalid input {key!r}: {exc}"
+            ) from exc
 
 
 @dataclass(frozen=True)
@@ -227,7 +320,8 @@ class MachineHandle:
     def __init__(self, owner: "ScopedState", name: str, machine: Machine):
         self.owner, self.name, self.machine = owner, name, machine
 
-    def command(self, name: str, **inputs: Any) -> StateWrite:
+    def command(self, name: str, /, **inputs: Any) -> StateWrite:
+        # name is positional-only so a command input may itself be called "name".
         if name not in self.machine.commands:
             raise SharedStateAuthoringError(
                 f"{self.machine.name} has no command {name!r}"
@@ -300,36 +394,115 @@ class ScopedState:
         return MachineHandle(self, name, machine)
 
 
-class SharedStateMap:
-    """Names a durable state resource whose entries are selected by scope."""
+class SharedStateMap(MarkdownPreviewMixin, Base):
+    """Names a durable state resource whose entries are selected by scope.
 
-    def __init__(self, definition: SharedState, *, state_id: str | None = None):
+    A state space holds exactly one machine plus its identity (``state_id``).
+    It is an EDSL object: ``.git.save()`` stores it as a versioned ``.ep``
+    package (see :mod:`edsl.sharedstate.state_git`), and ``.git.load(path,
+    ref=...)`` pins any committed or tagged version.
+    """
+
+    git = SharedStateGitDescriptor()
+    serialization_version = 2
+
+    def __init__(
+        self,
+        definition: SharedState,
+        *,
+        state_id: str | None = None,
+        description: str = "",
+    ):
         if not isinstance(definition, SharedState):
             raise SharedStateAuthoringError("definition must be a SharedState")
+        if len(definition.machines) != 1:
+            raise SharedStateAuthoringError(
+                "a SharedStateMap holds exactly one machine; use a separate "
+                f"SharedStateMap for each machine (got {sorted(definition.machines)})"
+            )
         if state_id is not None and (not isinstance(state_id, str) or not state_id.strip()):
             raise SharedStateAuthoringError("state_id must be a non-empty string")
+        if not isinstance(description, str):
+            raise SharedStateAuthoringError("description must be a string")
         self.definition = definition
         self.state_id = state_id or str(uuid4())
+        self.description = description
+
+    @property
+    def machine_name(self) -> str:
+        """The name surveys use to address the machine: ``by(scope).<name>``."""
+        return next(iter(self.definition.machines))
+
+    @property
+    def machine(self) -> Machine:
+        return self.definition.machines[self.machine_name]
 
     def by(self, scope: Any) -> ScopedState:
         return ScopedState(self, scope)
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
+    def to_dict(self, add_edsl_version: bool = True) -> dict[str, Any]:
+        data = {
             "type": "shared_state_map",
-            "version": 1,
+            "version": self.serialization_version,
             "state_id": self.state_id,
+            "description": self.description,
             "definition": self.definition.to_dict(),
         }
+        if add_edsl_version:
+            from edsl import __version__
+
+            data["edsl_version"] = __version__
+            data["edsl_class_name"] = "SharedStateMap"
+        return data
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "SharedStateMap":
-        if data.get("type") != "shared_state_map" or data.get("version") != 1:
+        if (
+            data.get("type") != "shared_state_map"
+            or data.get("version") != cls.serialization_version
+        ):
             raise SharedStateAuthoringError(
                 "unsupported shared state map serialization"
             )
         return cls(
-            SharedState.from_dict(data["definition"]), state_id=data["state_id"]
+            SharedState.from_dict(data["definition"]),
+            state_id=data["state_id"],
+            description=data.get("description", ""),
+        )
+
+    @classmethod
+    def example(cls) -> "SharedStateMap":
+        """A one-machine counter, the smallest useful state space."""
+        from .dsl import Command, StateType, arg, assign, field, state_field
+
+        counter = Machine(
+            name="Counter",
+            constants={},
+            fields={"count": state_field(StateType.number(), 0)},
+            commands={
+                "increment": Command(
+                    inputs={"by": StateType.number()},
+                    effects=(assign("count", field("count") + arg("by")),),
+                )
+            },
+            view={"count": field("count")},
+        )
+        return cls(
+            SharedState(counter=counter),
+            state_id="example-counter",
+            description="A shared counter.",
+        )
+
+    def code(self) -> str:
+        return f"SharedStateMap.from_dict({self.to_dict(add_edsl_version=False)!r})"
+
+    def _eval_repr_(self) -> str:
+        return self.code()
+
+    def _summary_repr(self) -> str:
+        return (
+            f"SharedStateMap({self.state_id!r}, "
+            f"{self.machine_name}={self.machine.name})"
         )
 
 
@@ -450,3 +623,55 @@ def step_from_dict(data: Mapping[str, Any]) -> StateStep:
             inputs=_decode_ref(data["inputs"]),
         )
     raise SharedStateAuthoringError(f"unknown state step kind {data['kind']!r}")
+
+
+def restore_survey_steps(questions, state_steps):
+    """Rebuild saved anchors without silently losing or moving a state operation."""
+    phases = ("before_writes", "reads", "writes")
+    names = {q.question_name for q in questions if hasattr(q, "question_name")}
+    if not isinstance(state_steps, Mapping) or set(state_steps) - set(phases):
+        raise SharedStateAuthoringError("Invalid survey state_steps phases")
+    for phase, anchors in state_steps.items():
+        if not isinstance(anchors, Mapping) or set(anchors) - names:
+            raise SharedStateAuthoringError(
+                f"Invalid question anchor in state_steps.{phase}: {list(anchors) if isinstance(anchors, Mapping) else anchors!r}"
+            )
+
+    def steps_at(phase, name):
+        items = state_steps.get(phase, {}).get(name, [])
+        if not isinstance(items, list):
+            raise SharedStateAuthoringError(
+                f"Question {name!r}: expected a list of {phase}"
+            )
+        for item in items:
+            try:
+                step = step_from_dict(item)
+                expected = "reads"
+                if isinstance(step, StateWrite):
+                    machine = step.definition.machines[step.target]
+                    command = machine.commands.get(step.command)
+                    expected = (
+                        "before_writes"
+                        if command and command.timing == "before_question"
+                        else "writes"
+                    )
+                if expected != phase:
+                    raise SharedStateAuthoringError(
+                        f"Question {name!r}: {step.target}.{getattr(step, 'command', 'read')} belongs in {expected}, found {phase}"
+                    )
+            except SharedStateAuthoringError:
+                raise
+            except (ValueError, KeyError, AttributeError, TypeError) as exc:
+                raise StateStepDecodeError(
+                    f"Question {name!r}: invalid {phase} step: {exc}"
+                ) from exc
+            yield step
+
+    rebuilt = []
+    for question in questions:
+        name = getattr(question, "question_name", "")
+        rebuilt.extend(steps_at("before_writes", name))
+        rebuilt.extend(steps_at("reads", name))
+        rebuilt.append(question)
+        rebuilt.extend(steps_at("writes", name))
+    return rebuilt

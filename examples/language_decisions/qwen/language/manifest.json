@@ -1,0 +1,16 @@
+{
+  "model": "qwen3.5:9b-mlx",
+  "mode": "language",
+  "experiments": {
+    "interpret": {
+      "runs": 18,
+      "decisions": 18,
+      "cache_entries": 3
+    },
+    "dispatch": {
+      "runs": 6,
+      "decisions": 72,
+      "cache_entries": 12
+    }
+  }
+}

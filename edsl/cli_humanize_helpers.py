@@ -23,9 +23,10 @@ def build_routes_input(
     *,
     read_json: Callable[[str], object],
     usage_error: Callable[[str], None],
+    summary: bool = False,
 ) -> Optional[list[dict]]:
     if routes_path:
-        if any([owner_email_template, respondent_email_template, template_file, respondent_filter_path, subject]):
+        if any([owner_email_template, respondent_email_template, template_file, respondent_filter_path, subject, summary]):
             usage_error("--routes cannot be combined with route helper options.")
         routes = read_json(routes_path)
         if isinstance(routes, list):
@@ -44,6 +45,7 @@ def build_routes_input(
         read_json=read_json,
         usage_error=usage_error,
         required=False,
+        summary=summary,
     )
     return [route] if route is not None else None
 
@@ -59,6 +61,7 @@ def build_route_input(
     read_json: Callable[[str], object],
     usage_error: Callable[[str], None],
     required: bool = True,
+    summary: bool = False,
 ) -> Optional[dict]:
     helper_supplied = any([
         owner_email_template,
@@ -66,6 +69,7 @@ def build_route_input(
         template_file,
         respondent_filter_path,
         subject,
+        summary,
     ])
     if route_path:
         if helper_supplied:
@@ -78,6 +82,8 @@ def build_route_input(
         if required:
             usage_error("Provide --route or route helper options.")
         return None
+    if summary and not owner_email_template:
+        usage_error("--summary needs --owner-email-template.")
     if owner_email_template and (respondent_email_template or template_file or respondent_filter_path):
         usage_error("Owner email routes cannot be combined with respondent email route options.")
     if owner_email_template:
@@ -91,6 +97,8 @@ def build_route_input(
         }
         if subject is not None:
             route["subject"] = subject
+        if summary:
+            route["summary"] = {"enabled": True}
         return route
 
     template = (

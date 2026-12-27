@@ -1,1 +1,1 @@
-Pull the responses and show me what people answered.
+Pull the responses people have submitted through the survey link and show me what they answered.

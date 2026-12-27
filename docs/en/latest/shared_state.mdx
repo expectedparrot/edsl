@@ -1,6 +1,6 @@
 ---
 title: "Shared-state manual"
-description: "Build shared state from first principles, from a typed poll to coordinated interviews."
+description: "Build shared state from first principles, from a typed poll to coordinated interviews and discrete-event simulations."
 ---
 
 <Note>
@@ -10,6 +10,11 @@ This is the canonical shared-state manual. The API is experimental. Read the [ex
 Shared state is data that several EDSL interviews can read and change. It makes
 group voting, bargaining, discussion boards, forecasting, auctions, and common
 task pools possible.
+
+You can also run machines without a survey. A [simulation plan](/en/latest/shared-state/simulation-plans)
+sets the sequence of commands, stopping conditions and observations to save.
+For queues, timeouts and resource contention, start with the
+[discrete-event example](/en/latest/shared-state/simulation-plans#discrete-events).
 
 The [execution contracts](/en/latest/coordinated-research/execution-contracts)
 define the current persistence, retry, definition-binding, and workflow
@@ -81,6 +86,7 @@ That plain-language description is the specification we will encode.
 ## Manual chapters
 
 - [Machines, commands, and views](/en/latest/shared-state/machines) — Define fields, atomic transitions, requirements, and participant-visible views.
+- [Simulation plans](/en/latest/shared-state/simulation-plans) — Simulate populations and event queues, vary parameters and compare Python with compiled Rust.
 - [Testing and serialization](/en/latest/shared-state/testing-and-serialization) — Test a machine without a survey and preserve its definition as versioned JSON.
 - [Scopes, surveys, and execution](/en/latest/shared-state/scopes-and-surveys) — Bind machines to groups, order interviews, and inspect persistent state provenance.
 - [Collections and lifecycle](/en/latest/shared-state/collections-and-lifecycle) — Build logs, derive collection views, and distinguish completion from closing.
