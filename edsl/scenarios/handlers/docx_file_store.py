@@ -41,9 +41,9 @@ class DocxMethods(FileMethods):
         try:
             import mammoth
         except ImportError:
-            print(
-                "mammoth is not installed. Please install it using 'pip install mammoth'."
-            )
+            from edsl.utilities.optional_packages import install_command
+
+            print(f"mammoth is not installed. Install it with: {install_command('mammoth')}")
             return
         from IPython.display import HTML, display
 

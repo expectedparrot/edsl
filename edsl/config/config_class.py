@@ -7,6 +7,7 @@ import platformdirs
 from dotenv import load_dotenv, find_dotenv
 from ..base import BaseException
 from ..base.base_class import RepresentationMixin
+from . import account_key
 import logging
 
 logger = logging.getLogger(__name__)
@@ -158,6 +159,7 @@ class Config(RepresentationMixin):
         logger.debug("Initializing Config class")
         self._set_run_mode()
         self._load_dotenv()
+        self._load_account_key()
         self._set_env_vars()
         logger.info(f"Config initialized with run mode: {self.EDSL_RUN_MODE}")
 
@@ -206,6 +208,16 @@ class Config(RepresentationMixin):
             raise InvalidEnvironmentVariableError(
                 f"Failed to parse .env file at '{dotenv_path}': {parse_errors}. "
                 f"Please check the file for syntax errors (each line should be KEY=VALUE)."
+            )
+
+    def _load_account_key(self) -> None:
+        """
+        Uses the key saved by signing in if the .env and environment have none.
+        """
+        if self.EDSL_RUN_MODE != "development-testrun":
+            account_key.activate(
+                os.getenv("EXPECTED_PARROT_URL")
+                or CONFIG_MAP["EXPECTED_PARROT_URL"]["default"]
             )
 
     def __contains__(self, env_var: str) -> bool:

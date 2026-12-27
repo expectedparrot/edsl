@@ -349,6 +349,26 @@ def test_humanize_support_advisory():
     assert "drawing widget" in warnings[0]
 
 
+def test_humanize_drawing_options():
+    from edsl.coop.coop_humanize_schema import (
+        DrawingHumanizeSchema,
+        HumanizeSchemaValidationError,
+        validate_humanize_schema,
+    )
+
+    default = DrawingHumanizeSchema()
+    assert (default.drawing_size, default.show_background_text) == ("large", False)
+
+    def check_options(options):
+        validate_humanize_schema(Survey([make()]), {"questions": {"sketch": options}})
+
+    for size in ("small", "medium", "large"):
+        check_options({"drawing_size": size, "show_background_text": True})
+    for bad in ({"drawing_size": "huge"}, {"show_background_text": "yes"}):
+        with pytest.raises(HumanizeSchemaValidationError, match=next(iter(bad))):
+            check_options(bad)
+
+
 def test_humanize_takes_a_submitting_indicator_but_no_time_limit():
     from edsl.coop.coop_humanize_schema import (
         HumanizeSchemaValidationError,

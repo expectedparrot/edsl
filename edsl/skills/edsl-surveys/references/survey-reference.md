@@ -226,6 +226,56 @@ row order is recorded with the result under
 what each respondent saw. Randomization changes presentation order, not answer
 keys. Decide it before fielding and preview pinned positions.
 
+#### Matrix labels
+
+Use labels when the displayed wording should differ from the saved value, such
+as long statements, translated wording or a description in each cell. Answers,
+rules and piping keep using the keys in `question_items` and `question_options`.
+
+```python
+q = QuestionMatrix(
+    question_name="service",
+    question_text="Rate our service.",
+    question_items=["speed", "care"],
+    question_options=["1", "2"],
+    item_labels={"speed": "Speed of service", "care": "Care taken"},
+    column_labels={"1": "Poor", "2": "Good"},
+    cell_labels={
+        "speed": {"1": "Slow", "2": "Fast"},
+        "care": {"1": "Careless", "2": "Careful"},
+    },
+)
+```
+
+The answer is still `{"speed": "2", "care": "1"}`.
+
+- Labeled rows and columns must be text, so use `"1"` rather than `1`. For numeric
+  options use `option_labels`.
+- `item_labels` and `column_labels` need a label for every row or column. Column
+  labels cannot be blank.
+- `cell_labels` maps each row to its columns. It needs fixed rows and columns.
+  List every row; a column left out of a row has no text.
+- Use `column_labels` or `option_labels`, not both. `option_labels` adds text
+  beside the option, can label only some options and allows numbers, as in
+  `{1: "Poor", 5: "Excellent"}`. `column_labels` replaces the option shown. If
+  the wording itself can be the saved answer, use it as the option and skip
+  both.
+- When rows are piped from an earlier answer, label every row that could appear.
+  Only the labels for the rows shown are used.
+- Labels can contain templates such as `{{ scenario.shop }}`.
+
+From the CLI, pass each setting as JSON:
+
+```bash
+ep surveys create --question-type matrix --question-name service \
+  --question-text "Rate our service." \
+  --question-item speed --question-item care \
+  --option 1 --option 2 \
+  --param 'item_labels={"speed":"Speed of service","care":"Care taken"}' \
+  --param 'column_labels={"1":"Poor","2":"Good"}' \
+  --output service.ep
+```
+
 ### QuestionCheckboxMatrix
 
 Use a checkbox matrix when each row can have zero or more selected options. The
@@ -249,6 +299,10 @@ q = QuestionCheckboxMatrix(
 A response has the form `{"answer": {"Monday": ["Exercise", "Reading"],
 "Tuesday": [], "Wednesday": ["Cooking"]}}`. Rows are required and selections
 must be declared options unless `permissive=True`.
+
+`randomize_items`, `items_to_pin`, `item_labels` and `column_labels` work as they
+do for [`QuestionMatrix`](#matrix-labels). `cell_labels` is for `QuestionMatrix`
+only.
 
 ### QuestionSideBySide
 
@@ -400,6 +454,12 @@ The respective answer values look like `"2026-05-20"`,
 `"2026-05-20T14:30:00-04:00"`, and `{"min": 25, "max": 60}`. For date-time
 questions, an answer without an offset (for example, `2026-05-20T14:30:00`) is
 invalid.
+
+Use bounds implied by the study. For an unbounded date, the Humanize calendar
+runs from 1900 to 100 years from now. For datetime bounds, establish the intended
+time zone first. Compare instants and use the offset in effect on each date.
+For example, 09:00 in New York is `2026-01-15T09:00:00-05:00` in January and
+`2026-05-15T09:00:00-04:00` in May.
 
 ### QuestionBudget
 
@@ -715,8 +775,9 @@ q = QuestionMarkdown(
 Pass `questions_to_randomize` to the `Survey` constructor to shuffle the order of
 answer options per respondent (controls for position bias). This works for **any
 question type that has options** — multiple choice, checkbox, rank, top-k, etc. —
-not just multiple choice. `questions_to_randomize` takes `question_name` values,
-not variable names.
+not just multiple choice. The exception is a linear scale, which is refused: use
+`randomize_scale_direction()` instead. `questions_to_randomize` takes
+`question_name` values, not variable names.
 
 ```python
 from edsl import QuestionMultipleChoice, QuestionCheckBox, QuestionRank, Survey
@@ -1230,6 +1291,33 @@ results = survey.by(scenario_list).by(agent_list).by(model_list).run(
 ```
 
 Descriptive labels can include the study name and run type to make jobs and results easier to identify.
+
+For several independent remote jobs, `RemoteJobQueue` bounds in-process
+concurrency and yields each `(job_id, results, error)` as it finishes:
+
+```python
+from edsl.jobs import RemoteJobQueue
+
+job = survey.by(model)
+with RemoteJobQueue(max_workers=2, polling_interval=5.0) as queue:
+    queue.submit(job, job_id="job-1")
+    for job_id, results, error in queue.results():
+        if error is None:
+            results.select("answer.*").print()
+```
+
+The queue explicitly requests remote execution and reports failed, partially
+failed, or cancelled jobs in `error`. A partial failure can include answers
+from the runner even before a Results UUID is available. It does not fall back to local provider calls.
+
+Temporary connection and server errors are retried while polling and fetching.
+For any error after submission, `error.job_uuid` identifies the remote job. Check
+it with `ep jobs status <job_uuid>` before resubmitting, as it may still be running.
+
+Submit Jobs-like objects with `queue.submit(job, job_id="optional-id")` first.
+Queue shutdown waits for submitted jobs by default but does not cancel work
+already running remotely. The queue is process-local and is not a durable
+scheduler.
 
 ---
 

@@ -508,9 +508,11 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
 
         coop_info = self._read_coop_info()
         if coop_info is None:
+            from edsl.coop.suggested_alias import suggested_alias
+
             info = self._instance.push(
                 description=description,
-                alias=alias,
+                alias=suggested_alias(Path(self.path).stem) if alias is None else alias,
                 visibility="private" if visibility is None else visibility,
                 expected_parrot_url=expected_parrot_url,
                 force=force,
