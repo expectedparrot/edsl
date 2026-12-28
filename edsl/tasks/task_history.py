@@ -249,6 +249,10 @@ class TaskHistory(RepresentationMixin):
         """Return a string representation of the TaskHistory."""
         return f"TaskHistory(interviews={self.total_interviews})."
 
+    def _eval_repr_(self) -> str:
+        """The base class's ``__str__`` uses this."""
+        return repr(self)
+
     def to_dict(self, add_edsl_version=True, offload_content=False):
         """
         Return the TaskHistory as a dictionary.

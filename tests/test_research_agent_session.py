@@ -156,3 +156,74 @@ def test_snapshot_keeps_original_transcript_with_autocrlf(tmp_path, monkeypatch)
     session.git.save(package, sync_coop=False)
     assert ResearchAgentSession.git.load(package, sync_coop=False).transcript == session.transcript
     assert ResearchAgentSession.git.load(package, ref="HEAD~1", sync_coop=False).transcript.encode("utf-8") == original
+
+
+def session_with_tools():
+    data = ResearchAgentSession.example().to_dict()
+    data["messages"] += [
+        {
+            "role": "assistant",
+            "content": "Checking.",
+            "tool_calls": [
+                {"id": "t1", "name": "Bash", "input": {"command": "ep check <s>"},
+                 "output": "<b>missing</b>", "is_error": True, "internal": "omit"},
+                {"name": "Read", "input": {"path": "a.md", "lines": [1, 2]}},
+            ],
+        },
+        {"role": "assistant", "content": "", "tool_calls": [{"name": "Bash", "output": "ok"}]},
+    ]
+    return ResearchAgentSession.from_dict(data)
+
+
+def test_tool_calls_round_trip(tmp_path):
+    session = session_with_tools()
+    assert session.messages[1]["tool_calls"] == [
+        {"id": "t1", "name": "Bash", "input": {"command": "ep check <s>"},
+         "output": "<b>missing</b>", "is_error": True},
+        {"name": "Read", "input": {"path": "a.md", "lines": [1, 2]}, "output": None, "is_error": False},
+    ]
+    path = tmp_path / "saved.ep"
+    session.git.save(path, sync_coop=False)
+    loaded = ResearchAgentSession.git.load(path, sync_coop=False)
+    assert loaded.to_dict() == session.to_dict()
+    assert eval(session.code()).to_dict() == session.to_dict()
+    data = json.loads(CliRunner().invoke(app, ["inspect", str(path)]).output)["data"]
+    assert (data["tool_call_count"], data["tool_error_count"]) == (3, 1)
+
+
+@pytest.mark.parametrize("embedded", [False, True])
+def test_reader_shows_tool_calls_safely(embedded):
+    html = session_with_tools().to_html(embedded=embedded)
+    assert ("ep-preview-theme" in html) == embedded
+    assert "3 tool calls, 1 failed" in html
+    assert "ep check &lt;s&gt;" in html and "&lt;b&gt;missing&lt;/b&gt;" in html
+    assert "<b>missing" not in html
+    assert "tool calls" not in ResearchAgentSession.example().to_html(embedded=embedded)
+
+
+def test_copies_do_not_share_tool_calls():
+    session = session_with_tools()
+    session.to_dict()["messages"][1]["tool_calls"][0]["input"]["command"] = "changed"
+    assert session.tool_calls[0]["input"] == {"command": "ep check <s>"}
+    plain = session.without_tool_calls()
+    assert plain.tool_calls == []
+    assert [m["content"] for m in plain.messages] == ["Review the survey.", "Checking."]
+    assert len(session.tool_calls) == 3
+
+
+def test_sessions_without_tool_calls_are_unchanged():
+    message = {"role": "user", "content": "Hi", "tool_calls": []}
+    data = {**ResearchAgentSession.example().to_dict(), "messages": [message]}
+    assert ResearchAgentSession.from_dict(data).messages == [{"role": "user", "content": "Hi"}]
+
+
+@pytest.mark.parametrize("calls", [
+    {"name": "Bash"}, ["Bash"], [{}], [{"name": "Bash", "input": "ls"}],
+    [{"name": "Bash", "output": ["text"]}], [{"name": "Bash", "is_error": "no"}],
+    [{"name": "Bash", "input": {"n": float("nan")}}], [{"name": "Bash", "id": 1}],
+])
+def test_bad_tool_calls_are_rejected(calls):
+    data = ResearchAgentSession.example().to_dict()
+    data["messages"][0]["tool_calls"] = calls
+    with pytest.raises(ValueError):
+        ResearchAgentSession.from_dict(data)

@@ -63,3 +63,5 @@ report["needs_people"], report["review_survey"]  # review_survey is None when no
 ```
 
 For question types and paper layouts (sliders, brackets, grids, digit bubbles) see `edsl:edsl-human-survey-paper`.
+
+Once ambiguous marks are resolved, use `edsl:edsl-results-scoring` to grade the saved Results with a separate answer key.

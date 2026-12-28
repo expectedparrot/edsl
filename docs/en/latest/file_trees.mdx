@@ -188,8 +188,16 @@ includes an `INVALID_SKILL_METADATA` warning.
 
 ## Compile Markdown to PDF
 
-Install Pandoc and XeLaTeX on your PATH. Call `to_pdf()` to compile a Markdown
-document from the loaded revision. It returns a PDF `FileStore`, and passing
+The agent install includes Pandoc and a browser for PDFs. Otherwise install
+them yourself:
+
+```bash
+pip install pypandoc_binary "edsl[screenshots]"
+python -m playwright install --only-shell chromium
+```
+
+When XeLaTeX is on your PATH, PDFs use it instead of the browser. Call
+`to_pdf()` to compile a Markdown document from the loaded revision. It returns a PDF `FileStore`, and passing
 an output path also writes the PDF there.
 
 ```python
@@ -211,20 +219,25 @@ documents with the local TeX toolchain. For WebP figures, install Pillow.
 The PDF compiler renders a temporary PNG from the captured WebP. Pass an installed
 body font with `font="Times New Roman"` when a document needs glyphs such as ○.
 
-## Export Markdown or HTML with embedded images
+## Export Markdown, HTML or Word with embedded images
 
-Give `export_document()` a Markdown or HTML output path. It reads one Markdown
+Give `export_document()` a Markdown, HTML or DOCX output path. It reads one Markdown
 source from the loaded revision and writes its referenced images into the output
-as base64 data URIs. The same source-selection rules as `to_pdf()` apply.
+as base64 data URIs for text formats or embedded media for Word. The same
+source-selection rules as `to_pdf()` apply.
 
 ```python
 tree = FileTree.load("post.ep")
 tree.export_document("article.md", source="reports/post.md")
 tree.export_document("article.html", source="reports/post.md")
+tree.export_document("article.docx", source="reports/post.md")
 ```
 
-Both exports require Pandoc. Markdown images (including reference-style images),
-HTML image tags, and responsive image candidates resolve relative to the source.
+All three exports require Pandoc. Word needs a build with embedded data files
+so the DOCX template is available in sandbox mode. The official Pandoc binaries
+include them. Use Markdown image syntax for Word. Markdown images (including
+reference-style images) resolve relative to the source. HTML and Markdown
+exports also resolve HTML image tags and responsive image candidates.
 Keep external image files in the tree and reference their relative paths.
 Ordinary hyperlinks remain links. Pandoc can normalize Markdown formatting.
 Some Markdown hosts block data URIs for images; open the HTML export in a
@@ -232,11 +245,12 @@ browser for a portable view.
 
 ## Export a saved revision from the CLI
 
-Use `-o` to choose a format by filename, or `--output-dir` to write all three
-formats from the same revision. Omit `--source` when the tree has one Markdown
+Use `-o` to choose a format by filename, or `--output-dir` to write Markdown,
+HTML and PDF from the same revision. Omit `--source` when the tree has one Markdown
 file. With several Markdown files, give the full path inside the tree.
 
 ```bash
+ep file-trees export post.ep --source reports/post.md -o article.docx
 ep file-trees export post.ep --source reports/post.md -o article.pdf
 ep file-trees export post.ep --source reports/post.md -o article.html
 ep file-trees export post.ep --source reports/post.md --ref HEAD~1 --output-dir exports/
@@ -244,7 +258,7 @@ ep file-trees export post.ep --source reports/post.md --ref HEAD~1 --output-dir 
 
 The last command writes `exports/post.md`, `exports/post.html`, and
 `exports/post.pdf`. Each file uses the selected source's basename. PDF exports
-also require XeLaTeX and accept an installed body font via `--font`.
+accept an installed body font via `--font`.
 
 The JSON receipt gives the selected `source`, its Git `commit`, and the path to
 each file in `outputs`. Use `referenced_images` to see which local files the

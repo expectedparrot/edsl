@@ -14,6 +14,8 @@ import subprocess
 from urllib.parse import urlsplit
 
 from edsl.cli_shared import private_output
+from edsl.utilities.pandoc import pandoc_missing, pandoc_path
+
 from .documents import image_path, nodes, read_document, select_markdown
 
 
@@ -84,15 +86,16 @@ class _HTMLImages(HTMLParser):
         return "".join(parts)
 
 
-TEXT_FORMATS = {
+DOCUMENT_FORMATS = {
     ".md": "markdown",
     ".markdown": "markdown",
     ".html": "html",
     ".htm": "html",
+    ".docx": "docx",
 }
 
 
-def prepare_document(tree, source, *, embed_images):
+def prepare_document(tree, source, *, embed_images, markdown_images_only=False):
     """Resolve image references from the parsed source and optionally embed their bytes."""
     referenced = set()
 
@@ -122,6 +125,9 @@ def prepare_document(tree, source, *, embed_images):
             if node["t"] == "Image":
                 target = node["c"][2]
                 target[0] = embed(target[0])
+            elif markdown_images_only and node["t"] in {"RawInline", "RawBlock"}:
+                # Word cannot embed raw HTML. Never pass through raw OpenXML.
+                node["c"] = ["html", ""]
             elif node["t"] in {"RawInline", "RawBlock"} and node["c"][0] == "html":
                 markup = node["c"][1]
                 node["c"][1] = _HTMLImages(markup, embed).rewrite(markup)
@@ -130,15 +136,17 @@ def prepare_document(tree, source, *, embed_images):
     except FileNotFoundError as exc:
         if exc.filename != "pandoc":
             raise
-        raise RuntimeError("FileTree document export requires pandoc on PATH.") from exc
+        raise RuntimeError(pandoc_missing("FileTree document export")) from exc
     except subprocess.CalledProcessError as exc:
         raise RuntimeError(f"Could not export {source}: {exc.stderr.strip()}") from exc
 
 
-def write_document(doc, source, destination, fmt):
-    writer = {"markdown": "markdown-raw_attribute", "html": "html5"}[fmt]
+def write_document(doc, source, destination, fmt, *, font=None):
+    writer = {"markdown": "markdown-raw_attribute", "html": "html5", "docx": "docx"}[
+        fmt
+    ]
     command = [
-        "pandoc",
+        pandoc_path(),
         "--sandbox",
         "--from=json",
         "--to",
@@ -146,8 +154,13 @@ def write_document(doc, source, destination, fmt):
         "--standalone",
         "--wrap=none",
     ]
+    if fmt == "docx":
+        # Pandoc otherwise emits a successful document with missing figures.
+        command.append("--fail-if-warnings")
     if fmt == "html" and not (doc["meta"].get("title") or doc["meta"].get("pagetitle")):
         command.extend(["--metadata", f"pagetitle={Path(source).stem}"])
+    if font:
+        command.extend(["--variable", f"mainfont={font}"])
     try:
         with private_output(destination) as temporary:
             subprocess.run(
@@ -163,10 +176,12 @@ def write_document(doc, source, destination, fmt):
 
 def export_document(tree, output_path, source):
     destination = Path(output_path)
-    fmt = TEXT_FORMATS.get(destination.suffix.lower())
+    fmt = DOCUMENT_FORMATS.get(destination.suffix.lower())
     if fmt is None:
-        raise ValueError("Choose a .md, .markdown, .html or .htm output path.")
+        raise ValueError("Choose a .md, .markdown, .html, .htm or .docx output path.")
     source = select_markdown(tree, source)
-    doc, _ = prepare_document(tree, source, embed_images=True)
+    doc, _ = prepare_document(
+        tree, source, embed_images=True, markdown_images_only=fmt == "docx"
+    )
     write_document(doc, source, destination, fmt)
     return destination

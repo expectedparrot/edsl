@@ -547,13 +547,13 @@ def render_standalone_html(
 {body}
 {_COPY_DIALOG}
 <script>
-const {data_variable} = {json_for_html(data)};
 function factLabel(value, label) {{
   if (!{data_variable}.embedded || String(value) !== "1") return label;
   return label.replace(/ies$/, "y").replace(/s$/, "");
 }}
 {_COPY_SCRIPT}
-{script}
+const {data_variable} = {json_for_html(data)};
+{script.lstrip()}
 </script>
 </body>
 </html>

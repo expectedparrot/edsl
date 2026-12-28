@@ -84,10 +84,9 @@ class QuestionDiagram(QuestionBase):
         try:
             import pydot
         except ImportError as e:
-            raise ImportError(
-                "QuestionDiagram requires pydot. Install it with `pip install pydot` "
-                "or `pip install 'edsl[viz]'`."
-            ) from e
+            from edsl.utilities.optional_packages import missing_package
+
+            raise missing_package("QuestionDiagram", "edsl[viz]", e) from e
 
         graphs = pydot.graph_from_dot_data(dot_source)
         if not graphs:

@@ -31,6 +31,24 @@ Schema patches are deep-merged, and lists replace the existing value (see
 Read the current schema with `ep humanize schema get <uuid> --out schema.json`
 before patching a list such as checklist items, and send the full new list.
 
+### Edit the questions online
+
+Edit a draft, then redeploy it. Use the `.ep` file the survey was published
+from. If there is none, save one from the live survey:
+
+```python
+from edsl import Coop, Survey
+
+info = Coop().get_human_survey(uuid)
+Survey.pull(info["survey_uuid"]).git.save("survey.ep")
+```
+
+Run `ep edit survey.ep`, wait for the user to finish, then `ep pull survey.ep`.
+
+Don't open `info["survey_uuid"]` itself in the online editor or patch it.
+Respondents get that copy, so changes reach them at once, even partway through,
+and responses to different wordings are mixed together.
+
 ### Redeploy with `.humanize()`
 
 Anything stored in the survey, scenario list, or agent list needs a new

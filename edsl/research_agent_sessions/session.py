@@ -1,6 +1,8 @@
 """A captured Research Agent session with a transcript and a FileTree."""
 
+from copy import deepcopy
 from datetime import datetime
+import json
 from uuid import UUID
 
 from edsl.base import Base
@@ -10,8 +12,47 @@ from edsl.utilities.object_markdown import MarkdownPreviewMixin
 from .persistence import session_git
 
 
+def _tool_call(call):
+    """Check one tool call and keep only the fields a session defines."""
+    if not isinstance(call, dict) or not isinstance(call.get("name"), str):
+        raise ValueError("Each tool call needs a name")
+    kept = {"name": call["name"], "input": call.get("input", {})}
+    if not isinstance(kept["input"], dict):
+        raise ValueError("Tool call input must be a dictionary")
+    try:
+        kept["input"] = json.loads(json.dumps(kept["input"], allow_nan=False))
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Tool call input must be valid JSON: {exc}") from exc
+    kept["output"] = call.get("output")
+    if kept["output"] is not None and not isinstance(kept["output"], str):
+        raise ValueError("Tool call output must be text, or None if there was none")
+    kept["is_error"] = call.get("is_error", False)
+    if not isinstance(kept["is_error"], bool):
+        raise ValueError("Tool call is_error must be true or false")
+    for key in ("id", "created_at"):
+        if call.get(key) is not None:
+            if not isinstance(call[key], str):
+                raise ValueError(f"Tool call {key} must be text")
+            kept[key] = call[key]
+    return kept
+
+
 class ResearchAgentSession(MarkdownPreviewMixin, Base):
-    """A versioned copy of the visible conversation and exported workspace files."""
+    """A versioned copy of a conversation, its tool calls and its workspace files.
+
+    Each message is a dictionary with ``role`` and ``content`` text, and optionally
+    ``created_at`` and ``tool_calls``. The calls are the ones the agent made after
+    that message, in order. Each has:
+
+    - ``name``: the tool, e.g. ``"Bash"``
+    - ``input``: a dictionary of its arguments
+    - ``output``: the text it returned, or None if it returned nothing
+    - ``is_error``: True if the call failed
+    - ``id`` and ``created_at``: optional text
+
+    Tool calls can hold file contents, paths and keys that the conversation never
+    shows. Review them before sharing a session, or share ``without_tool_calls()``.
+    """
 
     git = session_git()
 
@@ -54,6 +95,11 @@ class ResearchAgentSession(MarkdownPreviewMixin, Base):
                 if not isinstance(message["created_at"], str):
                     raise ValueError("Message timestamp must be text")
                 turn["created_at"] = message["created_at"]
+            calls = message.get("tool_calls")
+            if calls is not None and not isinstance(calls, list):
+                raise ValueError("Message tool_calls must be a list")
+            if calls:
+                turn["tool_calls"] = [_tool_call(call) for call in calls]
             self.messages.append(turn)
         self.title = title
         self.captured_at = captured_at
@@ -65,13 +111,26 @@ class ResearchAgentSession(MarkdownPreviewMixin, Base):
     def search_description(self):
         return "\n\n".join(filter(None, (self.title, self.description)))
 
+    @property
+    def tool_calls(self):
+        """Every tool call in the session, in order."""
+        return [call for m in self.messages for call in m.get("tool_calls", [])]
+
+    def without_tool_calls(self):
+        """Return a copy with only what was said."""
+        data = self.to_dict(add_edsl_version=False)
+        for message in data["messages"]:
+            message.pop("tool_calls", None)
+        data["messages"] = [m for m in data["messages"] if m["content"]]
+        return type(self).from_dict(data)
+
     def to_dict(self, add_edsl_version=True):
         data = {
             "session_id": self.session_id,
             "title": self.title,
             "description": self.description,
             "captured_at": self.captured_at,
-            "messages": [dict(m) for m in self.messages],
+            "messages": deepcopy(self.messages),
             "transcript": self.transcript,
             "files": self.files.to_dict(add_edsl_version=False),
         }
@@ -118,4 +177,5 @@ class ResearchAgentSession(MarkdownPreviewMixin, Base):
         return self.code()
 
     def _summary_repr(self):
-        return f"ResearchAgentSession({self.title!r}, {len(self.messages)} messages, {len(self.files)} files)"
+        calls = f", {len(self.tool_calls)} tool calls" if self.tool_calls else ""
+        return f"ResearchAgentSession({self.title!r}, {len(self.messages)} messages{calls}, {len(self.files)} files)"

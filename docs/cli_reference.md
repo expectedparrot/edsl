@@ -70,6 +70,7 @@ edsl models
 edsl docs
 edsl skills
 edsl collections
+edsl knowledge
 edsl playbooks
 edsl search
 edsl clone
@@ -191,6 +192,80 @@ visibility.
 See [Collections](/en/latest/collections) for a complete guide and a search
 example.
 
+## Knowledge bases
+
+A knowledge base is an evidence-backed, versioned record of facts about entities. Each
+fact is a typed claim that cites its evidence (source, verbatim excerpt,
+retrieval date) and says when it was true. Nothing is overwritten: when a value
+changes, `end` the old claim and `record` the new one; `supersede` corrects a
+wrong claim and `retract` withdraws one. Earlier values and beliefs stay in the
+history, and `records` can show any date.
+
+You can keep a knowledge base in one `.ep` file. Every command takes it with `--path` (or
+`EP_KNOWLEDGE`); each write is saved into the file as a new version, and a read
+adds nothing. `--snapshot FILE` keeps a copy of the source (saved page, PDF, API
+response) inside the knowledge base with its evidence.
+
+```bash
+ep knowledge init acme.ep --name "Acme research"
+export EP_KNOWLEDGE=acme.ep
+ep knowledge kind Company
+ep knowledge entity Company Acme
+ep knowledge question employees --for Company --type Int --label Employees
+ep knowledge record --subject Acme --question employees --value 12 --valid-from 2026-01-01 \
+  --source-title "Acme profile" --source-type web --url https://example.com/acme \
+  --retrieved-at 2026-01-02 --excerpt "Acme has 12 employees." --snapshot acme-profile.html \
+  --idempotency-key acme-employees-1
+ep knowledge records --kind Company
+ep knowledge end "$CLAIM_ID" --valid-to 2026-06-01 --reason "Headcount changed"
+ep knowledge record --subject Acme --question employees --value 15 --valid-from 2026-06-01 \
+  --source-title "Hiring post" --source-type web --url https://example.com/jobs \
+  --retrieved-at 2026-06-02 --excerpt "We are now 15 people."
+ep knowledge records --kind Company --valid-at 2026-03-01
+ep knowledge snapshot "$EVIDENCE_ID" -o acme-profile.html   # the source copy, byte for byte
+ep knowledge log acme.ep                                     # one version per write
+ep knowledge export --format agent-list --kind Company --output acme-agents.ep
+ep knowledge export --format html --output acme.html   # self-contained explorer; click a value for its evidence
+ep knowledge doctor
+```
+
+For many writes in a row, a directory is faster: `ep knowledge unpack acme.ep acme`,
+work with `--path acme`, then `ep knowledge pack acme.ep -m "message"` to save one
+version. `unpack --ref HEAD~1` restores an older version.
+Retried writes with the same `--idempotency-key` write nothing new. `records`
+and EDSL exports show what is true now: `--valid-at DATE` shows another date,
+`--known-at DATE` shows only what had been recorded by then, and `--any-time`
+ignores claim dates. Two claims valid at the same time show as a list and appear
+in `conflicts` until one is ended or superseded. Set `CLAIM_ID` and `EVIDENCE_ID`
+from `ep knowledge claims`.
+
+The earlier Dossier preview used different names. Use `ep knowledge`,
+`EP_KNOWLEDGE` and `from edsl import KnowledgeBase` with existing files.
+Opening a directory preserves its layout. Saving a new version of an older
+`.ep` file keeps the earlier commits readable.
+
+Pushing knowledge bases to Expected Parrot is not supported yet.
+
+In Python:
+
+```python
+from edsl import KnowledgeBase
+
+kb = KnowledgeBase("Acme research", path="acme")
+kb.kind("Company")
+kb.entity("Company", "Acme")
+kb.question("employees", "Company", "Int")
+kb.record("Acme", "employees", 12, valid_from="2026-01-01", source_title="Acme profile",
+         source_type="web", url="https://example.com/acme", retrieved_at="2026-01-02",
+         excerpt="Acme has 12 employees.")
+kb.records("Company")          # [{'entity_id': ..., 'entity_name': 'Acme', 'employees': 12}]
+kb.records("Company", valid_at="2026-03-01", known_at="2026-03-15")
+kb.git.save("acme.ep", "First pass")
+kb.kind("Market")
+kb.git.save("acme.ep", "Add markets")
+KnowledgeBase.git.load("acme.ep", ref="HEAD~1")
+```
+
 ## Documentation Search
 
 `ep docs` reads the currently published EDSL documentation from Mintlify. Public
@@ -260,6 +335,47 @@ Objects that have no `.ep` package format, such as prompts, are pushed from a `.
 ```bash
 edsl push prompt.json --alias research-brief --visibility private
 edsl inspect prompt.json
+```
+
+## Record local survey answers
+
+`ep surveys take` and `ep jobs take` record answers supplied by a person or coding agent without model calls. See the [worked example](en/latest/cli.mdx#take-a-survey-locally) for a survey you can build from scratch.
+
+| Input | Interviews by default |
+| --- | --- |
+| `ep surveys take survey.ep` | One interview |
+| Add `--agents people.ep` or `--scenarios places.ep` | One per list entry |
+| Supply both lists with a Survey | Every agent and scenario combination |
+| `ep jobs take jobs.ep` | The saved assignment schedule, including pairings |
+
+Use `--interview-index N` to select a single zero-based interview. Repeat that selection and the same inputs when resuming or exporting. Older drafts that cover only the first interview of a larger job require `--interview-index 0`.
+
+```bash
+ep jobs take jobs.ep --draft work.json --respondent coding-agent
+ep jobs take jobs.ep --draft work.json --answers reply.json
+ep jobs take jobs.ep --draft work.json -o responses.ep
+ep results select responses.ep --column 'answer.*'
+```
+
+Repeat the second command with fresh answers until `data.next` is null, then export. Keep the draft private.
+
+| Option | Behavior |
+| --- | --- |
+| `--respondent` | Records `coding-agent`, `human` or `unspecified` (default). A draft retains its original label. |
+| `--draft FILE.json` | Starts or resumes a draft. Omit `--answers` to inspect progress. |
+| `--answers FILE` | With a draft, submit one JSON object keyed by question name for the current interview. Use `-` to read stdin. Repeating a name replaces its answer. |
+| `--clear NAME` | Withdraw an answer in the current interview. Repeat for several names. |
+| `-o FILE` | Write a new Results file in assignment order. Export the draft in a separate call from the last update. |
+| `--partial` | Export completed interviews and a started interview, omitting untouched interviews. Answers needed for routing remain required. |
+
+Read `data.next.instructions`, any `respondent_instructions`, `answer_schema`, `constraints` and `response_instructions` before answering. Use the raw value the schema requests, including a numeric code when required. If a value fails validation, inspect `error.details[0].errors` and `error.details[0].expected`. The entire update is rejected with exit code 5.
+
+On multi-interview drafts, `data.updated_interview_index` identifies the row just changed. `data.interview_index` identifies the row now displayed. Finishing a row advances automatically. Track `data.completed_interviews` against `data.planned_interviews`.
+
+For direct export without a draft, supply one object for a single interview or an array in assignment order for multiple interviews. For a two-interview job with one numerical question named `count`, use the following command.
+
+```bash
+echo '[{"count":20},{"count":28}]' | ep jobs take jobs.ep --answers - --respondent coding-agent -o responses.ep
 ```
 
 ## Rehearse a saved job
@@ -397,6 +513,20 @@ edsl research-agent pull <session-uuid> --output ./session-copy
 ```
 
 Session listing returns one page at a time (50 by default, up to 200). Its response includes has_next and next_page so callers can request another page. Use files to list a session's files, download to save one file or a ZIP, and pull to extract the complete session (including chat_history.md) into a new local directory. Pull destinations must not already exist; extracted files and directories are private to your user.
+
+## Conversational surveys
+
+Create a link where an AI interviewer asks a published survey's questions. Share `data.url` with respondents. Anyone with it can use your credits, up to `--limit` (1,000 by default).
+
+```bash
+ep humanize conversation create HUMAN_SURVEY_UUID --name "Pilot" --live-calls --limit 500
+ep humanize conversation list HUMAN_SURVEY_UUID
+ep humanize conversation update HUMAN_SURVEY_UUID --limit 1000
+ep humanize conversation pause HUMAN_SURVEY_UUID
+ep humanize conversation resume HUMAN_SURVEY_UUID
+```
+
+[Conversational surveys](en/latest/humanize_conversations.mdx) lists the supported questions and options.
 
 ## Offline fieldwork
 

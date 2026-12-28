@@ -94,7 +94,9 @@ def render_card(
         from reportlab.lib.pagesizes import A5
         from reportlab.pdfgen.canvas import Canvas
     except ImportError as exc:
-        raise ImportError("Install edsl[paper] to print cards.") from exc
+        from edsl.utilities.optional_packages import missing_package
+
+        raise missing_package("Printing cards", "edsl[paper]", exc) from exc
 
     paper = schema["survey"]["paper"]
     card = paper.get("style", {}).get("card", {})

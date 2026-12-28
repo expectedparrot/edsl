@@ -6,7 +6,7 @@ Confirm the destination and event before creating a callback. Live responses can
 
 | Event | When it fires |
 | --- | --- |
-| `human_survey.answer_matched` | First recorded match per response, even if abandoned |
+| `human_survey.answer_matched` | First recorded match per response, even if abandoned (conversational surveys: only once completed) |
 | `human_survey.response_submitted` | Each submission, optionally filtered on the final answer |
 | `human_survey_respondent.response_submitted` | Each submission by a respondent on the agent list |
 | `human_survey_respondent.completed` | First completion by a respondent on the agent list |
@@ -25,6 +25,6 @@ The command above posts to the webhook only. Add `--owner-email-template owner_a
 
 - Check the signature on the raw body using a Standard Webhooks library and the `webhook-id`, `webhook-timestamp` and `webhook-signature` headers. Get each destination's signing secret from the survey's callbacks in the web app.
 - Read `event_type`, `text` (the callback name), `survey_uuid`, `callback_uuid` and, when present, `response_uuid`. A condition adds `question_name`, `operator` and `matched_value`. For a list, this is the matching member.
-- For first matches, `matched_on` records a page save (`page_save`), recorded answer edit (`answer_edit`), background completion (`background_question_completion`), offline sync (`offline_sync`) or accepted paper response (`paper_scan`). Offline alerts wait for sync.
+- For first matches, `matched_on` records a page save (`page_save`), recorded answer edit (`answer_edit`), background completion (`background_question_completion`), offline sync (`offline_sync`), accepted paper response (`paper_scan`) or completed conversational survey (`conversation_completion`). Offline alerts wait for sync. Conversation alerts wait for completion.
 - Deduplicate on `event_id`, also sent as `Idempotency-Key`. Acknowledge with a 2xx response. Each destination retries connection failures, 408, 429 and 5xx up to three times. Redirects fail.
 - Previews send no alerts. Use an authorized test deployment and a synthetic response through its participant link. Check a match, a non-match and a change before submission. Verify the expected event count and exclude test responses from analysis.

@@ -1286,6 +1286,8 @@ class Survey(Base):
                     f"{step.target!r}: expected a command name"
                 )
             previous = state_definitions.setdefault(step.state_id, step.definition)
+            # Steps usually share one definition object (authored once, or decoded
+            # once per survey load); only distinct objects need comparing.
             if (
                 previous is not step.definition
                 and previous.to_dict() != step.definition.to_dict()
@@ -4187,6 +4189,29 @@ class Survey(Base):
         """
         return self._navigator.next_question_with_instructions(
             current_item, answers, order=order, unselected=unselected
+        )
+
+    def conversational_session(
+        self, *, model=None, interviewer_model=None, window_size=5, verbatim=()
+    ):
+        """Start a text conversation over this survey's deterministic route.
+
+        Pass an EDSL model or a callable accepting (system_prompt, user_prompt).
+        The model extracts answers and also asks questions unless you provide
+        a separate interviewer_model. Without an extraction model, supply
+        explicit proposals to each process_utterance call.
+        The window bounds extraction lookahead. Verbatim question names require
+        a separate turn with the original wording. QuestionInterview pauses
+        extraction and collects one transcript using its own guide and turn limit.
+        """
+        from .conversational_session import ConversationalSession
+
+        return ConversationalSession(
+            self,
+            model=model,
+            interviewer_model=interviewer_model,
+            window_size=window_size,
+            verbatim=verbatim,
         )
 
     def start_session(self, humanize_schema=None):

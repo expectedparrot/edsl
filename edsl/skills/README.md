@@ -26,7 +26,12 @@ references/<file>.md`; fetch a script's source with
 Markdown references so they ship with the relevant skill and appear in search.
 The CLI returns code for inspection; it does not execute bundled scripts.
 
-Search by method with `ep skills search "best worst scaling"`. The JSON response
+For unfamiliar tasks and methods, use `ep search "best worst scaling"` and follow
+a relevant `data.results[].next_command`. Add `--kind skill --kind package` for
+local guidance only.
+
+For scripts needing separate skill and package lists, the existing
+`ep skills search "best worst scaling"` interface remains available. Its JSON response
 lists bundled skills under `data.results` and public companion packages under
 `data.packages`. Each package includes method keywords, its repository, README, raw guide URL
 and a `guide_command`. Run it (for example, `ep skills guide Zwill`) to fetch the

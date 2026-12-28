@@ -50,7 +50,8 @@ def _skills() -> list[dict]:
         metadata = match.group(1) if match else ""
         name_match = re.search(r"^name:\s*(\S+)\s*$", metadata, re.M)
         description_match = re.search(r"^description:\s*(.+)$", metadata, re.M)
-        tags_match = re.search(r"^tags:\s*\[([^]]*)\]\s*$", metadata, re.M)
+        # Accept native top-level tags and tags nested under Agent Skills metadata.
+        tags_match = re.search(r"^[ \t]*tags:\s*\[([^]]*)\]\s*$", metadata, re.M)
         name = name_match.group(1) if name_match else path.parent.name
         description = description_match.group(1).strip().strip("'\"") if description_match else ""
         tags = [tag.strip().strip("'\"") for tag in tags_match.group(1).split(",")] if tags_match else []
@@ -166,8 +167,11 @@ def _file_anchor(relative_path: str) -> str:
 
 def _render_html(name: str, description: str, files: list[dict]) -> Path:
     """Render skill Markdown and linked references to an opened temporary HTML file."""
-    if shutil.which("pandoc") is None:
-        error("DEPENDENCY_ERROR", "Pandoc is required for HTML skill output.", "Install Pandoc, then retry 'ep skills show <name> --html'.")
+    from edsl.utilities.pandoc import pandoc_missing, pandoc_path
+
+    pandoc = pandoc_path()
+    if shutil.which(pandoc) is None:
+        error("DEPENDENCY_ERROR", pandoc_missing("HTML skill output"), "Then retry 'ep skills show <name> --html'.")
 
     chunks = [f"# {name}\n\n{description}\n"]
     for item in files:
@@ -219,7 +223,7 @@ def _render_html(name: str, description: str, files: list[dict]) -> Path:
     temp.close()
     try:
         result = subprocess.run(
-            ["pandoc", "--from=gfm", "--to=html5", "--standalone", "--metadata", f"title={name}", "--output", str(html_path)],
+            [pandoc, "--from=gfm", "--to=html5", "--standalone", "--metadata", f"title={name}", "--output", str(html_path)],
             input=markdown,
             text=True,
             capture_output=True,
@@ -247,7 +251,7 @@ def skills(ctx: click.Context):
                 {"task": task, "show_command": _show_command(name, "--reference", "SKILL.md")}
                 for task, name in routes
             ],
-            "search_command": 'ep skills search "<task topic>" --snippets',
+            "search_command": 'ep search "<task topic>" --kind skill --kind package',
             "commands": list(skills.commands),
             "help": "Run the show_command for your task. For other tasks, use search_command.",
         })

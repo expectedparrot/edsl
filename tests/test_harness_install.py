@@ -11,7 +11,8 @@ import pytest
 
 @pytest.mark.parametrize("use_uv", [False, True])
 @pytest.mark.parametrize("local_checkout", [False, True])
-def test_installer_keeps_provider_sdks_optional(tmp_path, use_uv, local_checkout):
+@pytest.mark.parametrize("harness, also", [("codex", []), ("claude-code", ["mcp>=1.27,<2"])])
+def test_installer_includes_common_features(tmp_path, use_uv, local_checkout, harness, also):
     script = Path(__file__).resolve().parents[1] / "harnesses/install.sh"
     binaries = tmp_path / "bin"
     binaries.mkdir()
@@ -19,6 +20,7 @@ def test_installer_keeps_provider_sdks_optional(tmp_path, use_uv, local_checkout
         stub = binaries / name
         stub.write_text("#!/bin/sh\nexit 0\n")
         stub.chmod(0o755)
+    _executable(binaries / "claude", "#!/bin/sh\necho '99.0.0 (Claude Code)'\n")
     environment_bin = tmp_path / ".edsl-venv/bin"
     environment_bin.mkdir(parents=True)
     captured = tmp_path / "install-args.json"
@@ -41,14 +43,15 @@ def test_installer_keeps_provider_sdks_optional(tmp_path, use_uv, local_checkout
     if local_checkout:
         env["EDSL_REQUIREMENT"] = str(tmp_path / "checkout with spaces")
     result = subprocess.run(
-        ["/bin/bash", str(script), "codex", "--setup", "project"],
+        ["/bin/bash", str(script), harness, "--setup", "project"],
         cwd=tmp_path, env=env, capture_output=True, text=True,
     )
     assert result.returncode == 71, result.stdout + result.stderr
     args = json.loads(captured.read_text())
     assert args[0] == ("pip" if use_uv else "-m")
-    expected = env.get("EDSL_REQUIREMENT", "edsl @ git+https://github.com/expectedparrot/edsl.git@main")
-    assert args[args.index("--upgrade") + 1:] == [expected]
+    expected = env.get("EDSL_REQUIREMENT", "edsl[agent] @ git+https://github.com/expectedparrot/edsl.git@main")
+    # One step, so that packages shared with mcp stay at versions EDSL supports.
+    assert args[args.index("--upgrade") + 1:] == [expected, *also]
 
 
 def _executable(path, text):
@@ -142,7 +145,7 @@ def test_login_keeps_a_replaced_env_key_out_of_git(tmp_path, tracked):
     for name in ("codex", "curl", "uv"):
         _executable(binaries / name, "#!/bin/sh\nexit 0\n")
     environment = below / ".edsl-venv/bin"
-    _executable(environment / "python", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    _executable(environment / "python", f'#!/bin/sh\ncase "$*" in *playwright*) exit 0 ;; esac\nexec "{sys.executable}" "$@"\n')
     status = json.dumps({"status": "ok", "data": {
         "authenticated": False, "key_status": "rejected", "api_key_path": str(repo / ".env"),
     }}, indent=2)
@@ -164,7 +167,7 @@ exit 1
     assert ignored is not tracked
 
 
-def _finished_install(tmp_path, extra_path=(), status=None, uv="exit 0", agent_dir=None):
+def _finished_install(tmp_path, extra_path=(), status=None, uv="exit 0", agent_dir=None, browser="exit 1"):
     """Run a user install of Codex in which every external step is a stand-in."""
     script = Path(__file__).resolve().parents[1] / "harnesses/install.sh"
     home = tmp_path / "home"
@@ -173,7 +176,10 @@ def _finished_install(tmp_path, extra_path=(), status=None, uv="exit 0", agent_d
     _executable(binaries / "curl", "#!/bin/sh\nexit 0\n")
     _executable(binaries / "uv", f"#!/bin/sh\necho uv details\n{uv}\n")
     environment = home / ".local/share/edsl/harness-venv/bin"
-    _executable(environment / "python", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    _executable(environment / "python", f"""#!/bin/sh
+case "$*" in *playwright*) {browser} ;; esac
+exec "{sys.executable}" "$@"
+""")
     status = json.dumps(status or {"status": "ok", "data": {"authenticated": True, "username": "maya"}})
     skills = json.dumps({"status": "ok", "data": {"removed_links": {
         "/skills/a": "/old/edsl/skills/a", "/skills/b": "/old/edsl/skills/b"}}})
@@ -223,6 +229,19 @@ def test_install_gives_a_start_command_that_finds_this_ep(tmp_path):
     assert f"put {home / '.local/bin'} first on your PATH" in result.stdout
 
 
+@pytest.mark.parametrize("works", [True, False])
+def test_install_continues_without_a_browser(tmp_path, works):
+    ran = tmp_path / "browser-args"
+    result, home = _finished_install(
+        tmp_path, browser=f'[ "$1" = -c ] && exit 0; echo "$*" > "{ran}"; exit {0 if works else 1}')
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert ran.read_text() == "-m playwright install --only-shell chromium\n"
+    assert ("Could not download it." in result.stdout) is not works
+    retry = f"{home}/.local/share/edsl/harness-venv/bin/python -m playwright install --only-shell chromium"
+    assert (retry in result.stdout) is not works
+    assert "Expected Parrot is ready in Codex" in result.stdout
+
+
 def test_failed_step_shows_its_output(tmp_path):
     result, _ = _finished_install(tmp_path, uv="exit 9")
     assert result.returncode == 9
@@ -236,3 +255,46 @@ def test_install_does_not_claim_an_unconfirmed_sign_in(tmp_path):
         "status": "ok", "data": {"authenticated": True, "username": None, "key_status": "unchecked"}})
     assert "Signed in as" not in result.stdout
     assert "could not be confirmed" in result.stdout
+
+
+@pytest.mark.parametrize("setup", [[], ["--setup", "full"]], ids=["default", "full"])
+def test_codex_installed_skills(tmp_path, setup):
+    """Exercise the real installer and skill CLI in a disposable home without network access."""
+    root = Path(__file__).resolve().parents[1]
+    binaries = tmp_path / ".local/share/edsl/harness-venv/bin"
+    binaries.mkdir(parents=True)
+    python = binaries / "python"
+    python.write_text('#!/bin/sh\ncase "$*" in *playwright*) exit 0 ;; esac\nexec "$TEST_PYTHON" "$@"\n')
+    python.chmod(0o755)
+    for name in ("codex", "curl", "uv"):
+        stub = binaries / name
+        stub.write_text("#!/bin/sh\nexit 0\n")
+        stub.chmod(0o755)
+    cli = binaries / "ep"
+    cli.write_text(
+        '#!/bin/sh\n'
+        'if [ "$1" = auth ]; then\n'
+        '    echo \'{"status":"ok","data":{"authenticated":true}}\'\n'
+        'else\n'
+        '    exec python -m edsl "$@"\n'
+        'fi\n'
+    )
+    cli.chmod(0o755)
+    result = subprocess.run(
+        ["/bin/bash", str(root / "harnesses/install.sh"), "codex", *setup],
+        cwd=tmp_path,
+        env={
+            "HOME": str(tmp_path),
+            "PATH": f"{binaries}:/usr/bin:/bin",
+            "PYTHONPATH": str(root),
+            "TEST_PYTHON": sys.executable,
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    installed = tmp_path / ".agents/skills"
+    bundled = {p.parent.name for p in (root / "edsl/skills").glob("*/SKILL.md")}
+    assert {p.parent.name for p in installed.glob("*/SKILL.md")} == (
+        bundled if setup else {"expectedparrot"}
+    )

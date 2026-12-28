@@ -1,0 +1,127 @@
+---
+title: "Conversational surveys"
+description: "Share a link where an AI interviewer asks your survey's questions and turns replies into answers."
+sidebarTitle: "Conversational surveys"
+---
+
+In a conversational survey, an AI interviewer asks your questions one at a time and people reply in their own words. Their replies are turned into answers to the questions you wrote, so the results look like those of an online survey. One reply can answer several questions, and respondents can correct an earlier answer.
+
+People type their replies, or dictate them where their browser supports it. You can also offer live calls, where they talk to the interviewer hands-free.
+
+To add an open-ended AI interview to a regular online survey instead, see [Human interviews](/en/latest/guides/human_interviews).
+
+## Create a link
+
+Publish the survey, then create a conversation link for it:
+
+```python
+from edsl import Coop, QuestionFreeText, QuestionNumerical, QuestionYesNo, Survey
+
+survey = Survey([
+    QuestionFreeText(
+        question_name="favorite_food",
+        question_text="What is your favorite food?",
+    ),
+    QuestionYesNo(question_name="cooks", question_text="Do you cook at home?"),
+    QuestionNumerical(
+        question_name="cooking_days",
+        question_text="How many days a week do you usually cook?",
+        min_value=0,
+        max_value=7,
+    ),
+])
+survey = survey.add_stop_rule("cooks", "{{ cooks.answer }} == 'No'")
+
+info = survey.humanize(human_survey_name="Food and cooking")
+link = Coop().create_conversation_link(info["uuid"], name="Pilot")
+print(link["url"])
+```
+
+Or from the command line:
+
+```bash
+ep humanize create --survey survey.ep --name "Food and cooking"
+ep humanize conversation create HUMAN_SURVEY_UUID --name "Pilot"
+```
+
+You can also create one on the survey's **Collect** tab, with **Add Collection Method**. **Preview** there lets you try the written interview yourself first. A preview uses your credits, and isn't added to your results.
+
+<Warning>
+Anyone with the link can start a conversation, and conversations use your credits. Share it only with the people you want to answer, and set a limit you're comfortable with.
+</Warning>
+
+### Options
+
+| Python | Command line | Default | Description |
+|--------|--------------|---------|-------------|
+| `name` | `--name` | Based on today's date | Tells links apart on **Collect** and in the results. Up to 100 characters, and unique within the survey. |
+| `live_calls` | `--live-calls` | Off | Also offer hands-free calls. |
+| `limit` | `--limit` | 1,000 | The most credits the link can spend, across everyone who uses it. |
+| `interviewer_model` | `--interviewer-model` | `claude-opus-5-5` | Asks the questions in writing. |
+| `extractor_model` | `--extractor-model` | `claude-opus-5-5` | Turns replies into answers. |
+
+Both models can be `claude-opus-5-5` or `claude-sonnet-4-6`. The voice on live calls can't be changed.
+
+## Which surveys work
+
+| Supported | Not supported |
+|-----------|---------------|
+| Multiple choice, yes/no, checkbox, numerical, linear scale, five-point Likert and free text questions | Every other question type, including matrix, rank and file upload |
+| [Interview questions](/en/latest/guides/human_interviews) with a text guide | Voice-only interviews, and interviews with an intro screen, custom JavaScript or custom text interview settings |
+| Skip logic, and piping in earlier answers | Randomized questions or options, and shared state |
+| | Thinking questions, and survey messages and instructions |
+
+The survey must also be active and open to anyone. Surveys that require respondents to sign in, or that use scenarios, agent lists or Prolific, can't have conversation links.
+
+Custom CSS and JavaScript don't apply to conversations. Put anything a respondent must read, such as consent wording, somewhere they'll see it before opening the link.
+
+## Live calls
+
+With live calls on, respondents choose between a call and typing. A call is in English and lasts up to five minutes. Someone who hangs up early can't continue the same call, and their response stays incomplete.
+
+A call covers less than a written conversation, so keep the survey short. If it includes an interview question, set a low `max_turns`: on a call, the interview continues until it reaches that limit.
+
+## Manage links
+
+```python
+coop = Coop()
+coop.list_conversation_links(info["uuid"])
+coop.update_conversation_link(info["uuid"], link["uuid"], limit=2000)
+coop.update_conversation_link(info["uuid"], link["uuid"], active=False)
+```
+
+```bash
+ep humanize conversation list HUMAN_SURVEY_UUID
+ep humanize conversation update HUMAN_SURVEY_UUID --limit 2000 --live-calls
+ep humanize conversation pause HUMAN_SURVEY_UUID
+ep humanize conversation resume HUMAN_SURVEY_UUID
+```
+
+Add `--link LINK_UUID` when the survey has more than one conversation link.
+
+Each link is returned with these fields:
+
+| Field | Description |
+|-------|-------------|
+| `uuid`, `name` | Identify the link. |
+| `url` | The link to share. |
+| `active` | Whether the link is on. It's `False` while the link is paused. |
+| `live_calls` | Whether respondents are offered a call. |
+| `limit`, `spent` | The link's limit, and what it has used so far, in credits. |
+| `reserved` | Credits held for conversations in progress. |
+| `interviewer`, `extractor` | The models. |
+
+- **Pausing** stops new conversations and new replies in unfinished ones. After you resume, people can continue a written conversation within 24 hours of starting it, in the same browser tab.
+- **At its limit**, a link stops taking replies. Raise the limit to continue. It can't go below what's spent plus what's reserved.
+- **If you change the survey**, create a new link. Conversations on the old one can't continue, and once paused it can't be resumed.
+
+## Results
+
+Completed conversations are returned with the survey's other responses:
+
+```python
+results = coop.get_human_survey_responses(info["uuid"])
+results.select("agent.collector_name", "agent.assigned_mode", "answer.*")
+```
+
+`agent.collector_name` is the name of the link. `agent.assigned_mode` is `conversation` for written conversations and `conversation_voice` for live calls.

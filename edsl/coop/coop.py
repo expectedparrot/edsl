@@ -1508,6 +1508,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         created_before: Optional[str] = None,
         updated_since: Optional[str] = None,
         updated_before: Optional[str] = None,
+        include_chats: bool = False,
     ) -> "CoopRegularObjects":
         """
         Retrieve objects either owned by the user or shared with them.
@@ -1521,6 +1522,8 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         - starred_by_me filters by the authenticated user's stars. Count minimums are inclusive.
         - If community is False, then only objects owned by the user or shared with the user are returned.
         - If community is True, then only public objects not owned by the user are returned.
+        - With object_type "research_agent_session", include_chats adds your own Research Agent
+          chats. Those rows have is_chat set and open at their url. They can't be pulled.
         """
         from ..scenarios import Scenario
 
@@ -1568,6 +1571,8 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
             params["search_query"] = search_query
         if community:
             params["community"] = True
+        if include_chats:
+            params["include_chats"] = True
 
         response = self._send_server_request(
             uri="api/v0/object/list",
@@ -1601,9 +1606,12 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
                     "created_ts": o.get("created_ts"),
                 }
             )
+            if o.get("is_chat"):
+                object["url"] = f"{self.url}/research-agent/sessions/{o.get('uuid')}"
+                object["alias_url"] = None
             if community:
                 object["view_count"] = o.get("view_count")
-            for field in ("star_count", "download_count", "match_rank"):
+            for field in ("star_count", "download_count", "match_rank", "is_chat"):
                 if field in o:
                     object[field] = o[field]
             objects.append(object)
@@ -1613,13 +1621,17 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         page_size = content.get("page_size")
         total_count = content.get("total_count")
 
-        return CoopRegularObjects(
+        found = CoopRegularObjects(
             objects,
             current_page=current_page,
             total_pages=total_pages,
             page_size=page_size,
             total_count=total_count,
         )
+        if content.get("includes_chats"):
+            # A merged list has no total, only whether another page follows.
+            found.has_next = content.get("has_next")
+        return found
 
     def get_metadata(self, url_or_uuid: Union[str, UUID]) -> dict:
         """
@@ -2991,10 +3003,16 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
             agent_list_uuid = agent_list_details.get("uuid")
         else:
             agent_list_uuid = None
+        from .suggested_alias import suggested_alias
+
         survey_details = self.push(
             object=survey,
             description=survey_description,
-            alias=survey_alias,
+            alias=(
+                suggested_alias(human_survey_name)
+                if survey_alias is None
+                else survey_alias
+            ),
             visibility=survey_visibility,
         )
         survey_uuid = survey_details.get("uuid")
@@ -3147,7 +3165,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         Get a QR code for a human survey's respondent URL.
 
         Generates the QR code locally using the optional ``qrcode`` dependency
-        (``pip install "edsl[full]"`` or ``pip install "qrcode[pil]"``).
+        (``pip install "qrcode[pil]"``).
 
         Parameters:
             human_survey_uuid: UUID of the human survey.
@@ -3165,11 +3183,11 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
 
         try:
             import qrcode  # noqa: F401
-        except ImportError:
-            raise ImportError(
-                "qrcode library is required for QR code generation. "
-                'Install it with: pip install "edsl[full]" or pip install "qrcode[pil]"'
-            )
+            import PIL  # noqa: F401
+        except ImportError as exc:
+            from ..utilities.optional_packages import missing_package
+
+            raise missing_package("Making a QR code", "qrcode[pil]", exc) from exc
 
         from ..scenarios.contrib.qr_code import QRCode
 
@@ -6539,6 +6557,86 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         self._resolve_server_response(response)
         return response.json()
 
+    def create_conversation_link(
+        self,
+        human_survey_uuid: str,
+        *,
+        name: Optional[str] = None,
+        live_calls: bool = False,
+        limit: int = 1000,
+        interviewer_model: Optional[str] = None,
+        extractor_model: Optional[str] = None,
+    ) -> dict:
+        """Create a link where an AI interviewer asks the survey's questions.
+
+        Share the returned "url". Anyone with it can start a conversation, and
+        conversations use the survey owner's credits, up to limit credits in
+        total for the link.
+
+        name tells links apart on Collect and in the results. It can have up to
+        100 characters and must be unique within the survey. By default it's
+        based on today's date.
+        Respondents can always type or dictate their replies. Set live_calls to
+        also offer a hands-free call of up to five minutes.
+        interviewer_model asks the questions in writing, and extractor_model
+        turns replies into answers. Both take an Anthropic model name, such as
+        "claude-sonnet-4-6".
+        """
+        payload = {"live_calls": live_calls, "limit": limit}
+        if name is not None:
+            payload["name"] = name
+        for role, model in (
+            ("interviewer", interviewer_model),
+            ("extractor", extractor_model),
+        ):
+            if model is not None:
+                payload[role] = {"service": "anthropic", "name": model}
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/conversation-links",
+            method="POST",
+            payload=payload,
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def list_conversation_links(self, human_survey_uuid: str) -> "list[dict]":
+        """Return the survey's conversation links and their spending, oldest first."""
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/conversation-links",
+            method="GET",
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def update_conversation_link(
+        self,
+        human_survey_uuid: str,
+        link_uuid: str,
+        *,
+        name: Optional[str] = None,
+        active: Optional[bool] = None,
+        live_calls: Optional[bool] = None,
+        limit: Optional[int] = None,
+    ) -> dict:
+        """Change a conversation link. Anything left out stays the same.
+
+        Set active=False to pause the link and active=True to resume it. If the
+        survey changed since the link was created, it can't be resumed: create a
+        new one. limit can't go below what the link has already spent, plus what's
+        held for conversations in progress.
+        """
+        options = dict(name=name, active=active, live_calls=live_calls, limit=limit)
+        payload = {k: v for k, v in options.items() if v is not None}
+        if not payload:
+            raise ValueError("Specify a name, active, live_calls or limit to change.")
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/conversation-links/{link_uuid}",
+            method="PATCH",
+            payload=payload,
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
     def get_paper_preview(
         self, human_survey_uuid, form_uuid, upload_uuid, index, *, sheet=1
     ) -> bytes:
@@ -8525,9 +8623,9 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
             import streamlit as st
             from streamlit.runtime.scriptrunner import get_script_run_ctx
         except ModuleNotFoundError as exc:
-            raise ImportError(
-                "Streamlit is required for `login_streamlit`. Install it with `pip install streamlit`."
-            ) from exc
+            from ..utilities.optional_packages import missing_package
+
+            raise missing_package("`login_streamlit`", "streamlit", exc) from exc
 
         # Ensure we are actually running inside a Streamlit script. If not, give a
         # clear error message instead of crashing when `st.experimental_rerun` is
@@ -8970,9 +9068,9 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         try:
             import gradio as gr
         except ModuleNotFoundError as exc:
-            raise ImportError(
-                "Gradio is required for `login_gradio`. Install it with `pip install gradio`."
-            ) from exc
+            from ..utilities.optional_packages import missing_package
+
+            raise missing_package("`login_gradio`", "gradio", exc) from exc
 
         import secrets
         from dotenv import load_dotenv

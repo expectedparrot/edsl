@@ -218,10 +218,12 @@ def _check_expected_pages(layout, page_count, page_specs):
 
 
 def register(humanize: click.Group) -> None:
+    from .conversation import conversation
     from .humanize_contacts import check_contacts
     from .paper import PAGE_SIZE, collection_options, paper, set_print_defaults
 
     humanize.add_command(paper)
+    humanize.add_command(conversation)
 
     humanize.add_command(check_contacts)
 
@@ -1383,7 +1385,6 @@ def register(humanize: click.Group) -> None:
             error(
                 "DEPENDENCY_ERROR",
                 str(e),
-                suggestion='Install QR support with pip install "edsl[full]" or pip install "qrcode[pil]".',
                 exit_code=EXIT_ERROR,
             )
         except SystemExit:
@@ -1485,7 +1486,6 @@ def register(humanize: click.Group) -> None:
             error(
                 "DEPENDENCY_ERROR",
                 str(e),
-                suggestion='Install QR support with pip install "edsl[full]" or pip install "qrcode[pil]".',
                 exit_code=EXIT_ERROR,
             )
         except SystemExit:

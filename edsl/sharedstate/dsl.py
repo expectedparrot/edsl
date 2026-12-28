@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field as dc_field, fields
+import hashlib
 import json
+import threading
 from typing import Any
 
 from edsl._data_contracts import check_arity, symbolic_bool, validate_data
@@ -77,6 +80,10 @@ class Expr:
     def get(self, key: Any, default: Any = None) -> "Expr":
         return Expr("get", (self, key, default))
 
+    def indexed_get(self, key: Any, default: Any = None) -> "Expr":
+        """Read one entry of a named map without materializing the whole table."""
+        return expr("indexed_get", self, key, default)
+
     def at(self, index: Any) -> "Expr":
         return Expr("at", (self, index))
 
@@ -106,6 +113,10 @@ class Expr:
 
     def removed(self, item: Any) -> "Expr":
         return Expr("remove_value", (self, item))
+
+    def without_key(self, key: Any) -> "Expr":
+        """Return a map without the given key, preserving the other entries."""
+        return expr("without_key", self, key)
 
     def with_item(self, key: Any, item: Any) -> "Expr":
         return Expr("put_value", (self, key, item))
@@ -257,6 +268,31 @@ def seeded_integer(seed: Any, low: Any, high: Any, *, scope: Any, key: Any) -> E
 def seeded_order(items: Any, *, seed: Any, scope: Any, key: Any) -> Expr:
     """Order unique text IDs by versioned hash priority, independent of input order."""
     return expr("seeded_order", items, seed=seed, scope=scope, key=key)
+
+
+def splitmix_integer(seed: Any, low: Any, high: Any, *, scope: Any, key: Any) -> Expr:
+    """Reproducible SplitMix64 simulation draw on [low, high)."""
+    return expr("splitmix_integer", seed, low, high, scope=scope, key=key)
+
+
+def within_radius(
+    table: Any, x: Any, y: Any, radius: Any, *, width: float, height: float,
+    periodic: bool = False, x_field: str = "x", y_field: str = "y",
+) -> Expr:
+    """Records in insertion order at distance <= radius, including the center.
+
+    Coordinates lie in [0, width) × [0, height). Periodic domains use the
+    shortest displacement along each axis. Domain and field names are literals.
+    """
+    return expr(
+        "within_radius", table, x, y, radius, width=width, height=height,
+        periodic=periodic, x_field=x_field, y_field=y_field,
+    )
+
+
+def splitmix_shuffle(items: Any, *, seed: Any, scope: Any, key: Any) -> Expr:
+    """Shuffle a sequence using SplitMix64. Input order matters and duplicates are allowed."""
+    return expr("splitmix_shuffle", items, seed=seed, scope=scope, key=key)
 
 
 def decimal_units(value: Any, *, places: int, rounding: str) -> Expr:
@@ -503,7 +539,9 @@ class Machine:
         Budget(ExecutionLimits()).tree(data, ast=True)
         if data.get("version", 1) != 1:
             raise ValueError("unsupported machine language version")
-        constants = decode(data["constants"])
+        # Constants are JSON data. Decoding them as expressions turns roster lists
+        # into tuples and can misinterpret records containing op, args and kwargs.
+        constants = deepcopy(data["constants"])
         state_fields = {
             name: StateField(decode(definition["type"]), decode(definition["initial"]))
             for name, definition in data["fields"].items()
@@ -562,17 +600,28 @@ class Machine:
         return cls.from_dict(data)
 
     def validate(self) -> None:
+        """Check the definition and cache successful checks within this process.
+
+        A survey stores a copy of its machine with every state step, and loading
+        it rebuilds each copy. Machines with the same values and runtime
+        types can share a successful check while it remains cached.
+        """
         from .exceptions import MachineValidationError
 
         from .resources import check_machine_tree
 
         try:
             check_machine_tree(self)
+            key = _definition_key(self)
+            if key is not None and _validated_definitions.seen(key):
+                return
             self._validate()
         except MachineValidationError:
             raise
         except (ValueError, TypeError, KeyError) as exc:
             raise MachineValidationError(self.name, "$", str(exc)) from exc
+        if key is not None:
+            _validated_definitions.add(key)
 
     def _validate(self) -> None:
         from .validation import validate_references, walk_paths
@@ -674,6 +723,7 @@ class Machine:
             "not_equals",
             "or",
             "reduce",
+            "without_key",
             "remove_value",
             "subtract",
         }
@@ -737,7 +787,13 @@ class Machine:
                             else (
                                 3
                                 if item.op
-                                in {"get", "if", "put_value", "decode_matrix"}
+                                in {
+                                    "get",
+                                    "indexed_get",
+                                    "if",
+                                    "put_value",
+                                    "decode_matrix",
+                                }
                                 else 0 if item.op in {"ref", "record"} else None
                             )
                         )
@@ -747,6 +803,23 @@ class Machine:
                         validate_options(item.op, item.kwargs)
                     if arity is not None:
                         check_arity(item.op, item.args, arity, arity)
+                    if item.op == "indexed_get":
+                        table = item.args[0]
+                        if (
+                            item.kwargs
+                            or not isinstance(table, Expr)
+                            or table.op != "ref"
+                            or table.kwargs.get("namespace")
+                            not in ("state", "constant", "input", "local")
+                            or set(table.kwargs) != {"namespace", "name"}
+                        ):
+                            raise ValueError(
+                                "indexed_get requires a direct map reference"
+                            )
+                    if item.op == "neural_network":
+                        from .neural import validate_network
+
+                        validate_network(item.kwargs, len(item.args))
                     if item.op == "minimum":
                         check_arity(item.op, item.args, 1)
                     if item.op == "map_of" and any(
@@ -800,13 +873,21 @@ class Machine:
                             raise ValueError(
                                 f"{item.op} requires distinct binding names"
                             )
-                    if item.op in {"take", "exp", "logsumexp"} and item.kwargs:
+                    if (
+                        item.op in {"take", "exp", "logsumexp", "without_key"}
+                        and item.kwargs
+                    ):
                         raise ValueError(f"unknown {item.op} options")
                     if item.op == "sort_items":
                         if set(item.kwargs) - {"item", "key", "descending"}:
                             raise ValueError("unknown sort_items options")
-                        if not isinstance(item.kwargs["item"], str) or not item.kwargs["item"].isidentifier():
-                            raise ValueError("sort_items requires an identifier item name")
+                        if (
+                            not isinstance(item.kwargs["item"], str)
+                            or not item.kwargs["item"].isidentifier()
+                        ):
+                            raise ValueError(
+                                "sort_items requires an identifier item name"
+                            )
                         if not isinstance(item.kwargs.get("descending", False), bool):
                             raise ValueError("sort_items descending must be true or false")
                     if item.op == "type":
@@ -829,21 +910,7 @@ class Machine:
         runtime = Runtime()
         try:
             initial = runtime._initial_state(self)
-            type_context = {
-                "constant": self.constants,
-                "state": initial,
-                "input": {},
-                "current": {},
-            }
-            for name, definition in self.fields.items():
-                try:
-                    runtime._validate_type(
-                        name, initial[name], definition.type, type_context
-                    )
-                except (ValueError, TypeError, KeyError) as exc:
-                    raise MachineValidationError(
-                        self.name, f"$.fields[{name!r}].initial", str(exc)
-                    ) from exc
+            runtime._validate_initial_fields(self, initial)
             runtime._render_view(self, initial)
         except MachineValidationError:
             raise
@@ -853,6 +920,73 @@ class Machine:
             self.to_json()
         except (TypeError, ValueError) as exc:
             raise ValueError(f"{self.name} contains a non-serializable value") from exc
+
+
+class _ValidatedDefinitions:
+    """A bounded, thread-safe record of definitions that passed validation."""
+
+    def __init__(self, limit: int = 256) -> None:
+        self._keys: OrderedDict[str, None] = OrderedDict()
+        self._limit = limit
+        self._lock = threading.Lock()
+
+    def seen(self, key: str) -> bool:
+        with self._lock:
+            if key not in self._keys:
+                return False
+            self._keys.move_to_end(key)
+            return True
+
+    def add(self, key: str) -> None:
+        with self._lock:
+            self._keys[key] = None
+            self._keys.move_to_end(key)
+            while len(self._keys) > self._limit:
+                self._keys.popitem(last=False)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._keys.clear()
+
+
+_validated_definitions = _ValidatedDefinitions()
+
+
+def _validation_data(value: Any) -> Any:
+    """Preserve distinctions lost by Machine.to_dict() when building a cache key.
+
+    Every sequence and DSL node gets a type tag, so literal data cannot mimic a
+    node. Keep mapping order because initializers can read earlier fields.
+    """
+    kind = type(value)
+    if value is None or kind in (str, bool, int, float):
+        return value
+    if kind is dict:
+        if any(type(key) is not str for key in value):
+            raise TypeError("expected string map keys")
+        return {key: _validation_data(item) for key, item in value.items()}
+    if kind in (list, tuple):
+        return kind.__name__, [_validation_data(item) for item in value]
+    if kind in (Machine, Command, StateField, Effect, Expr):
+        return kind.__name__, [
+            _validation_data(getattr(value, member.name)) for member in fields(value)
+        ]
+    raise TypeError("unsupported value for validation cache")
+
+
+def _definition_key(machine: Machine) -> str | None:
+    """Skip caching when the runtime definition cannot be encoded losslessly."""
+    try:
+        encoded = json.dumps(
+            _validation_data(machine),
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
+        )
+    except (TypeError, ValueError):
+        return None
+    # Keep surrogate code points distinct from a single non-BMP character.
+    return hashlib.sha256(encoded.encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def _validate_type_expression(type_expr: Expr) -> None:
