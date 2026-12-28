@@ -337,6 +337,47 @@ edsl push prompt.json --alias research-brief --visibility private
 edsl inspect prompt.json
 ```
 
+## Record local survey answers
+
+`ep surveys take` and `ep jobs take` record answers supplied by a person or coding agent without model calls. See the [worked example](en/latest/cli.mdx#take-a-survey-locally) for a survey you can build from scratch.
+
+| Input | Interviews by default |
+| --- | --- |
+| `ep surveys take survey.ep` | One interview |
+| Add `--agents people.ep` or `--scenarios places.ep` | One per list entry |
+| Supply both lists with a Survey | Every agent and scenario combination |
+| `ep jobs take jobs.ep` | The saved assignment schedule, including pairings |
+
+Use `--interview-index N` to select a single zero-based interview. Repeat that selection and the same inputs when resuming or exporting. Older drafts that cover only the first interview of a larger job require `--interview-index 0`.
+
+```bash
+ep jobs take jobs.ep --draft work.json --respondent coding-agent
+ep jobs take jobs.ep --draft work.json --answers reply.json
+ep jobs take jobs.ep --draft work.json -o responses.ep
+ep results select responses.ep --column 'answer.*'
+```
+
+Repeat the second command with fresh answers until `data.next` is null, then export. Keep the draft private.
+
+| Option | Behavior |
+| --- | --- |
+| `--respondent` | Records `coding-agent`, `human` or `unspecified` (default). A draft retains its original label. |
+| `--draft FILE.json` | Starts or resumes a draft. Omit `--answers` to inspect progress. |
+| `--answers FILE` | With a draft, submit one JSON object keyed by question name for the current interview. Use `-` to read stdin. Repeating a name replaces its answer. |
+| `--clear NAME` | Withdraw an answer in the current interview. Repeat for several names. |
+| `-o FILE` | Write a new Results file in assignment order. Export the draft in a separate call from the last update. |
+| `--partial` | Export completed interviews and a started interview, omitting untouched interviews. Answers needed for routing remain required. |
+
+Read `data.next.instructions`, any `respondent_instructions`, `answer_schema`, `constraints` and `response_instructions` before answering. Use the raw value the schema requests, including a numeric code when required. If a value fails validation, inspect `error.details[0].errors` and `error.details[0].expected`. The entire update is rejected with exit code 5.
+
+On multi-interview drafts, `data.updated_interview_index` identifies the row just changed. `data.interview_index` identifies the row now displayed. Finishing a row advances automatically. Track `data.completed_interviews` against `data.planned_interviews`.
+
+For direct export without a draft, supply one object for a single interview or an array in assignment order for multiple interviews. For a two-interview job with one numerical question named `count`, use the following command.
+
+```bash
+echo '[{"count":20},{"count":28}]' | ep jobs take jobs.ep --answers - --respondent coding-agent -o responses.ep
+```
+
 ## Rehearse a saved job
 
 A researcher assigns 16 employees to two versions of a survey. One version shows four activities, the other five. Each employee should report only a count. Check the saved schedule and look up an interview index for each arm.

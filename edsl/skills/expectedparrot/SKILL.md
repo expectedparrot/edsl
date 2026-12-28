@@ -1,6 +1,6 @@
 ---
 name: expectedparrot
-description: "Expected Parrot (EDSL). Use whenever asked to draft, review or field a survey or questionnaire, design an experiment with simulated respondents, or plan or run LLM tasks to label, classify or rate data or compare models. Includes Markdown drafts, skip logic and agreement between raters. Use for .ep files and the ep CLI. Skip routine CSV cleanup and summaries of existing responses unless the user is working with EDSL."
+description: "Expected Parrot (EDSL). Use whenever asked to draft, review, take or field a survey or questionnaire, design an experiment with simulated respondents, or plan or run LLM tasks to label, classify or rate data or compare models. Includes Markdown drafts, skip logic and agreement between raters. Use for .ep files and the ep CLI. Skip routine CSV cleanup and summaries of existing responses unless the user is working with EDSL."
 metadata:
   tags: [edsl, harness, routing]
 ---
@@ -14,6 +14,7 @@ For common tasks, skip search. To read one overview, use `ep skills show NAME --
 | Task | Skill or command |
 | --- | --- |
 | Create or edit a questionnaire | `edsl-surveys` |
+| Answer a local survey yourself or resume assigned interviews | `edsl-surveys` for `ep surveys take` or `ep jobs take` |
 | Let the user edit a survey online | `ep edit SURVEY.ep`, then `ep pull SURVEY.ep` when they finish |
 | Audit a draft questionnaire in Markdown or text | `ep surveys review-draft DRAFT` |
 | Audit a saved `.ep` questionnaire and select edits | `ep surveys audit SURVEY`, then `edsl-surveys` |

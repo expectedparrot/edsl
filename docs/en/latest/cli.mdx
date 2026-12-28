@@ -1036,6 +1036,77 @@ Use `ep inspect survey.ep --markdown` for the same quick, paged look you would g
 any study object. Use `ep surveys show survey.ep --markdown` to read or export the
 whole questionnaire, or to include question names, types, or all dropdown choices.
 
+## Take a survey locally
+
+Use `ep surveys take` when you or a coding agent will supply the answers. You can read the next question, look up evidence, and resume the interview in another shell. The command makes no model calls. The `--respondent` flag records who answered.
+
+Suppose you are reviewing a study whose methods section says “We interviewed 48 commuters at two train stations.” In an empty directory, make a two-question form and start a draft.
+
+```bash
+ep surveys create --question-type multiple_choice --question-name method \
+  --question-text "How did the researchers collect the data?" \
+  --option Interviews --option Observation -o survey.ep
+ep surveys add-question survey.ep --question-type numerical --question-name sample_size \
+  --question-text "How many people participated?"
+ep surveys take survey.ep --draft work.json --respondent coding-agent
+```
+
+Read `data.next`. It includes the question name, rendered wording, instructions and the expected answer format. Submit the raw value under the question name. For this question the value is a choice label.
+
+```bash
+echo '{"method":"Interviews"}' | ep surveys take survey.ep --draft work.json --answers -
+```
+
+The reply lists `method` in `data.validated` and asks for `sample_size`. To pick up where you left off, run the command with the same draft and no answers. After checking the methods section, supply the count as a number.
+
+```bash
+ep surveys take survey.ep --draft work.json
+echo '{"sample_size":48}' | ep surveys take survey.ep --draft work.json --answers -
+```
+
+If a value fails validation, the command exits with code 5 and leaves the draft unchanged. Read `error.details[0].errors` for the reason and `error.details[0].expected` for the question and its constraints. Correct the value and resubmit the update.
+
+When `data.next` is `null`, export the draft and check the saved answers.
+
+```bash
+ep surveys take survey.ep --draft work.json -o response.ep
+ep results select response.ep --column agent.respondent_kind --column answer.method --column answer.sample_size
+```
+
+The single row records `coding-agent`, `Interviews` and `48`. Keep the draft private because it contains the responses.
+
+### Take several interviews in order
+
+For example, record one count per station. Create a ScenarioList with two stations and use the station name in the question.
+
+```bash
+printf 'station\nNorth\nSouth\n' > stations.csv
+ep scenarios create --from-csv stations.csv -o stations.ep
+ep surveys create --question-type numerical --question-name count \
+  --question-text 'How many people participated at {{ scenario.station }}?' -o counts.ep
+ep surveys take counts.ep --scenarios stations.ep --draft counts.json --respondent coding-agent
+```
+
+Suppose the appendix reports 20 people at North and 28 at South. The first reply completes interview 0 and immediately displays interview 1. Check `data.next.question_text` again even if the question name stays the same.
+
+```bash
+echo '{"count":20}' | ep surveys take counts.ep --scenarios stations.ep --draft counts.json --answers -
+echo '{"count":28}' | ep surveys take counts.ep --scenarios stations.ep --draft counts.json --answers -
+ep surveys take counts.ep --scenarios stations.ep --draft counts.json -o counts-results.ep
+ep results select counts-results.ep --column scenario.station --column answer.count
+```
+
+The Results file has two rows in assignment order. Adding `--agents people.ep` would give every agent both stations. For a saved Jobs file, `ep jobs take` follows its existing assignments. By default the draft covers all interviews. To take only the second, keep `--interview-index 1` on each call and use a separate draft.
+
+```bash
+ep jobs build --survey counts.ep --scenarios stations.ep -o jobs.ep
+ep jobs take jobs.ep --interview-index 1 --draft south.json --respondent coding-agent
+echo '{"count":28}' | ep jobs take jobs.ep --interview-index 1 --draft south.json --answers -
+ep jobs take jobs.ep --interview-index 1 --draft south.json -o south.ep
+```
+
+Use fixed question order and options. Direct interviews support deterministic branching and substitutions from agent and scenario fields. Randomized questions, sampled options and templates that use earlier answers are unsupported.
+
 ## Rehearse a saved job with scripted responses
 
 A rehearsal exercises routing, option order, answer decoding and validation using a local test model. Give each question that will be asked a scripted reply. For example, if `station` is a coded multiple-choice question and `reason` is free text, save this as `replies.json`.
