@@ -673,5 +673,8 @@ schema = {"questions": {"verify": {"human_verification": "turnstile"}}}
 survey.humanize(humanize_schema=schema)
 ```
 
-The Coopr deployment supplies its widget credentials. The token is used only
-for the page submission. A model interview produces no human-verification result.
+Participants can't continue past the page until they pass the check. If it fails
+or expires, they can try again. The result isn't added to their answers.
+
+Only survey messages accept `human_verification`. AI agents can't complete a survey
+that uses it, and running the survey with a model skips the check.
