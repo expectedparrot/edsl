@@ -6,6 +6,8 @@ tags: [edsl, surveys]
 
 # Create or edit a questionnaire
 
+For pretesting, cognitive interviews, burden estimates and scale reliability see `edsl:edsl-survey-pretesting`.
+
 For a measurement audit of a text or Markdown draft, run `ep surveys review-draft DRAFT`. Read its review guide alongside the questionnaire and the researcher's brief. Keep sound items verbatim. To make a revised copy, save a JSON list of `{"original": "exact passage", "replacement": "revised passage"}` edits and run `ep surveys review-draft DRAFT --edits edits.json -o revised.md`. Include item IDs in excerpts when wording repeats.
 
 For an audit of a saved survey, use `ep surveys audit survey.ep` to read the instrument and the offline reviewer brief. Identify the likely effect on answers and check whether each proposed edit preserves the original measure. Preview all findings, then apply the selected edits in one command. For routine revisions across multiple questions, use `ep surveys update-questions survey.ep --patches patches.json`. See [Questionnaire review and bulk edits](references/questionnaire-review.md) for the file format and examples.

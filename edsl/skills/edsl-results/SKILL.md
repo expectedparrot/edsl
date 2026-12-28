@@ -6,6 +6,8 @@ tags: [edsl, results, analysis]
 
 # Read saved answers
 
+For item diagnostics and scale reliability see `edsl:edsl-survey-pretesting`.
+
 ```bash
 ep results sql results.ep --describe
 ep results sql results.ep --query "SELECT [scenario.region] AS region, COUNT([answer.rating]) AS replies, AVG([answer.rating]) AS mean_rating FROM self GROUP BY 1" -o report.csv

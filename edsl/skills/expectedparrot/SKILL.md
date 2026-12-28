@@ -34,6 +34,7 @@ For common tasks, skip search. To read one overview, use `ep skills show NAME --
 | Compare predictions to references or measure rater agreement | `edsl-results-classification` |
 | Rake respondent weights to population margins or check a weighted mean | `edsl-results-weighting` |
 | Audit assignments, exposure or response denominators | `edsl-results-validation` |
+| Pretest a survey or assess scale reliability | `edsl-survey-pretesting` |
 | Summarize or export saved responses | `edsl-results` |
 | Write a report, memo or article about a study | `edsl-reports` |
 | Count fieldworker backups or recover their interviews | `ep surveys offline-inventory BACKUP.json`, then `edsl-offline-surveys` |
