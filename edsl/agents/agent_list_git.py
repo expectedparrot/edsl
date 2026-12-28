@@ -73,6 +73,7 @@ class AgentListGitPackage(gitpkg.GitPackage):
         filename: str | Path | None = None,
         *,
         ref: str = "HEAD",
+        embedded: bool = False,
         title: str = "AgentList",
         include_prompts: bool = True,
     ) -> str:
@@ -81,6 +82,7 @@ class AgentListGitPackage(gitpkg.GitPackage):
 
         html = AgentListHTMLRenderer.from_package(self.path, ref=ref).render(
             title=title,
+            embedded=embedded,
             include_prompts=include_prompts,
         )
         if filename is not None:

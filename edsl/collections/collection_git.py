@@ -54,7 +54,15 @@ class CollectionGitPackage(gitpkg.GitPackage):
         errors = _validate_package(self.path)
         return {"status": "ok" if not errors else "invalid", "errors": errors}
 
-    def html(self, filename: str | Path | None = None, *, ref: str = "HEAD") -> str:
+    def html(
+        self,
+        filename: str | Path | None = None,
+        *,
+        ref: str = "HEAD",
+        embedded: bool = False,
+    ) -> str:
+        from edsl.base.html_artifacts import embedded_assets
+
         data = _read_collection_dict_at_ref(self.path, ref)
         rows = []
         for index, item in enumerate(data.get("items", []), start=1):
@@ -67,12 +75,20 @@ class CollectionGitPackage(gitpkg.GitPackage):
             rows.append(
                 "<tr>" + "".join(f"<td>{html.escape(str(cell))}</td>" for cell in cells) + "</tr>"
             )
-        title = html.escape(data.get("name", "EDSL Collection"))
+        title = html.escape(
+            data.get("name", "Collection" if embedded else "EDSL Collection")
+        )
+        head = ""
+        if embedded:
+            head = (
+                '<meta name="viewport" content="width=device-width, initial-scale=1">'
+                + embedded_assets()
+            )
         purpose = html.escape(data.get("purpose", ""))
         tags = ", ".join(html.escape(tag) for tag in data.get("tags", []))
         document = (
             "<!doctype html><html><head><meta charset='utf-8'>"
-            f"<title>{title}</title></head><body><h1>{title}</h1>"
+            f"<title>{title}</title>{head}</head><body><h1>{title}</h1>"
             f"<p>{purpose}</p><p>{tags}</p><table><thead><tr>"
             "<th>#</th><th>Type</th><th>UUID</th><th>Added</th>"
             "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></body></html>"

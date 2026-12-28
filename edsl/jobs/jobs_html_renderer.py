@@ -5,7 +5,11 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from edsl.base.html_artifacts import EDSL_BRAND_HTML, render_standalone_html
+from edsl.base.html_artifacts import (
+    artifact_header,
+    preview_counts,
+    render_standalone_html,
+)
 
 
 class JobsHTMLRenderer:
@@ -17,12 +21,22 @@ class JobsHTMLRenderer:
         self.job = job
         self.package_context = package_context
 
-    def render(self, *, title: str = "EDSL Jobs") -> str:
+    def render(self, *, title: str = "EDSL Jobs", embedded: bool = False) -> str:
+        if embedded and title == "EDSL Jobs":
+            title = "Survey setup"
+        payload = self._payload(title=title)
+        if embedded:
+            summary = payload["summary"]
+            payload["subtitle"] = preview_counts(
+                (summary["questions"], "question"),
+                (summary["interviews"], "interview"),
+            )
         return render_standalone_html(
             title=title,
             data_variable="DATA",
-            data=self._payload(title=title),
-            body=BODY_HTML,
+            data=payload,
+            body=_body(embedded),
+            embedded=embedded,
             script=SCRIPT,
             extra_css=EXTRA_CSS,
         )
@@ -196,19 +210,10 @@ EXTRA_CSS = """
 """
 
 
-BODY_HTML = f"""
+def _body(embedded: bool) -> str:
+    return f"""
 <div class="shell">
-  <header>
-    {EDSL_BRAND_HTML}
-    <div class="title-row">
-      <div>
-        <h1 id="title"></h1>
-        <div class="subtitle">Survey, agents, scenarios, models, and run metadata.</div>
-      </div>
-    </div>
-    <div class="facts" id="facts"></div>
-    <div class="notice" id="remote-summary"></div>
-  </header>
+  {artifact_header(embedded, actions=False, subtitle="Survey, agents, scenarios, models, and run metadata.")}
 
   <nav class="tabs jobs-tabs" aria-label="Jobs sections">
     <button class="tab active" data-view-tab="survey">Survey</button>
@@ -244,6 +249,7 @@ const fmt = new Intl.NumberFormat();
 
 function init() {
   document.getElementById("title").textContent = DATA.title;
+  if (DATA.embedded) document.getElementById("subtitle").textContent = DATA.subtitle;
   renderFacts();
   renderRemoteSummary();
   renderComponent("survey", DATA.survey);
@@ -315,7 +321,7 @@ function renderFacts() {
     [DATA.summary.total_questions, "total questions"]
   ];
   document.getElementById("facts").innerHTML = items.map(([value, label]) => `
-    <span class="fact"><strong>${escapeHtml(fmt.format(value))}</strong>${escapeHtml(label)}</span>
+    <span class="fact"><strong>${escapeHtml(fmt.format(value))}</strong>${escapeHtml(factLabel(value, label))}</span>
   `).join("");
 }
 
@@ -351,6 +357,9 @@ function table(component) {
 
 function cell(value, column) {
   if (value === null || value === undefined || value === "") return "<td><span class='missing'>NA</span></td>";
+  if (DATA.embedded && column === "type") {
+    value = String(value).replaceAll("_", " ").replace(/^./, c => c.toUpperCase());
+  }
   if (column === "type") return `<td><span class="jobs-pill">${escapeHtml(value)}</span></td>`;
   if (typeof value === "object") return `<td><div class="jobs-value">${escapeHtml(JSON.stringify(value))}</div></td>`;
   return `<td><div class="jobs-value">${escapeHtml(value)}</div></td>`;

@@ -40,15 +40,26 @@ def register(app: click.Group) -> None:
         help="Open the generated HTML in a browser.",
     )
     @click.option("--ref", default="HEAD", help="Git ref to render for .ep packages.")
-    def open_object(path, output_path, browser, ref):
+    @click.option(
+        "--embedded",
+        is_flag=True,
+        help="Use a compact, unbranded layout for an embedded .ep package preview.",
+    )
+    def open_object(path, output_path, browser, ref, embedded):
         """Open an EDSL object as an HTML artifact in a browser."""
         source_path = Path(path)
+        if embedded and not _is_package(source_path):
+            error(
+                "UNSUPPORTED_OBJECT",
+                "--embedded requires an .ep package or package directory.",
+                exit_code=EXIT_USAGE,
+            )
         html_path = _html_output_path(source_path, output_path)
 
         try:
             obj = _load_openable_object(source_path)
             render_ref = ref if _is_package(source_path) else None
-            _write_object_html(obj, html_path, ref=render_ref)
+            _write_object_html(obj, html_path, ref=render_ref, embedded=embedded)
         except SystemExit:
             raise
         except Exception as e:
@@ -81,7 +92,6 @@ def register(app: click.Group) -> None:
             "ref": ref if _is_package(source_path) else None,
         })
 
-
     def _html_output_path(source_path: Path, output_path: Optional[str]) -> Path:
         if output_path:
             return Path(output_path)
@@ -95,16 +105,13 @@ def register(app: click.Group) -> None:
         handle.close()
         return Path(handle.name)
 
-
     def _load_openable_object(path: Path):
         if _is_package(path):
             return _load_openable_package(path)
         return load_openable_json(path)
 
-
     def _is_package(path: Path) -> bool:
         return path.is_dir() or path.suffix == ".ep"
-
 
     def _load_openable_package(path: Path):
         manifest = read_package_manifest(path)
@@ -148,15 +155,16 @@ def register(app: click.Group) -> None:
             exit_code=EXIT_USAGE,
         )
 
-
-    def _write_object_html(obj, html_path: Path, *, ref: str | None = None) -> None:
+    def _write_object_html(
+        obj, html_path: Path, *, ref: str | None = None, embedded: bool = False
+    ) -> None:
         html_path.parent.mkdir(parents=True, exist_ok=True)
         renderer = getattr(obj, "to_html", None) or getattr(obj, "html", None)
         if renderer is not None:
             if ref is None:
                 renderer(filename=str(html_path))
             else:
-                renderer(filename=str(html_path), ref=ref)
+                renderer(filename=str(html_path), ref=ref, embedded=embedded)
         else:
             repr_html = getattr(obj, "_repr_html_", None)
             if repr_html is not None:
@@ -185,7 +193,6 @@ def register(app: click.Group) -> None:
                 exit_code=EXIT_ERROR,
             )
 
-
     def _standalone_html_document(title: str, body: str) -> str:
         return (
             "<!doctype html>\n"
@@ -199,7 +206,6 @@ def register(app: click.Group) -> None:
             "</body>\n"
             "</html>\n"
         )
-
 
     def _openable_object_type(obj) -> str:
         return getattr(obj, "object_type", type(obj).__name__)

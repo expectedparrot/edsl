@@ -813,6 +813,20 @@ ep unpack example-survey.ep
 ep open example-survey.ep --output survey.html
 ep open example-survey.ep --ref <commit> --output old-survey.html
 
+# Generate a compact, unbranded preview for a side pane or iframe
+ep open example-survey.ep --embedded --no-browser --output preview.html
+
 # Use the package in a job
 ep run --survey example-survey.ep --model test --output results.ep
+```
+
+The embedded preview includes its fonts and controls so it works offline. The
+survey switches between question cards and a table as the frame changes width.
+Use **File details** for revision information and JSON downloads.
+
+The parent page can update the theme without resetting the current search or tab.
+
+```js
+// Send on frame load and whenever the host theme changes.
+frame.contentWindow.postMessage({ type: "ep-preview-theme", dark: isDark }, "*")
 ```

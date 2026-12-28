@@ -106,10 +106,10 @@ class ResearchAgentSession(MarkdownPreviewMixin, Base):
             FileTree({"survey.md": "# Survey\n"}),
         )
 
-    def to_html(self, filename=None):
+    def to_html(self, filename=None, *, embedded=False):
         from .reader import render_session
 
-        return render_session(self, filename)
+        return render_session(self, filename, embedded=embedded)
 
     def code(self):
         return f"ResearchAgentSession.from_dict({self.to_dict(False)!r})"

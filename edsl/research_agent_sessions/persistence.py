@@ -70,8 +70,8 @@ class SessionPackage(gitpkg.GitPackage):
     def __init__(self, path):
         super().__init__(path, package_suffix=".ep", object_type="ResearchAgentSession")
 
-    def html(self, filename=None, *, ref="HEAD"):
-        return _read(self.path, ref).to_html(filename)
+    def html(self, filename=None, *, ref="HEAD", embedded=False):
+        return _read(self.path, ref).to_html(filename, embedded=embedded)
 
 
 def _refresh(session, loaded):

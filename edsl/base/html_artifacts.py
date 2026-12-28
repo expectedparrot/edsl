@@ -295,6 +295,119 @@ def json_for_html(data: Any) -> str:
     return json.dumps(data, ensure_ascii=False, default=str).replace("</", "<\\/")
 
 
+def _theme_script() -> str:
+    return (Path(__file__).with_name("embedded") / "theme.js").read_text(
+        encoding="utf-8"
+    )
+
+
+def embedded_csp() -> str:
+    """Permit just the offline theme listener in readers with a script policy."""
+    from base64 import b64encode
+    from hashlib import sha256
+
+    digest = b64encode(sha256(_theme_script().encode("utf-8")).digest()).decode("ascii")
+    return f"; font-src data:; script-src 'sha256-{digest}'"
+
+
+def embedded_assets() -> str:
+    """Inline the font and theme listener so an opaque frame needs no network."""
+    from base64 import b64encode
+
+    assets = Path(__file__).with_name("embedded")
+    css = (assets / "artifact.css").read_text(encoding="utf-8")
+    font = b64encode((assets / "app.jakarta.ttf").read_bytes()).decode("ascii")
+    theme = _theme_script()
+    return f'<style>{css.replace("__JAKARTA_TTF__", font)}</style>\n<script>{theme}</script>'
+
+
+def preview_counts(*counts: tuple[int, str]) -> str:
+    """Describe the contents instead of displaying a temporary package path."""
+    return " · ".join(f"{n:,} {label}{'' if n == 1 else 's'}" for n, label in counts)
+
+
+_PACKAGE_DETAILS = """
+      <div class="package-list" id="package"></div>
+      <details>
+        <summary>Manifest JSON</summary>
+        <pre id="manifest-json"></pre>
+      </details>"""
+
+
+def package_tab(embedded: bool) -> str:
+    if embedded:
+        return ""
+    return '<button class="tab" data-view-tab="package">Package</button>'
+
+
+def package_view(embedded: bool) -> str:
+    if embedded:
+        return ""
+    return f"""<section class="view" id="view-package">
+    <div class="panel">
+      <div class="toolbar">
+        <strong>Package</strong>
+        <span class="muted">Git-backed object provenance</span>
+      </div>
+      {_PACKAGE_DETAILS}
+    </div>
+  </section>"""
+
+
+def artifact_header(
+    embedded: bool,
+    *,
+    package_details: bool = False,
+    actions: bool = True,
+    subtitle: str = "",
+    extra_details: str = "",
+    navigation: str = "",
+) -> str:
+    """Render shared controls in the header or in a compact file disclosure."""
+    buttons = (
+        """
+      <div class="actions">
+        <button class="btn" id="copy-json">Copy JSON</button>
+        <button class="btn" id="download-json">Download JSON</button>
+      </div>"""
+        if actions
+        else ""
+    )
+    diagnostics = (
+        '<div class="notice" id="diagnostic-summary"></div>' if package_details else ""
+    )
+    facts = '<div class="facts" id="facts"></div>'
+    remote = '<div class="notice" id="remote-summary"></div>'
+    if embedded:
+        package = (
+            f'<div class="panel">{_PACKAGE_DETAILS}</div>' if package_details else ""
+        )
+        controls = f"""
+    <details class="file-details">
+      <summary>File details</summary>
+      {buttons}
+      {remote}
+      {facts}
+      {package}
+      {extra_details}
+    </details>
+    {diagnostics}"""
+    else:
+        controls = f"{facts}\n    {diagnostics}\n    {remote}"
+    return f"""<header>
+    {'' if embedded else EDSL_BRAND_HTML}
+    <div class="title-row">
+      <div>
+        <h1 id="title"></h1>
+        <div class="subtitle" id="subtitle">{escape(subtitle)}</div>
+      </div>
+      {'' if embedded else buttons}
+    </div>
+    {controls}
+    {navigation}
+  </header>"""
+
+
 def render_standalone_html(
     *,
     title: str,
@@ -303,8 +416,12 @@ def render_standalone_html(
     body: str,
     script: str,
     extra_css: str = "",
+    embedded: bool = False,
+    base_css: str = EDSL_ARTIFACT_CSS,
 ) -> str:
-    """Assemble a standalone EDSL artifact document."""
+    """Assemble a self-contained artifact, with optional embedded presentation."""
+    if embedded:
+        data = {**data, "embedded": True}
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -312,14 +429,19 @@ def render_standalone_html(
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{escape(title)}</title>
 <style>
-{EDSL_ARTIFACT_CSS}
+{base_css}
 {extra_css}
 </style>
+{embedded_assets() if embedded else ""}
 </head>
 <body>
 {body}
 <script>
 const {data_variable} = {json_for_html(data)};
+function factLabel(value, label) {{
+  if (!{data_variable}.embedded || String(value) !== "1") return label;
+  return label.replace(/ies$/, "y").replace(/s$/, "");
+}}
 {script}
 </script>
 </body>

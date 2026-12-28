@@ -4,12 +4,16 @@ from __future__ import annotations
 
 from typing import Any
 
-from edsl.base.html_artifacts import EDSL_BRAND_HTML, render_standalone_html
+from edsl.base.html_artifacts import (
+    artifact_header,
+    render_standalone_html,
+)
 
 
 def render_collection_html(
     *,
     title: str,
+    embedded: bool = False,
     subtitle: str,
     facts: list[tuple[Any, str]],
     columns: list[str],
@@ -37,7 +41,8 @@ def render_collection_html(
         title=title,
         data_variable="DATA",
         data=data,
-        body=BODY_HTML,
+        body=_body(embedded),
+        embedded=embedded,
         script=SCRIPT,
         extra_css=EXTRA_CSS,
     )
@@ -120,27 +125,23 @@ td.column-scenario { background: #fffbf5; }
 """
 
 
-BODY_HTML = f"""
-<div class="shell">
-  <header>
-    {EDSL_BRAND_HTML}
-    <div class="title-row">
-      <div>
-        <h1 id="title"></h1>
-        <div class="subtitle" id="subtitle"></div>
-      </div>
-      <div class="actions">
-        <button class="btn" id="copy-json">Copy JSON</button>
-        <button class="btn" id="download-json">Download JSON</button>
-      </div>
-    </div>
-    <div class="facts" id="facts"></div>
-    <div class="notice" id="remote-summary"></div>
-    <nav class="view-tabs" id="view-tabs" hidden>
+def _body(embedded: bool) -> str:
+    navigation = """    <nav class="view-tabs" id="view-tabs" hidden>
       <button class="view-tab active" id="table-tab" type="button">Table</button>
       <button class="view-tab" id="transcript-tab" type="button">Transcript</button>
-    </nav>
-  </header>
+    </nav>"""
+    raw = """  <details class="collection-json">
+    <summary>Raw JSON</summary>
+    <pre id="raw-json"></pre>
+  </details>"""
+    copy_button = (
+        '<button class="btn" id="copy-csv" type="button" title="Copy visible rows as CSV">Copy table</button>'
+        if embedded
+        else '<button class="btn" id="copy-csv" type="button">Copy shown CSV</button>'
+    )
+    return f"""
+<div class="shell">
+  {artifact_header(embedded, navigation=navigation, extra_details=raw)}
 
   <section class="panel collection-panel" id="table-panel">
     <div class="toolbar">
@@ -150,7 +151,7 @@ BODY_HTML = f"""
         <button class="btn" id="columns-button" type="button">Columns</button>
         <div class="column-picker-panel" id="columns-panel" hidden></div>
       </div>
-      <button class="btn" id="copy-csv" type="button">Copy shown CSV</button>
+      {copy_button}
     </div>
     <div class="table-wrap">
       <table id="collection-table"></table>
@@ -162,10 +163,7 @@ BODY_HTML = f"""
     <div id="transcript-content"></div>
   </section>
 
-  <details class="collection-json">
-    <summary>Raw JSON</summary>
-    <pre id="raw-json"></pre>
-  </details>
+  {'' if embedded else raw}
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 """
@@ -209,7 +207,7 @@ function renderFacts() {
   const facts = DATA.facts || [];
   document.getElementById("facts").innerHTML = DATA.facts_layout === "table"
     ? `<table class="facts-table"><thead><tr>${facts.map(f => `<th>${escapeHtml(f.label)}</th>`).join("")}</tr></thead><tbody><tr>${facts.map(f => `<td>${escapeHtml(f.value)}</td>`).join("")}</tr></tbody></table>`
-    : facts.map(fact => `<span class="fact"><strong>${escapeHtml(fact.value)}</strong>${escapeHtml(fact.label)}</span>`).join("");
+    : facts.map(fact => `<span class="fact"><strong>${escapeHtml(fact.value)}</strong>${escapeHtml(factLabel(fact.value, fact.label))}</span>`).join("");
 }
 
 function initTranscript() {

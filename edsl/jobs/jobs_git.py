@@ -102,6 +102,7 @@ class JobsGitPackage(gitpkg.GitPackage):
         filename: str | Path | None = None,
         *,
         ref: str = "HEAD",
+        embedded: bool = False,
     ) -> str:
         """Render this package as a standalone HTML document."""
         job = _read_job(self.path, ref)
@@ -114,7 +115,7 @@ class JobsGitPackage(gitpkg.GitPackage):
             package_context=package_remote_context(
                 self.path, ref, manifest=manifest, error_cls=JobsGitError
             ),
-        ).render()
+        ).render(embedded=embedded)
         if filename is not None:
             Path(filename).write_text(html, encoding="utf-8")
         return html
