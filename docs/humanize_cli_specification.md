@@ -635,7 +635,7 @@ Output:
 
 ### `edsl humanize email-access`
 
-Report whether human surveys owned by the authenticated account may send email.
+Report whether human surveys owned by the authenticated account may email respondents.
 
 Backs onto:
 
@@ -650,7 +650,7 @@ Output:
   "status": "ok",
   "data": {
     "email_allowed": false,
-    "next_step": "Survey email is available on approved accounts only. Email info@expectedparrot.com to request access."
+    "next_step": "Emailing respondents is available on approved accounts only. Email info@expectedparrot.com to request access. Callbacks that only email you don't need approval."
   },
   "warnings": []
 }

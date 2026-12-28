@@ -26,12 +26,18 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 
 RespondentTemplateName = Literal["respondent_invitation", "respondent_transcript"]
-OwnerTemplateName = Literal["owner_response_received", "owner_transcript", "owner_answer_matched"]
+OwnerTemplateName = Literal[
+    "owner_response_received",
+    "owner_transcript",
+    "owner_response_summary",
+    "owner_answer_matched",
+]
 NotificationTemplateName = Literal[
     "respondent_invitation",
     "respondent_transcript",
     "owner_response_received",
     "owner_transcript",
+    "owner_response_summary",
     "owner_answer_matched",
 ]
 
@@ -178,13 +184,26 @@ class RespondentEmailRouteConfig(BaseModel):
     subject: Optional[str] = Field(default=None, min_length=1, max_length=200)
 
 
+class TranscriptSummaryConfig(BaseModel):
+    """Whether an owner email includes an AI summary of the response."""
+
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool
+
+
 class OwnerEmailRouteConfig(BaseModel):
-    """Email sent to the survey owner."""
+    """Email sent to the survey owner.
+
+    ``summary`` adds an AI summary of the response, off unless enabled. Each one uses
+    the owner's credits. It is only for callbacks that fire on submission, and the template must show it: a built-in
+    one other than ``owner_answer_matched``, or HTML with ``{{ transcript_summary }}``.
+    """
 
     channel: Literal["email"] = "email"
     subtype: Literal["owner"] = "owner"
     delivery_template: DeliveryTemplateInput
     subject: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    summary: Optional[TranscriptSummaryConfig] = None
 
 
 def _route_discriminator(v: "dict | object") -> str:
@@ -751,6 +770,7 @@ class HumanSurveyNotificationHandler:
         max_fires: Optional[int] = None,
         *,
         recipient: Literal["respondent", "owner"] = "respondent",
+        summary: bool = False,
     ) -> dict:
         """Create a callback that emails a transcript after each response submission.
 
@@ -760,13 +780,19 @@ class HumanSurveyNotificationHandler:
         submission (including anonymous); fires on
         ``human_survey.response_submitted``.
 
+        ``summary=True`` adds an AI summary of the response above the transcript.
+        Owner emails only. Each summary uses the owner's credits.
+
         Returns:
             dict: ``{"callback_uuid", "name", "callback_type", "event_config",
             "is_active", "fired_count", "max_fires", "routes": [...]}``
         """
+        if summary and recipient != "owner":
+            raise ValueError("summary is only available with recipient='owner'")
         if recipient == "owner":
             route: RouteConfig = OwnerEmailRouteConfig(
                 delivery_template=ExpectedParrotTemplate(name="owner_transcript"),
+                summary=TranscriptSummaryConfig(enabled=True) if summary else None,
             )
             callback_type: CallbackType = "human_survey.response_submitted"
         elif recipient == "respondent":
@@ -787,12 +813,15 @@ class HumanSurveyNotificationHandler:
         self,
         name: str,
         max_fires: Optional[int] = None,
+        *,
+        summary: bool = False,
     ) -> dict:
         """Create a callback that emails the survey owner on every new response.
 
         Fires on ``human_survey.response_submitted``, which triggers for any
         response including anonymous submissions (not just respondents in the
-        agent list).
+        agent list). ``summary=True`` adds an AI summary of the response,
+        which uses the owner's credits.
 
         Returns:
             dict: ``{"callback_uuid", "name", "callback_type", "event_config",
@@ -800,6 +829,7 @@ class HumanSurveyNotificationHandler:
         """
         route = OwnerEmailRouteConfig(
             delivery_template=ExpectedParrotTemplate(name="owner_response_received"),
+            summary=TranscriptSummaryConfig(enabled=True) if summary else None,
         )
         return self.create_callback(
             name=name,

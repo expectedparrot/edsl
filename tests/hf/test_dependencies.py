@@ -11,7 +11,7 @@ from edsl.hf.dependencies import require
 @pytest.mark.parametrize("module", ["datasets", "huggingface_hub", "pyarrow"])
 def test_install_hint(module, monkeypatch):
     monkeypatch.setitem(sys.modules, module, None)
-    with pytest.raises(ImportError, match=r"pip install 'edsl\[hf\]'"):
+    with pytest.raises(ImportError, match=r"pip install .*'edsl\[hf\]'"):
         require(module)
 
 

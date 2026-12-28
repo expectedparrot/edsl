@@ -35,6 +35,9 @@ def _question_from_data_with_presentation_order(question_data: dict):
     QuestionLinearScale enforces ascending option values at construction time.
     Randomized presentation changes only the display order, so construct from the
     canonical ascending values and then set the validated display list directly.
+
+    A matrix's columns can be resolved or sampled after its labels were read, so
+    its labels are cut to the columns it now shows.
     """
     if question_data.get("question_type") == "linear_scale":
         options = question_data.get("question_options")
@@ -44,6 +47,11 @@ def _question_from_data_with_presentation_order(question_data: dict):
             question = QuestionBase.from_dict(canonical)
             question.__dict__["_question_options"] = list(options)
             return question
+    if question_data.get("question_type") in ("matrix", "checkbox_matrix"):
+        from ..questions.matrix_labels import keep_visible_labels
+
+        question_data = dict(question_data)
+        keep_visible_labels(question_data)
     return QuestionBase.from_dict(question_data)
 
 

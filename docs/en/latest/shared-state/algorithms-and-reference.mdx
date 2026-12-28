@@ -71,6 +71,7 @@ trees, not Python functions or lambdas.
 | `fold(sequence, initial, item=..., accumulator=..., body=...)` | Visit items in order, passing each result as the next accumulator. An empty sequence returns `initial`. |
 | `iterate(initial, state=..., until=..., step=..., max_steps=...)` | Test `until` before each step and return the first completed state. Fail if the budget is exhausted. |
 | `take(sequence, count)` | Return at most the first `count` items. The count must be a nonnegative integer. |
+| `sort_items(sequence, item=, key=, descending=False)` | Stable sort by `key`, evaluated with the item bound to `local(item)`. Keys must be numbers, text, or nonempty lists of them, all of the same shape. Equal keys keep input order. `descending` must be a literal boolean. Requires `expression:sort_items@1`. |
 | `exp(value)` | Exponential of a finite number; overflow fails explicitly. |
 | `logsumexp(values)` | Stable logarithm of the sum of exponentials for a nonempty sequence of finite numbers. |
 

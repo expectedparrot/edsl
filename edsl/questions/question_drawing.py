@@ -147,31 +147,12 @@ class QuestionDrawing(QuestionBase):
         ``answers`` holds earlier answers keyed as an interview stores them:
         ``name``, ``name_comment`` and so on.
         """
-        from ..invigilators.prompt_constructor import PromptConstructor
         from ..invigilators.question_template_replacements_builder import (
             QuestionTemplateReplacementsBuilder,
         )
-        from ..scenarios import Scenario
-        from .question_free_text import QuestionFreeText
 
-        answers = {
-            key: value
-            for key, value in (answers or {}).items()
-            if "." not in key
-        }
-        names = {
-            PromptConstructor._extract_question_and_entry_type(key)[0]
-            for key in answers
-        }
-        prior = PromptConstructor._add_answers(
-            {
-                name: QuestionFreeText(question_name=name, question_text="(dependency)")
-                for name in names - {self.question_name}
-            },
-            answers,
-        )
-        builder = QuestionTemplateReplacementsBuilder(
-            Scenario(dict(scenario or {})), self, prior, agent
+        builder = QuestionTemplateReplacementsBuilder.from_stored_answers(
+            scenario, self, answers, agent
         )
         return self.render(builder.build_replacement_dict(self.data))
 

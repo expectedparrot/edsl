@@ -9,6 +9,8 @@ python harnesses/trials/catalog.py
 python harnesses/trials/catalog.py --sources
 ```
 
+Run `pytest -q tests/test_skills.py -k catalog_workflows` to check skill discovery. For each query in the catalog, the expected bundled skill must appear with a snippet among the first three search results.
+
 Each tracked Python notebook under `docs/notebooks/` contributes at most once per task. The scan matches call names in code cells and skips cells it cannot parse. A call like `.run()` or `.select()` is a proxy for the broad workflow. Notebook counts describe example coverage. One notebook can contribute to several families.
 
 The [public issue sample](issue-sample.tsv) takes the 30 most recently created issues through 2026-12-10 22:04:56 UTC, including closed issues and excluding PRs. Each title has one manually assigned primary goal or `other`. The QSF cluster includes multiple tickets about one migration effort. Inspect any ticket at `https://github.com/expectedparrot/edsl/issues/<issue>`. [GitHub issue selection](https://github.com/expectedparrot/edsl/issues?q=is%3Aissue+created%3A%3C%3D2026-12-10T22%3A04%3A56Z+sort%3Acreated-desc).
