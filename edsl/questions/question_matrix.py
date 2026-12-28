@@ -917,9 +917,10 @@ class QuestionMatrix(MatrixLabelsMixin, QuestionBase):
         permissive: bool = False,
         randomize_items: bool = False,
         items_to_pin: Optional[List[str]] = None,
-        allow_partial: bool = False,
-        cell_labels: Optional[Dict[str, Dict[str, str]]] = None,
         item_labels: Optional[Dict[str, str]] = None,
+        column_labels: Optional[Dict[str, str]] = None,
+        cell_labels: Optional[Dict[str, Dict[str, str]]] = None,
+        allow_partial: bool = False,
         items_to_reverse: Optional[List[str]] = None,
         consistent_item_reversal: bool = False,
         unique_columns: bool = False,
@@ -928,7 +929,6 @@ class QuestionMatrix(MatrixLabelsMixin, QuestionBase):
         max_non_neutral: Optional[int] = None,
         require_all_columns: bool = False,
         item_content: Optional[dict] = None,
-        column_labels: Optional[Dict[str, str]] = None,
     ):
         """
         Initialize a matrix question.

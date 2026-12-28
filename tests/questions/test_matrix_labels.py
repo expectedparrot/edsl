@@ -60,6 +60,18 @@ def test_labels_round_trip(cls):
     assert restored.to_dict() == q.to_dict()
 
 
+def test_existing_positional_label_arguments_keep_their_meaning():
+    common = ("service", "Rate each one", list(ROWS), list(COLUMNS), None)
+    settings = (True, None, None, False, False, None)
+    matrix = QuestionMatrix(*common, *settings, ROWS, COLUMNS, None)
+    checkbox = QuestionCheckboxMatrix(*common, None, None, *settings, ROWS, COLUMNS)
+    for question in (matrix, checkbox):
+        assert question.item_labels == ROWS
+        assert question.column_labels == COLUMNS
+    cells = QuestionMatrix(*common, *settings, None, None, CELLS)
+    assert cells.cell_labels == CELLS
+
+
 def test_cell_labels_round_trip():
     q = make(cell_labels=CELLS)
     assert QuestionBase.from_dict(q.to_dict()).cell_labels == CELLS
