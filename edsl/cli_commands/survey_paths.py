@@ -420,12 +420,8 @@ def check_question_paths(survey, cases_path: Path):
     output({"passed": len(checked), "cases": checked})
 
 
-def question_routes(survey, definitions, *, known_names=None):
-    """Trace named answer sheets in input order for a fixed questionnaire."""
-    if survey.question_order.get("blocks") or survey.question_sampling:
-        raise ValueError("Question-route rehearsal requires a fixed question order and selection.")
-    if not definitions:
-        raise ValueError("Provide at least one named set of sample answers.")
+def require_fixed_routing(survey):
+    """Check that responses alone can determine a repeatable route."""
     from jinja2 import nodes
     from jinja2.meta import find_undeclared_variables
     from edsl.utilities.jinja import make_environment
@@ -442,6 +438,14 @@ def question_routes(survey, definitions, *, known_names=None):
         if find_undeclared_variables(template) & {"scenario", "agent"}:
             raise ValueError("This rule needs scenario or agent context. Use check-paths --cases with those inputs.")
 
+
+def question_routes(survey, definitions, *, known_names=None):
+    """Trace named answer sheets in input order for a fixed questionnaire."""
+    if survey.question_order.get("blocks") or survey.question_sampling:
+        raise ValueError("Question-route rehearsal requires a fixed question order and selection.")
+    if not definitions:
+        raise ValueError("Provide at least one named set of sample answers.")
+    require_fixed_routing(survey)
     names = set(survey.question_names) if known_names is None else known_names
     inputs = _routing_inputs(survey)
     paths = {}

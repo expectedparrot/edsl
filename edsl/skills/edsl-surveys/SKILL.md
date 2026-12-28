@@ -6,6 +6,10 @@ tags: [edsl, surveys]
 
 # Create or edit a questionnaire
 
+To take a local questionnaire yourself, read the full instrument with `ep surveys show survey.ep --markdown --with-question-names` and check the raw answer formats with `ep surveys response-schema survey.ep`. Save a JSON object keyed by question name. Record your own response with `ep surveys take survey.ep --answers answers.json --respondent coding-agent -o response.ep`. Use `--partial` to leave unsupported answers blank. The output is one row of Results. Check `ep results select response.ep --column 'answer.*'`. This local command uses fixed wording, order and options and makes no model calls. Use `--respondent human` only for an actual person's answers.
+
+When research is needed between answers, start `ep surveys take survey.ep --draft work.json --respondent coding-agent`. Inspect `data.next`. Save each answer with `ep surveys take survey.ep --draft work.json --answers reply.json`. Each file is a JSON object with one or more question names. Repeating a name revises that answer. Run the draft command alone to resume. Use `--clear NAME` to withdraw an answer. Finalize separately with `ep surveys take survey.ep --draft work.json -o response.ep`. Keep the draft private. It is tied to the saved questionnaire and respondent kind.
+
 For pretesting, cognitive interviews, burden estimates and scale reliability see `edsl:edsl-survey-pretesting`.
 
 For a measurement audit of a text or Markdown draft, run `ep surveys review-draft DRAFT`. Read its review guide alongside the questionnaire and the researcher's brief. Keep sound items verbatim. To make a revised copy, save a JSON list of `{"original": "exact passage", "replacement": "revised passage"}` edits and run `ep surveys review-draft DRAFT --edits edits.json -o revised.md`. Include item IDs in excerpts when wording repeats.

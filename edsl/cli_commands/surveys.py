@@ -89,8 +89,10 @@ class SurveyEditCommand(LocalEditCommand):
 
 def register(surveys_group: click.Group) -> None:
     from .surveys_pretest import pretest
+    from .survey_take import take
 
     surveys_group.add_command(pretest)
+    surveys_group.add_command(take)
 
     from .survey_offline import archive_schema, export_offline, import_offline, offline_inventory
 
