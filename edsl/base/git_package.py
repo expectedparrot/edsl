@@ -1041,6 +1041,16 @@ def write_manifest_dict(path: Path, manifest: dict) -> None:
     )
 
 
+def holds_only_plain_files(path: Path, ref: str) -> bool:
+    """Whether ``ref`` has no symlink, submodule or other special entry."""
+    entries = git(path, "ls-tree", "-r", "-z", "--full-tree", ref, capture=True)
+    return all(
+        entry.split(" ", 1)[0] in ("100644", "100755")
+        for entry in entries.split("\0")
+        if entry
+    )
+
+
 def has_commits(path: Path) -> bool:
     result = subprocess.run(
         ["git", "-C", str(path), "rev-parse", "--verify", "--quiet", "HEAD"],

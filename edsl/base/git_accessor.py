@@ -989,11 +989,8 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
                     return gitpkg.git(package, *args, capture=True, env=env)
 
                 # A committed symlink or submodule entry is never written out.
-                for entry in git("ls-tree", "-r", "-z", "--full-tree", ref).split(
-                    "\0"
-                ):
-                    if entry and entry.split(" ", 1)[0] not in ("100644", "100755"):
-                        return False
+                if not gitpkg.holds_only_plain_files(worktree_path, ref):
+                    return False
                 git("read-tree", ref)
                 git("checkout-index", "-a")
                 self._spec.write(package, coop_object)

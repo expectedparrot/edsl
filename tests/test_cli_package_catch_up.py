@@ -12,11 +12,14 @@ import types
 import uuid
 import warnings
 from pathlib import Path
+from typing import Literal
 
 import pytest
 import requests
+from pydantic import create_model
 
-from edsl import Survey
+from edsl import QuestionFreeText, QuestionPydantic, Survey
+from edsl.base import git_catch_up
 from edsl.base import git_package as gitpkg
 from tests.test_cli_package_git import (
     FakeResponse,
@@ -109,6 +112,11 @@ def coop(monkeypatch, tmp_path):
             state.details.update(details)
             state.after_patch(value)
             return {"uuid": state.uuid, "git_remote_url": f"file://{state.repo}"}
+
+        def pull(self, url_or_uuid, expected_object_type=None, raw=False):
+            assert raw
+            state.asked.append("download")
+            return copy.deepcopy(state.survey)
 
         def _validate_alias(self, alias):
             pass
@@ -396,6 +404,65 @@ def test_a_push_uses_one_coop_server_throughout(package, coop):
     assert coop.urls == {"https://staging.example.invalid"}
 
 
+def _colours(*allowed) -> Survey:
+    model = create_model("Colour", colour=(Literal[allowed], ...))
+    return Survey([QuestionPydantic("colour", "Which colour?", pydantic_model=model)])
+
+
+def test_a_question_with_allowed_values_can_be_pushed_again_and_again(tmp_path, coop):
+    coop.make_repo()
+    survey = _colours("red", "blue")
+    survey.git.save(tmp_path / "survey.ep")
+    survey.git.coop_push()
+    coop.route = 422
+    for name in ("one", "two", "three"):
+        survey.name = name
+        survey.git.coop_push()
+        assert coop.survey["name"] == _repo_name(coop) == name
+    assert coop.asked.count("route") == coop.asked.count("download") == 2
+
+
+@pytest.mark.parametrize("read_from_file", [False, True])
+def test_a_change_of_only_the_allowed_values_is_not_missed(tmp_path, coop, read_from_file):
+    coop.make_repo()
+    path = tmp_path / "survey.ep"
+    survey = _colours("red", "blue")
+    survey.git.save(path)
+    survey.git.coop_push()
+    if read_from_file:  # the question read from the file allows any text
+        survey = _read(path)
+        survey.git.coop_push()
+    head = _head(coop.repo)
+    coop.saves(_colours("red", "green"))
+    coop.route = 422
+    coop.asked.clear()
+
+    with pytest.raises(git_catch_up.CatchUpError, match="nothing was sent"):
+        survey.git.coop_push()
+
+    assert "content" not in coop.asked and _head(coop.repo) == head
+
+
+def test_a_push_that_changes_the_visibility_sends_nothing(package, coop):
+    coop.details = {"visibility": "public"}
+    _commit_edit(package, "mine")
+    coop.saves(_named("builder"))
+
+    code, out = _ep("push", package, "--visibility", "private")
+
+    assert code != 0 and out["error"]["code"] == "PUSH_STOPPED"
+    command = f"`ep update-metadata {coop.uuid} --visibility private`"
+    assert command in out["error"]["message"]
+    assert not {"route", "content", "details"} & set(coop.asked)
+    assert _repo_name(coop) == "first"
+
+    coop.saves(_named("first"))
+    coop.details = {"visibility": "private"}
+    code, out = _ep("push", package, "--visibility", "private")
+    assert code == 0, out
+    assert coop.survey["name"] == _repo_name(coop) == "mine"
+
+
 # --- An empty repo: the first push reached Coop, its git step failed ---------
 
 
@@ -434,6 +501,20 @@ def test_an_empty_repo_when_coop_has_another_version(half_pushed, coop):
     assert _repo_name(coop) == "builder"
     _pulls_to_the_repos_head(coop, half_pushed, "builder")
     assert _ep("push", half_pushed)[0] == 0
+
+
+@pytest.mark.parametrize("refusal", REFUSALS)
+def test_an_empty_repo_gets_nothing_unless_the_route_says_it_is_empty(
+    half_pushed, coop, refusal
+):
+    coop.saves(_named("builder"))
+    coop.route = refusal
+
+    code, out = _ep("push", half_pushed)
+
+    assert code != 0 and out["error"]["code"] == "PUSH_STOPPED"
+    assert "nothing was sent." in out["error"]["message"]
+    assert "content" not in coop.asked and not gitpkg.has_commits(coop.repo)
 
 
 def test_a_repo_that_cannot_be_reached_is_not_an_empty_one(package, coop):
@@ -575,6 +656,22 @@ def test_the_messages_steps_after_a_conflict(package, coop):
     assert coop.survey["name"] == _repo_name(coop) == "mine again"
 
 
+def test_the_message_quotes_the_address_and_spares_an_earlier_backup(package, coop):
+    earlier = package.with_suffix(".backup.ep")
+    earlier.write_text("earlier")
+    _commit_edit(package, "mine")
+    repo = object.__new__(git_catch_up._SharedRepo)
+    repo.git, repo.address = _read(package).git, "https://git.test/a;b/obj-1.git"
+
+    message = repo.work_on_both_sides()
+
+    assert "ep clone 'https://git.test/a;b/obj-1.git' --path" in message
+    backup = next(c for c in re.findall(r"`([^`]+)`", message) if c.startswith("cp "))
+    subprocess.run(backup, shell=True, check=True)
+    assert earlier.read_text() == "earlier"
+    assert _name(package.with_suffix(".backup2.ep")) == "mine"
+
+
 def test_opening_asks_only_for_the_time_when_nothing_changed(package, coop):
     Survey.git.load(package)
     assert coop.asked == ["metadata"]
@@ -607,6 +704,64 @@ def test_a_commit_without_coop_info_is_not_moved_to(package, coop, tmp_path):
 
     assert code != 0 and "no Coop info" in out["error"]["message"]
     assert _package_head(package) == head
+
+
+@pytest.mark.parametrize("mode", ["120000", "160000"])
+def test_a_commit_with_more_than_plain_files_is_not_moved_to(package, coop, tmp_path, mode):
+    worktree = _read(_clone(coop, tmp_path / "other.ep")).git.worktree_path
+    if mode == "120000":
+        (tmp_path / "outside").write_text("mine")
+        (worktree / "notes").symlink_to(tmp_path / "outside")
+        gitpkg.git(worktree, "add", "notes")
+    else:
+        entry = f"{mode},{gitpkg.head_commit(worktree)},notes"
+        gitpkg.git(worktree, "update-index", "--add", "--cacheinfo", entry)
+    _git_commit(worktree)
+    gitpkg.git(worktree, "push", "origin", "main")
+    coop.saves(_named("first"))
+    head = _package_head(package)
+
+    code, out = _ep("pull", package)
+    assert code != 0 and "not a plain file" in out["error"]["message"]
+    with pytest.warns(UserWarning, match="not a plain file"):
+        Survey.git.load(package)
+
+    assert _package_head(package) == head and _sync_record(package) is None
+
+
+def _git_commit(worktree):
+    gitpkg.git(
+        worktree, "-c", "user.name=T", "-c", "user.email=t@example.invalid",
+        "-c", "diff.ignoreSubmodules=none", "commit", "-q", "-m", "another program's commit",
+    )
+
+
+@pytest.mark.parametrize("action", ["open", "pull"])
+@pytest.mark.parametrize("route", [None, 404])
+def test_after_a_failed_fetch_the_packages_own_origin_main_counts_for_nothing(
+    package, coop, monkeypatch, action, route
+):
+    head = _package_head(package)
+    _commit_edit(package, "planted")
+    planted = _package_head(package)
+
+    def plant(worktree):
+        gitpkg.git(worktree, "update-ref", git_catch_up.TRACKING_REF, planted)
+        gitpkg.git(worktree, "reset", "-q", "--hard", head)
+
+    _repack_with(package, plant)
+    coop.saves(_named("planted"))
+    coop.route = route
+    monkeypatch.setattr(
+        CoopState, "catch_up", lambda self: {"status": "in_sync", "head_sha": planted}
+    )
+    coop.repo.rename(coop.repo.with_suffix(".away"))
+
+    with pytest.warns(UserWarning, match="could not be read"):
+        _open_or_pull(action, package)
+
+    assert _package_head(package) == head and _name(package) == "first"
+    assert _sync_record(package) is None
 
 
 # --- Where git goes, and with which key --------------------------------------
@@ -733,6 +888,34 @@ def test_a_stale_object_without_edits_is_refreshed_by_save(package, coop, commen
     assert stale.name == _name(package) == "theirs"
 
 
+def _questions(*names) -> Survey:
+    return Survey([QuestionFreeText(name, f"{name}?") for name in names])
+
+
+def test_a_survey_that_got_a_newer_version_on_opening_can_be_edited(package, coop):
+    coop.saves(_questions("a", "b", "c"))
+    survey = Survey.git.load(package)
+
+    survey.move_question("c", 0)
+    survey.git.save()
+
+    assert _read(package).question_names == ["c", "a", "b"]
+    assert survey.memory_plan.survey is survey
+
+
+def test_a_survey_that_got_a_newer_version_forgets_the_old_questions(package, coop):
+    survey = _read(package)
+    survey.question_names, survey.question_name_to_index  # both are cached
+    survey.question_names_to_questions()
+    coop.saves(_questions("a", "b"))
+
+    survey.git.coop_pull()
+
+    assert survey.question_names == ["a", "b"]
+    assert survey.question_name_to_index == {"a": 0, "b": 1}
+    assert list(survey.question_names_to_questions()) == ["a", "b"]
+
+
 def test_a_stale_object_with_edits_is_not_saved(package, coop):
     stale = _stale(package, coop)
     head = _package_head(package)
@@ -831,6 +1014,29 @@ def test_requests_share_one_time_limit(monkeypatch):
         client._send_server_request("b", "POST")
     client._send_server_request("c", "GET")
     assert 5 >= limits[0] > limits[1] > 4 and limits[2] == 40
+
+
+@pytest.mark.parametrize("stored", ["signed url", "old format"])
+def test_the_raw_json_is_what_coop_stores(monkeypatch, stored):
+    from edsl.coop import coop as coop_module
+
+    survey = _colours("red", "blue").to_dict()
+    answers = {
+        "api/v0/object/pull": {"signed_url": "http://files.test/x"},
+        "api/v0/object": {"json_string": json.dumps(survey), "object_type": "survey"},
+    }
+    if stored == "old format":
+        answers["api/v0/object/pull"]["signed_url"] = ""
+    client = coop_module.Coop(api_key="k", url="http://coop.test")
+    monkeypatch.setattr(
+        client, "_send_server_request", lambda uri, **kwargs: FakeResponse(body=answers[uri])
+    )
+    monkeypatch.setattr(client, "_resolve_server_response", lambda response: None)
+    monkeypatch.setattr(
+        coop_module.requests, "get", lambda url, timeout: FakeResponse(body=survey)
+    )
+
+    assert client.pull(str(uuid.uuid4()), "survey", raw=True) == survey
 
 
 def test_a_transfer_adds_no_commit(package, coop, monkeypatch):

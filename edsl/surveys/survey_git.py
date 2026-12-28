@@ -406,7 +406,13 @@ def _write_metadata(path: Path, survey_dict: dict) -> None:
 
 def _refresh_instance_from_loaded(instance: "Survey", loaded: "Survey") -> None:
     accessor = instance.__dict__.get("_survey_git_accessor")
+    for key in [key for key in instance.__dict__ if key.startswith("_cached_")]:
+        del instance.__dict__[key]  # made from the old questions
     instance.__dict__.update(loaded.__dict__)
+    # The editor, navigator, exporter and memory plan point at their survey.
+    for value in instance.__dict__.values():
+        if getattr(value, "__dict__", {}).get("survey") is loaded:
+            value.survey = instance
     if accessor is not None:
         instance.__dict__["_survey_git_accessor"] = accessor
 

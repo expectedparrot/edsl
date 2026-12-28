@@ -12,11 +12,13 @@ to do what it does for every other package.
 from __future__ import annotations
 
 import contextlib
+import itertools
 import re
 import shlex
 import subprocess
 import sys
 import time
+import types
 import warnings
 from pathlib import Path
 from typing import Any, Mapping, Optional
@@ -120,6 +122,11 @@ def _coop_requests(seconds: Optional[float] = None):
         yield
 
 
+def _unused_name(path: Path, word: str) -> Path:
+    names = (path.with_suffix(f".{word}{n}.ep") for n in itertools.chain([""], itertools.count(2)))
+    return next(name for name in names if not name.exists())
+
+
 def _warn(message: str) -> None:
     warnings.warn(message, stacklevel=2)
 
@@ -142,7 +149,6 @@ class _SharedRepo:
         self.path = git._bound_worktree_path()
         self.uuid = object_uuid
         self.ends_at = time.monotonic() + seconds
-        self.server = expected_parrot_url
         self.problem = ""
         self.coop = Coop(url=expected_parrot_url)
         self.metadata = dict(self.coop.get_metadata(object_uuid))
@@ -266,6 +272,11 @@ class _SharedRepo:
                     "The newest commit in the survey's git repo has no Coop info for "
                     f"this survey, so {git.path} was left as it is."
                 )
+            if not gitpkg.holds_only_plain_files(self.path, target):
+                raise CatchUpError(
+                    "The newest commit in the survey's git repo holds a link or another "
+                    f"entry that is not a plain file, so {git.path} was left as it is."
+                )
         loaded = None
         if not git._edited() and (git.commit != target or git._is_stale()):
             loaded = git._load_from_worktree(target)
@@ -339,9 +350,14 @@ class _SharedRepo:
         ):
             return True
         try:
-            survey = type(self.git._instance).pull(
-                self.uuid, expected_parrot_url=self.server
-            )
+            survey_json = self.coop.pull(self.uuid, "survey", raw=True)
+            # A package keeps its questions without these two. The JSON is
+            # compared as it is: a question built from it can lose constraints.
+            for question in survey_json["questions"]:
+                question.pop("edsl_version", None)
+                if "question_type" in question:
+                    question.pop("edsl_class_name", None)
+            survey = types.SimpleNamespace(to_dict=lambda **_: survey_json)
             return self.git._coop_object_changes_nothing(survey, TRACKING_REF)
         except Exception:
             return False
@@ -349,8 +365,8 @@ class _SharedRepo:
     def work_on_both_sides(self, pushing: bool = False) -> str:
         file = shlex.quote(str(self.git.path))
         backup, fresh = (
-            shlex.quote(str(Path(self.git.path).with_suffix(suffix)))
-            for suffix in (".backup.ep", ".fresh.ep")
+            shlex.quote(str(_unused_name(Path(self.git.path), word)))
+            for word in ("backup", "fresh")
         )
         steps = [f"Keep a backup: `cp {file} {backup}`."]
         if not pushing:
@@ -363,7 +379,7 @@ class _SharedRepo:
             f"survey = Survey.git.load({str(self.git.path)!r}, sync_coop=False); "
             "survey.git.fetch('origin'); "
             "print(survey.git.merge('origin/main')['status'])`.",
-            f"If that prints conflict, nothing was merged. Run `ep clone {self.address} "
+            f"If that prints conflict, nothing was merged. Run `ep clone {shlex.quote(self.address)} "
             f"--path {fresh}`, make your change again in that copy and push it.",
             f"Otherwise run `ep push {file}`.",
         ]
@@ -418,13 +434,15 @@ def _bring_in(repo: _SharedRepo, pull: bool) -> dict:
     try:
         repo.fetch()
     except Exception as exc:
+        # What the copy has of the repo came inside the package: it proves nothing.
         repo.problem = f"The git repo could not be read: {exc}"
-    confirmed = repo.confirmed(answer)
-    info = repo.forward(repo.time if confirmed else None, before)
+        confirmed, info = False, repo.report("unchanged")
+    else:
+        confirmed = repo.confirmed(answer)
+        info = repo.forward(repo.time if confirmed else None, before)
     if not confirmed:
         _warn(
-            f"Coop may have a newer version than {repo.git.path}, which has what the "
-            f"survey's git repo has. {repo.problem}"
+            f"Coop may have a newer version than {repo.git.path}. {repo.problem}"
         )
     return info
 
@@ -452,6 +470,14 @@ def push(
                 f"version is saved in {git.path}; push again.\n{exc}"
             ) from exc
         repo.coop._validate_alias(details.get("alias"))
+        visibility = details.get("visibility")
+        if visibility not in (None, repo.metadata.get("visibility")):
+            # Git and the content go first, so they would go out as Coop has it now.
+            raise CatchUpError(
+                "The survey has another visibility on Coop, so nothing was sent. Your "
+                f"version is saved in {git.path}. First run `ep update-metadata "
+                f"{repo.uuid} --visibility {shlex.quote(visibility)}`, then push again."
+            )
         if repo.moved:
             _make_sure_git_has_coops_version(repo)
         repo.stop_if_repo_is_ahead()
@@ -490,6 +516,8 @@ def _make_sure_git_has_coops_version(repo: _SharedRepo) -> None:
         try:
             repo.fetch()
         except _EmptyRepo:
+            if answer.get("status") != "no_commits":
+                raise
             # The first push reached Coop but not git: there is nothing to cover.
             repo.push()
             sent = "nothing was sent to Coop"
@@ -500,7 +528,7 @@ def _make_sure_git_has_coops_version(repo: _SharedRepo) -> None:
     except CatchUpError:
         raise
     except Exception as exc:
-        repo.problem = f"The git repo could not be read: {exc}"
+        repo.problem = f"The git repo could not be read: {exc} {repo.problem}"
     raise CatchUpError(
         "Coop has a newer version of this survey, and it is not sure that the survey's "
         f"git repo has it, so {sent}. Your version is saved in {repo.git.path}. "
