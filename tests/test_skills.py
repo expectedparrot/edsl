@@ -13,6 +13,24 @@ from edsl.skills.cli import _anchor_slug
 from edsl.skills.cli import skills as skills_command
 
 
+def test_catalog_workflows_find_their_bundled_skill():
+    catalog = json.loads(Path("harnesses/trials/catalog.json").read_text())
+    runner = CliRunner()
+    for task in catalog.values():
+        for query in task.get("queries", []):
+            response = runner.invoke(
+                skills_command, ["search", query, "--limit", "3", "--snippets"]
+            )
+            assert response.exit_code == 0, response.output
+            result = json.loads(response.output)
+            assert result["status"] == "ok" and not result["warnings"], response.output
+            hits = result["data"]["results"]
+            expected = task["skill"]
+            assert any(row["name"] == expected and row["snippet"] for row in hits), (
+                query, expected, [row["name"] for row in hits]
+            )
+
+
 def test_skills_index_advertises_package_guide():
     result = CliRunner().invoke(skills_command, [])
 
