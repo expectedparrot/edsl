@@ -215,6 +215,15 @@ def _number_supported(q, value, quote):
     return False
 
 
+def _states_number(q, claim):
+    """Whether the quote already says the proposed number, valid answer or not."""
+    return (
+        q.question_type in {"numerical", "linear_scale"}
+        and type(claim.value) in (int, float)
+        and _number_supported(q, claim.value, claim.quote)
+    )
+
+
 def _check_value(q, value, quote):
     # Human speech uses labels, even when a model taking the survey sees codes.
     if getattr(q, "use_code", False) or getattr(
@@ -769,7 +778,10 @@ class ConversationalSession:
         while current in pending:
             claim = pending.pop(current)
             q = self._render(current, accepted)
-            checked = self._validate_claim(q, claim, text)
+            # An earlier correction can rule this number out, such as by lowering
+            # its maximum. A clearer quote can't help, so ask the question again.
+            retry = None if _states_number(q, claim) else text
+            checked = self._validate_claim(q, claim, retry)
             if checked is None:
                 rejected[current] = "invalid_answer"
                 break

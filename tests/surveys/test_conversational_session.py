@@ -596,3 +596,42 @@ def test_piped_choices_and_results_retain_displayed_options():
     assert row.get_question_options("colors") == ["Red", "Blue", "Green"]
     assert row.get_question_options("best") == ["Red", "Blue", "Other"]
     assert isinstance(survey.questions[1].question_options, dict)
+
+
+def test_correction_that_rules_out_a_later_number_asks_for_it_again():
+    survey = Survey(
+        [
+            QuestionNumerical(
+                question_name="budget",
+                question_text="What is your budget?",
+                min_value=0,
+                max_value=100,
+            ),
+            QuestionNumerical(
+                question_name="spend",
+                question_text="How much do you spend?",
+                min_value=0,
+                max_value="{{ budget.answer }}",
+            ),
+            QuestionYesNo(question_name="happy", question_text="Are you happy?"),
+        ]
+    )
+    replies = iter(
+        [
+            json.dumps({"budget": proposal(10, "10"), "spend": proposal(15, "15")}),
+            json.dumps({"spend": proposal(9, "9")}),
+        ]
+    )
+    session = survey.conversational_session(model=lambda *_: next(replies))
+    session.process_utterance("20", proposals={"budget": proposal(20, "20")})
+    session.process_utterance("8", proposals={"spend": proposal(8, "8")})
+
+    # Only one model call: a second would use up the next reply.
+    turn = session.process_utterance("Actually my budget is 10 and I spend 15.")
+    assert turn.rejected == {"spend": "invalid_answer"}
+    assert session.answers == {"budget": 10}
+    assert session.current_name == "spend"
+
+    session.process_utterance("Sorry, 9.")
+    assert session.answers == {"budget": 10, "spend": 9}
+    assert session.current_name == "happy"
