@@ -14,6 +14,48 @@ skips, and diagnostics. Without `--report`, it uses `OUTPUT.qsf-report.json`.
 Existing files are not replaced. With `--strict`, any review finding returns
 exit code 5 and saves only the report. Review the report before running a draft.
 
+## Reproduce a time diary with a bounded follow-up
+
+Ask whether the respondent kept a time diary yesterday. A “No” ends the
+survey. A “Yes” leads to a question about hours spent reading. Zero is
+a valid response and differs from skipping the question.
+
+In EDSL this design uses two existing question types and a stop rule.
+
+```python
+from edsl import QuestionMultipleChoice, QuestionNumerical, Survey
+
+diary = QuestionMultipleChoice(
+    question_name="diary",
+    question_text="Did you keep a time diary yesterday?",
+    question_options=["Yes", "No"],
+)
+hours = QuestionNumerical(
+    question_name="hours",
+    question_text="How many hours did you spend reading yesterday?",
+    min_value=0, max_value=24,
+)
+survey = Survey([diary, hours]).add_stop_rule("diary", "{{ diary.answer }} == 'No'")
+```
+
+Import the [matching QSF fixture](../../../tests/surveys/fixtures/time_diary.qsf)
+from the repository root.
+
+```bash
+ep surveys import-qsf tests/surveys/fixtures/time_diary.qsf --strict --output diary.ep
+ep surveys questions diary.ep --question hours
+```
+
+The [behavior test](../../../tests/surveys/test_qsf_numerical_entry.py) checks
+both paths and the same answers on the native and reopened surveys. Both
+accept 0, 1.5 and 24 hours and reject values outside that range.
+
+The importer recognizes required, single-line text entries with explicit
+`ValidNumber` validation and at least one literal, inclusive bound. Answers
+are stored as numbers. Optional entries, decimal-place restrictions, custom
+validation and limits that would lose precision require review. Ordinary
+text entries stay free text regardless of their wording.
+
 ## What the OSF corpus shows
 
 Run the audit from the repository root with an EDSL development environment:

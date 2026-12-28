@@ -1,0 +1,60 @@
+{
+  "SurveyEntry": {"SurveyName": "Yesterday's time diary"},
+  "SurveyElements": [
+    {
+      "Element": "SQ",
+      "PrimaryAttribute": "QID1",
+      "Payload": {
+        "QuestionID": "QID1",
+        "DataExportTag": "diary",
+        "QuestionText": "Did you keep a time diary yesterday?",
+        "QuestionType": "MC",
+        "Selector": "SAVR",
+        "Choices": {"1": {"Display": "Yes"}, "2": {"Display": "No"}},
+        "ChoiceOrder": ["1", "2"]
+      }
+    },
+    {
+      "Element": "SQ",
+      "PrimaryAttribute": "QID2",
+      "Payload": {
+        "QuestionID": "QID2",
+        "DataExportTag": "hours",
+        "QuestionText": "How many hours did you spend reading yesterday?",
+        "QuestionType": "TE",
+        "Selector": "SL",
+        "Validation": {
+          "Settings": {
+            "ForceResponse": "ON",
+            "Type": "ContentType",
+            "ContentType": "ValidNumber",
+            "ValidNumber": {"Min": "0", "Max": "24"}
+          }
+        }
+      }
+    },
+    {
+      "Element": "BL",
+      "Payload": [{
+        "ID": "BL_diary",
+        "BlockElements": [
+          {
+            "Type": "Question",
+            "QuestionID": "QID1",
+            "SkipLogic": [{
+              "Condition": "Selected",
+              "ChoiceLocator": "q://QID1/SelectableChoice/2",
+              "SkipToDestination": "ENDOFSURVEY"
+            }]
+          },
+          {"Type": "Page Break"},
+          {"Type": "Question", "QuestionID": "QID2"}
+        ]
+      }]
+    },
+    {
+      "Element": "FL",
+      "Payload": {"Type": "Root", "Flow": [{"Type": "Block", "ID": "BL_diary", "FlowID": "FL_1"}]}
+    }
+  ]
+}
