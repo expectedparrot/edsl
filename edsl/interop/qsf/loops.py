@@ -1462,6 +1462,12 @@ def compile_loop(compiler, node, block, guard, uncertain, arm_guard):
         plan.update(selection_question=selection, sample_size=count)
     if ranges:
         plan["first_visit_ranges"] = ranges
+        for qid, limits in ranges.items():
+            compiler.report(
+                qid, "Validation",
+                f"First-visit numeric limits {limits} are not enforced. "
+                "The draft accepts free text on every visit. Review before fielding.",
+            )
     visits = {}
     draw_elements = []
     for index, (row_id, payloads) in enumerate(rows.items(), 1):
@@ -1483,10 +1489,6 @@ def compile_loop(compiler, node, block, guard, uncertain, arm_guard):
             raw = payloads[e.question_id]
             virtual = raw["QuestionID"]
             compiler.loop_positions[virtual] = (ordinal, total)
-            if e.question_id in ranges:
-                enabled = ("{{ run.block_positions[" + repr(order) + "][" + repr(row_name) + "] == 1 }}"
-                           if order else str(index == 1))
-                compiler.loop_text_ranges[virtual] = dict(ranges[e.question_id], enabled=enabled)
             compiler.questions[virtual] = parser._normalize_question(virtual, raw)
             compiler.raw[virtual] = raw
             compiler.question_placements[virtual] = 1

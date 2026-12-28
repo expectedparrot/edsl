@@ -1719,7 +1719,6 @@ class _Compiler:
         self.deleted_question_ids = trash_ids - retained_ids
         self.loop_aliases = {}
         self.loop_positions = {}
-        self.loop_text_ranges = {}
         self.loop_draws = {}
         self.visit_entries = {}
         self.visit_prompts = {}
@@ -15018,13 +15017,6 @@ class _Compiler:
                 self.graphic_fields.update(fields)
                 self.scenario_field_names.update(used)
                 self.names.update(field for field, _ in fields.values())
-            elif q.id in self.loop_text_ranges:
-                from ...questions import QuestionFreeText
-
-                items = [QuestionFreeText(
-                    question_name=name, question_text=display(q.raw_text) or "Enter your response.",
-                    numeric_range=self.loop_text_ranges[q.id],
-                )]
             elif open_rank_entries(raw):
                 if (
                     len(q.choices) < 2 or not isinstance(raw.get("Choices"), dict)

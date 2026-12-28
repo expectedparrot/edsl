@@ -1,11 +1,13 @@
 """Self-comparisons over all submitted visits of one required text entry."""
 
-from ...questions.numeric_text import numeric_text_range
+from decimal import Decimal
+import re
+
 from .logic import boolean_expression
 
 
 def any_visit_range(raw, block_id):
-    """Bound the first submission when every comparison is existential.
+    """Report the source limits on the first submission for manual review.
 
     A valid first response witnesses every term forever. This reduction only
     holds for required entries visited unconditionally on every iteration.
@@ -73,14 +75,20 @@ def any_visit_range(raw, block_id):
             }
             or any(test.get(k) != v for k, v in expected.items())
             or not isinstance(test.get("RightOperand"), str)
+            or not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)", test["RightOperand"])
         ):
             return None
         limits[key] = test["RightOperand"]
         return "True"
 
-    if boolean_expression(logic, check):
-        try:
-            return numeric_text_range(limits)
-        except ValueError:
-            pass
-    return None
+    if not boolean_expression(logic, check) or not limits:
+        return None
+    if {"gt", "gte"} <= limits.keys() or {"lt", "lte"} <= limits.keys():
+        return None
+    low = limits.get("gt", limits.get("gte"))
+    high = limits.get("lt", limits.get("lte"))
+    if low is not None and high is not None:
+        a, b = Decimal(low), Decimal(high)
+        if a > b or (a == b and ("gt" in limits or "lt" in limits)):
+            return None
+    return limits

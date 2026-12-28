@@ -398,7 +398,8 @@ def import_qsf_command(
     Check data.recovered_question_orders for fixed positions copied from another block.
     Inspect data.recovered_entry_pipes for inferred text answers in alternative blocks and transcripts.
     For kind=transcript, verify local_id against the pages in witness_ids before launch.
-    Check data.loop_rows for first_visit_ranges. Verify each recovered_operand
+    Review first_visit_ranges in data.loop_rows. These source limits are
+    not enforced on free text. Verify each recovered_operand
     in data.loop_feedback against the copied prompt and all source rows.
     Verify each data.redundant_choice_pipes gate and all its write-in alternatives.
     Inspect data.timed_jumps for the timer ID and the message that starts its page.

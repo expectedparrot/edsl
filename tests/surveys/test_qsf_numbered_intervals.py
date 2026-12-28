@@ -135,12 +135,10 @@ def test_numbered_pipes_and_different_first_rows_after_reload():
             width = survey[row["questions"][1]].render(
                 {"run": {"block_positions": block_positions(plan["block_order"])}}
             )
-            assert width._validate_answer({"answer": "09.0"})["answer"] == "09.0"
-            if row["block"] == order[0]:
-                with pytest.raises(ValueError):
-                    width.response_model(answer="0")
-            else:
-                assert width.response_model(answer="0").answer == "0"
+            assert isinstance(width, QuestionFreeText)
+            assert "numeric_range" not in width.to_dict()
+            for answer in ("09.0", "0", "no estimate"):
+                assert width._validate_answer({"answer": answer})["answer"] == answer
     assert len(firsts) == 3
     answers = {"loop_" + key + "_QID2": {"answer": key + ".250"} for key in rows["rows"]}
     for i, key in enumerate(("2", "5", "9")):
@@ -197,18 +195,38 @@ def test_unproven_recovery_keeps_the_malformed_reference(change):
     assert not any(a.get("recovered_operand") for a in report.assignments)
 
 
-def test_text_range_is_exact_and_survives_serialization():
-    q = QuestionFreeText(question_name="x", question_text="x?", numeric_range=dict(gt="100", lte=200))
-    saved = Survey.from_dict(Survey([q]).to_dict())["x"]
-    assert saved._validate_answer({"answer": "+0100.00000000000001"})["answer"] == "+0100.00000000000001"
-    assert saved._validate_answer(saved._simulate_answer())["answer"] == "150"
-    assert "> 100 and <= 200" in str(saved.prompt_preview())
-    for value in ("100", "200.000000000000001", "NaN", "1e2", ""):
-        with pytest.raises(ValueError):
-            saved.response_model(answer=value)
-    for limits in ({}, {"lt": 1, "lte": 2}, {"gt": "#"}, {"lt": 2, "gte": 2}):
-        with pytest.raises(ValueError):
-            QuestionFreeText(question_name="x", question_text="x?", numeric_range=limits)
+def test_strict_import_reports_unenforced_source_range(tmp_path):
+    from tests.test_cli_qsf import invoke
+
+    # Isolate the text question from the feedback and graphic review findings.
+    data, _ = instrument()
+    elements = data["SurveyElements"]
+    entry = elements[1]
+    blocks, flow = elements[-2:]
+    blocks["Payload"] = blocks["Payload"][:1]
+    block = blocks["Payload"][0]
+    block["BlockElements"] = block["BlockElements"][1:]
+    block["Options"]["LoopingOptions"]["Static"] = {"1": {"1": "A"}, "2": {"1": "B"}}
+    flow["Payload"]["Flow"] = flow["Payload"]["Flow"][:1]
+    data["SurveyElements"] = [entry, blocks, flow]
+    lower = "+0008.99999999999999999"
+    entry["Payload"]["Validation"]["Settings"]["CustomValidation"]["Logic"]["0"]["0"]["RightOperand"] = lower
+    path = tmp_path / "width.qsf"
+    path.write_text(json.dumps(data))
+    destination = tmp_path / "width.ep"
+    report = tmp_path / "review.json"
+    result, receipt = invoke(path, destination, "--strict", "--report", str(report))
+    assert result.exit_code == 5
+    assert receipt["error"]["code"] == "QSF_REVIEW_REQUIRED"
+    assert not destination.exists()
+    summary = receipt["error"]["details"][0]
+    assert summary["loop_rows"][0]["first_visit_ranges"] == {"QID2": {"gt": lower, "lte": "9"}}
+    findings = json.loads(report.read_text())["diagnostics"]
+    assert any(
+        d["source_id"] == "QID2" and d["feature"] == "Validation"
+        and "not enforced" in d["message"]
+        for d in findings
+    )
 
 
 def test_cli_lists_range_and_recovery(tmp_path):
@@ -231,7 +249,7 @@ def test_cli_lists_range_and_recovery(tmp_path):
     assert summary["loop_prompt_fields"][0]["sources"]["target9"] == ["9", "QID1"]
 
 
-def test_runner_shows_the_same_bound_as_the_saved_answer_schema():
+def test_runner_accepts_unrestricted_text_on_every_visit():
     from edsl import Model
     from edsl.runner import Runner
     from edsl.runner.render import RenderService
@@ -241,7 +259,7 @@ def test_runner_shows_the_same_bound_as_the_saved_answer_schema():
     root["Flow"] = root["Flow"][:1]
     survey = import_qsf(data, graphics=graphics).survey
     runner = Runner()
-    handle = runner.submit(survey.by(Model("test", canned_response="4.5")), cache=False)
+    handle = runner.submit(survey.by(Model("test", canned_response="no estimate")), cache=False)
     job = runner.service._jobs.get_definition(handle.job_id)
     (interview_id,) = job.interview_ids
     interview = runner.service._interviews.get_definition(handle.job_id, interview_id)
@@ -252,12 +270,10 @@ def test_runner_shows_the_same_bound_as_the_saved_answer_schema():
         task = runner.service._tasks.get_definition(handle.job_id, interview_id, task_id)
         if task.question_name not in names:
             continue
-        first = task.question_name == names[0]
         prompt = renderer.render_task(handle.job_id, interview_id, task_id)
-        assert prompt.resolved_question["numeric_range"]["enabled"] == str(first)
-        assert ("Enter a number > 0 and <= 9" in prompt.user_prompt) == first
-        assert survey[task.question_name].numeric_range["enabled"].startswith("{{")
+        assert "numeric_range" not in prompt.resolved_question
+        assert "Enter a number" not in prompt.user_prompt
         checked.append(task.question_name)
     assert len(checked) == 3
     results = handle.results(stop_on_exception=True)
-    assert all(results[0]["answer"][name] == "4.5" for name in names)
+    assert all(results[0]["answer"][name] == "no estimate" for name in names)

@@ -2,6 +2,30 @@
 
 The importer follows block references in the survey flow, retains original choice IDs and recodes in the normalized source, and records a question mapping per visit to a block. Inspect the import report before executing a draft. A survey with unresolved flow, media or input validation can still contain useful individual questions. The migration checklist tracks the outstanding cases. [EDSL #2842](https://github.com/expectedparrot/edsl/issues/2842)
 
+## Conceptual reproducibility
+
+Start with the study design. What can participants see, how are treatments
+assigned, which answers can they submit, and how do those answers affect
+later questions and recorded outcomes? Preserve these behaviors even when
+EDSL uses different controls or stores the results differently.
+
+- Express the design with existing questions, survey rules and randomization
+  whenever possible. Keep source IDs, export tags and editor recovery logic
+  in the importer and its report.
+- For a new EDSL capability, show how a researcher would use it from scratch
+  without a QSF file. Test that native example independently of the importer.
+- When a translation changes a participant's choices or the meaning of the
+  data, describe the difference in the import report. A researcher can then
+  decide whether the draft is suitable for the study.
+
+For example, a number between two inclusive bounds maps to
+`QuestionNumerical`. A repeated text entry that must pass a numeric check
+only on the first visit poses a different problem. Applying the bounds on
+every visit would change which later answers are accepted. The importer
+preserves the text and reports the missing first-visit check. To assess
+that difference, try an out-of-range answer first and then after a valid
+entry, including when the row order changes.
+
 ## Repeated IDs in a fixed choice order
 
 A single-answer question can list the same ID twice in succession. When
@@ -2364,33 +2388,17 @@ operands give blank results. A final embedded write of the row's
 `QuestionText` reuses the integer the participant saw. Each prompt
 expression has a separate `QuestionRandom` and `QuestionCompute`.
 
-A required, always visible entry can have a conjunction of decimal
-limits, each with an **any iteration** test on that same entry.
-The first response must meet every limit. Once accepted, that response
-continues to satisfy every test. Later visits still require an entry.
-For example, to ask for a value above zero and at most 39 on the first
-occurrence while keeping the original spelling, use the names of the
-actual block order and row in the survey.
+For required text entries, Qualtrics can check whether **any iteration**
+satisfies each numeric limit. The first response has to satisfy every
+limit. Once accepted, it satisfies those checks for all later visits.
 
-```python
-from edsl import QuestionFreeText
-
-width = QuestionFreeText(
-    question_name="width_25",
-    question_text="How far away may your estimate be?",
-    numeric_range={
-        "gt": "0", "lte": "39",
-        "enabled": "{{ run.block_positions['photos']['photo_25'] == 1 }}",
-    },
-)
-```
-
-Omit `enabled` for a range that applies on every visit. Pick one lower
-bound (`gt` or `gte`) and one upper bound (`lt` or `lte`), or give just
-one side. The browser and server compare decimal strings and preserve
-the answer as text. In an agent run, validate the rendered question.
-The importer leaves optional, conditional, sampled and mixed-scope
-self-tests for review.
+The importer records these limits in `loop_rows[].first_visit_ranges` by
+source question ID and flags them for review. For example, `{"gt": "0",
+"lte": "39"}` means the first response must be above zero and at most 39.
+The draft accepts free text on every visit and preserves the original
+spelling for feedback. Review the missing check before fielding.
+`--strict` rejects the import. Optional, conditional, sampled and
+mixed-scope self-tests still require review.
 
 Inspect `loop_feedback` assignments for `recovered_operand`. A copied
 upper bound can mistakenly use the row number as a question ID. Recovery
