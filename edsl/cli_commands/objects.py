@@ -492,7 +492,12 @@ objects that have no package format, such as prompts. Other regular files
                     "path": str(obj.git.path) if getattr(obj.git, "path", None) else None,
                     "operation": "patch" if had_coop_info else "push",
                     "coop_info": info.get("coop_info"),
-                    "remote_url": obj.git.remotes().get(info["git"]["remote"]) if "git" in info else None,
+                    "remote_url": (
+                        info["git"].get("remote_url")
+                        or obj.git.remotes().get(info["git"]["remote"])
+                        if "git" in info
+                        else None
+                    ),
                     "commit": info.get("commit"),
                     "branch": info.get("branch"),
                     "message": info.get("message"),

@@ -220,9 +220,14 @@ class _SharedRepo:
             return
         if not self.contains(commit, TRACKING_REF):
             raise CatchUpError(self.work_on_both_sides())
+        file = shlex.quote(str(self.git.path))
         raise CatchUpError(
             "The survey's git repo has newer commits, so nothing was sent to Coop. "
-            f"Run `ep pull {shlex.quote(str(self.git.path))}`, then push again."
+            f"Run `ep pull {file}`. Before you push again, check that your change is "
+            "still in it: if an earlier push did not finish, an older version can be on "
+            f"top. Yours is commit {commit[:12]}, and `ep surveys diff {file} --from-ref "
+            f"{commit[:12]}` shows what changed since. In Python, "
+            f"`survey.git.restore('{commit[:12]}')` brings it back."
         )
 
     def forward(self) -> dict:
@@ -273,19 +278,22 @@ class _SharedRepo:
             "commit": commit,
             "branch": BRANCH,
             "remote": gitpkg.REMOTE_NAME,
+            "remote_url": self.address,
             "message": message,
         }
 
     def work_on_both_sides(self) -> str:
         file = shlex.quote(str(self.git.path))
         backup = shlex.quote(str(self.git.path.with_suffix(".backup.ep")))
+        base = self._ask_git("merge-base", "HEAD", TRACKING_REF)
+        since = f" --from-ref {base[:12]}" if base else ""
         return (
             f"There is work on both sides: {self.git.path} has changes the survey's git "
             "repo lacks, and the repo has newer commits. Your copy was left as it is. "
             "To combine them:\n"
             f"1. Move your copy aside: `mv -n {file} {backup}`.\n"
             f"2. Get a fresh one: `ep clone {shlex.quote(self.address)} --path {file}`.\n"
-            f"3. Make your change again in it. `ep surveys diff {backup}` shows it.\n"
+            f"3. Make your change again in it. `ep surveys diff {backup}{since}` shows it.\n"
             f"4. Run `ep push {file}`."
         )
 
@@ -442,12 +450,14 @@ def push(
             raise CatchUpError(
                 f"{git.path} could not be written, so nothing was sent. Push again."
             )
+    # Read before the push: the object may be saved to another file meanwhile.
+    coop_info = {**git._read_coop_info(), **repo.metadata}
     with _coop_requests(PUSH_LIMIT):
         repo.push(commit)
     left = ["the survey itself", *(f"--{name}" for name in details)]
     result = {
         **saved,
-        "coop_info": {**git._read_coop_info(), **repo.metadata},
+        "coop_info": coop_info,
         "git": repo.report("ok", f"pushed {BRANCH} to {gitpkg.REMOTE_NAME}", commit),
     }
     with _coop_requests():

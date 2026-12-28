@@ -1485,3 +1485,67 @@ def test_the_receipt_names_the_commit_that_was_pushed(package, coop, monkeypatch
     receipt = survey.git.coop_push()
 
     assert receipt["git"]["commit"] == receipt["commit"] == _head(coop.repo)
+
+
+def test_a_push_of_a_new_wording_gets_no_commit_on_top(package, coop):
+    survey = _read(package)
+    survey.questions[0].question_text = "Another wording?"
+    survey.git.coop_push()
+    assert _head(coop.repo) == survey.git.commit
+    survey.git.coop_pull()
+    assert survey.questions[0].question_text == "Another wording?"
+
+
+def test_a_retry_after_an_old_survey_landed_on_top_names_the_edit(package, coop, tmp_path):
+    other = _clone(coop, tmp_path / "other.ep")
+    _commit_edit(package, "mine")
+    coop.fail_patches = 1
+    code, _ = _ep("push", package)
+    assert code != 0
+    mine = _package_head(package)
+    coop.time += 1
+    assert _ep("pull", other)[0] == 0
+    assert _repo_name(coop) == "first"
+
+    code, out = _ep("push", package)
+
+    assert out["error"]["code"] == "PUSH_STOPPED"
+    assert mine[:12] in out["error"]["message"]
+    assert _ep("pull", package)[0] == 0
+    survey = _read(package)
+    survey.git.restore(mine[:12])
+    assert survey.name == "mine"
+
+
+def test_saving_elsewhere_during_a_push_does_not_break_it(package, coop, tmp_path, monkeypatch):
+    survey = _read(package)
+    survey.name = "mine"
+    push = git_catch_up._SharedRepo.push
+
+    def push_then_save_elsewhere(repo, commit):
+        push(repo, commit)
+        survey.git.save(tmp_path / "other.ep")
+
+    monkeypatch.setattr(git_catch_up._SharedRepo, "push", push_then_save_elsewhere)
+    survey.git.coop_push()
+    assert coop.survey["name"] == _repo_name(coop) == "mine"
+
+
+def test_the_way_to_combine_shows_every_commit_of_ones_own(package, coop):
+    base = _package_head(package)
+    _commit_edit(package, "one")
+    _commit_edit(package, "two")
+    coop.editor_saves("builder")
+    code, out = _ep("push", package)
+    assert out["error"]["code"] == "PUSH_STOPPED"
+    assert f"--from-ref {base[:12]}" in out["error"]["message"]
+    code, out = _ep("surveys", "diff", package, "--from-ref", base[:12])
+    assert code == 0, out
+
+
+def test_the_receipt_names_the_address_that_was_used(package, coop, tmp_path, monkeypatch):
+    _rewrite_addresses(monkeypatch, tmp_path, "insteadOf", f"file://{coop.host}")
+    _commit_edit(package, "mine")
+    code, out = _ep("push", package)
+    assert code == 0, out
+    assert out["data"]["remote_url"] == f"file://{coop.repo}"

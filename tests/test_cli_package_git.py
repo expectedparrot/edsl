@@ -16,6 +16,7 @@ from click.testing import CliRunner
 import edsl.__main__ as cli_module
 from edsl import Survey
 from edsl.base import git_package as gitpkg
+from edsl.surveys.survey_git import _read_survey_dict_at_ref
 
 pytestmark = pytest.mark.skipif(
     shutil.which("git") is None, reason="package tests require git"
@@ -48,7 +49,16 @@ def _catch_up(repo: Path, survey: Survey) -> dict:
         return {"status": "no_commits", "head_sha": None}
     with tempfile.TemporaryDirectory() as folder:
         clone = Survey.git.clone(f"file://{repo}", Path(folder) / "clone.ep")
-        if clone.git._coop_object_changes_nothing(survey):
+        # As edsl reads them, not file by file; but reading can lose a part of a
+        # pydantic schema, so those are taken from the file itself.
+        in_git, on_coop = (s.to_dict(add_edsl_version=False) for s in (clone, survey))
+        in_file = _read_survey_dict_at_ref(clone.git.worktree_path, "HEAD")
+        for question, stored in zip(in_git["questions"], in_file["questions"]):
+            if "pydantic_model_schema" in stored:
+                question["pydantic_model_schema"] = stored["pydantic_model_schema"]
+        for question in in_git["questions"] + on_coop["questions"]:
+            question.get("pydantic_model_schema", {}).get("required", []).sort()
+        if json.dumps(in_git, sort_keys=True) == json.dumps(on_coop, sort_keys=True):
             return {"status": "in_sync", "head_sha": clone.git.commit}
         clone.git._spec.refresh(clone, survey)
         clone.git.save(message="Coop's version", sync_coop=False)
