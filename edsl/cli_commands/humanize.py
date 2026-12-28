@@ -218,10 +218,12 @@ def _check_expected_pages(layout, page_count, page_specs):
 
 
 def register(humanize: click.Group) -> None:
+    from .conversation import conversation
     from .humanize_contacts import check_contacts
     from .paper import PAGE_SIZE, collection_options, paper, set_print_defaults
 
     humanize.add_command(paper)
+    humanize.add_command(conversation)
 
     humanize.add_command(check_contacts)
 

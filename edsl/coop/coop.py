@@ -6557,6 +6557,86 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         self._resolve_server_response(response)
         return response.json()
 
+    def create_conversation_link(
+        self,
+        human_survey_uuid: str,
+        *,
+        name: Optional[str] = None,
+        live_calls: bool = False,
+        limit: int = 1000,
+        interviewer_model: Optional[str] = None,
+        extractor_model: Optional[str] = None,
+    ) -> dict:
+        """Create a link where an AI interviewer asks the survey's questions.
+
+        Share the returned "url". Anyone with it can start a conversation, and
+        conversations use the survey owner's credits, up to limit credits in
+        total for the link.
+
+        name tells links apart on Collect and in the results. It can have up to
+        100 characters and must be unique within the survey. By default it's
+        based on today's date.
+        Respondents can always type or dictate their replies. Set live_calls to
+        also offer a hands-free call of up to five minutes.
+        interviewer_model asks the questions in writing, and extractor_model
+        turns replies into answers. Both take an Anthropic model name, such as
+        "claude-sonnet-4-6".
+        """
+        payload = {"live_calls": live_calls, "limit": limit}
+        if name is not None:
+            payload["name"] = name
+        for role, model in (
+            ("interviewer", interviewer_model),
+            ("extractor", extractor_model),
+        ):
+            if model is not None:
+                payload[role] = {"service": "anthropic", "name": model}
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/conversation-links",
+            method="POST",
+            payload=payload,
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def list_conversation_links(self, human_survey_uuid: str) -> "list[dict]":
+        """Return the survey's conversation links and their spending, oldest first."""
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/conversation-links",
+            method="GET",
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def update_conversation_link(
+        self,
+        human_survey_uuid: str,
+        link_uuid: str,
+        *,
+        name: Optional[str] = None,
+        active: Optional[bool] = None,
+        live_calls: Optional[bool] = None,
+        limit: Optional[int] = None,
+    ) -> dict:
+        """Change a conversation link. Anything left out stays the same.
+
+        Set active=False to pause the link and active=True to resume it. If the
+        survey changed since the link was created, it can't be resumed: create a
+        new one. limit can't go below what the link has already spent, plus what's
+        held for conversations in progress.
+        """
+        options = dict(name=name, active=active, live_calls=live_calls, limit=limit)
+        payload = {k: v for k, v in options.items() if v is not None}
+        if not payload:
+            raise ValueError("Specify a name, active, live_calls or limit to change.")
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/conversation-links/{link_uuid}",
+            method="PATCH",
+            payload=payload,
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
     def get_paper_preview(
         self, human_survey_uuid, form_uuid, upload_uuid, index, *, sheet=1
     ) -> bytes:
