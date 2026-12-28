@@ -1,6 +1,6 @@
 ---
 name: edsl-human-survey
-description: Configure web surveys for human respondents, including pages, Back navigation, access settings, styling and response collection.
+description: Configure web surveys for human respondents, including pages, Back navigation, access settings, styling, conversational surveys and response collection.
 tags: [edsl, reference]
 ---
 
@@ -27,6 +27,8 @@ Pipe earlier answers into browser wording or interview guides with `{{ rating.an
 Before deploying an interview, confirm text, voice or both if the researcher has left the mode open. Recommend setting `multilingual` explicitly unless the study needs a specific language. For AI-text detection, skip blank input to prevent a stalled response. See [background questions](references/background-questions.md).
 
 For shuffling, sampling and random branches, see `ep skills show edsl-surveys --reference references/randomization.md`. Check draws through the deployed preview.
+
+To have an AI interviewer ask the whole survey in writing or on a live call, create a link with `ep humanize conversation create UUID`. It uses the owner's credits and supports fewer question types, so read [conversational surveys](references/conversational-surveys.md) first.
 
 For in-person interviews or places without a reliable connection, give interviewers a fieldworker link instead of the respondent link. Read `edsl:edsl-offline-surveys` before deploying, since many survey features and any changed Humanize setting can't run offline.
 

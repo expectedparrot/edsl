@@ -473,6 +473,20 @@ edsl research-agent pull <session-uuid> --output ./session-copy
 
 Session listing returns one page at a time (50 by default, up to 200). Its response includes has_next and next_page so callers can request another page. Use files to list a session's files, download to save one file or a ZIP, and pull to extract the complete session (including chat_history.md) into a new local directory. Pull destinations must not already exist; extracted files and directories are private to your user.
 
+## Conversational surveys
+
+Create a link where an AI interviewer asks a published survey's questions. Share `data.url` with respondents. Anyone with it can use your credits, up to `--limit` (1,000 by default).
+
+```bash
+ep humanize conversation create HUMAN_SURVEY_UUID --name "Pilot" --live-calls --limit 500
+ep humanize conversation list HUMAN_SURVEY_UUID
+ep humanize conversation update HUMAN_SURVEY_UUID --limit 1000
+ep humanize conversation pause HUMAN_SURVEY_UUID
+ep humanize conversation resume HUMAN_SURVEY_UUID
+```
+
+[Conversational surveys](en/latest/humanize_conversations.mdx) lists the supported questions and options.
+
 ## Offline fieldwork
 
 Deploy the survey once with Humanize. Use the deployment UUID from the create receipt for both subsequent commands. Share `data.fieldworker_url` with interviewers. Completed interviews appear in the survey’s Responses tab after sync.
