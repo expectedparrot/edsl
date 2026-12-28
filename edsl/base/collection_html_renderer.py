@@ -139,9 +139,14 @@ def _body(embedded: bool) -> str:
         if embedded
         else '<button class="btn" id="copy-csv" type="button">Copy shown CSV</button>'
     )
+    csv_action = (
+        '<button class="btn" id="download-csv" type="button" title="Download visible rows as CSV">Download CSV</button>'
+        if embedded
+        else ""
+    )
     return f"""
 <div class="shell">
-  {artifact_header(embedded, navigation=navigation, extra_details=raw)}
+  {artifact_header(embedded, navigation=navigation, extra_details=raw, extra_actions=csv_action)}
 
   <section class="panel collection-panel" id="table-panel">
     <div class="toolbar">
@@ -532,8 +537,10 @@ function bindEvents() {
     renderTable();
   });
   document.getElementById("copy-csv").addEventListener("click", () => {
-    copyText(shownCsv(), DATA.embedded ? "Table copied" : "Shown CSV copied");
+    const csv = shownCsv();
+    copyText(csv, DATA.embedded ? "Table copied" : "Shown CSV copied", () => downloadCsv(csv));
   });
+  document.getElementById("download-csv")?.addEventListener("click", () => downloadCsv(shownCsv()));
   document.getElementById("table-tab").addEventListener("click", () => activateView("table"));
   document.getElementById("transcript-tab").addEventListener("click", () => activateView("transcript"));
   document.getElementById("transcript-toolbar").addEventListener("click", event => {
@@ -549,11 +556,19 @@ function copyJson() {
 }
 
 function downloadJson() {
-  const blob = new Blob([JSON.stringify(DATA.raw, null, 2)], { type: "application/json" });
+  downloadFile(JSON.stringify(DATA.raw, null, 2), "json", "application/json");
+}
+
+function downloadCsv(csv) {
+  downloadFile(csv, "csv", "text/csv;charset=utf-8");
+}
+
+function downloadFile(content, extension, type) {
+  const blob = new Blob([content], { type });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `${DATA.title.replace(/[^a-z0-9_-]+/gi, "_").toLowerCase() || "edsl"}.json`;
+  a.download = `${DATA.title.replace(/[^a-z0-9_-]+/gi, "_").toLowerCase() || "edsl"}.${extension}`;
   document.body.appendChild(a);
   a.click();
   a.remove();

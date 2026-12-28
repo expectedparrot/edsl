@@ -359,14 +359,16 @@ def artifact_header(
     *,
     package_details: bool = False,
     actions: bool = True,
+    extra_actions: str = "",
     subtitle: str = "",
     extra_details: str = "",
     navigation: str = "",
 ) -> str:
     """Render shared controls in the header or in a compact file disclosure."""
     buttons = (
-        """
+        f"""
       <div class="actions">
+        {extra_actions}
         <button class="btn" id="copy-json">Copy JSON</button>
         <button class="btn" id="download-json">Download JSON</button>
       </div>"""
@@ -422,7 +424,11 @@ _COPY_CSS = """
   border: 1px solid var(--line); border-radius: 6px; padding: 8px;
   background: var(--bg); color: var(--ink); font: 13px/1.5 var(--font-mono);
 }
-.copy-dialog footer { display: flex; gap: 8px; justify-content: end; margin-top: 12px; }
+.copy-dialog footer { display: flex; flex-wrap: wrap; gap: 8px; justify-content: end; margin-top: 12px; }
+#copy-download { margin-right: auto; }
+@media (max-width: 370px) {
+  #copy-download { flex-basis: 100%; }
+}
 """
 
 
@@ -432,6 +438,7 @@ _COPY_DIALOG = """
   <p id="copy-hint">Use your device’s Copy command on the selected text.</p>
   <textarea readonly autofocus aria-label="Text to copy" aria-describedby="copy-hint"></textarea>
   <footer>
+    <button class="btn" type="button" id="copy-download" hidden>Download CSV</button>
     <button class="btn" type="button" id="copy-select">Select all</button>
     <button class="btn" type="button" id="copy-done">Done</button>
   </footer>
@@ -442,6 +449,7 @@ _COPY_DIALOG = """
 _COPY_SCRIPT = """
 const copyDialog = document.getElementById("copy-dialog");
 const copyField = copyDialog.querySelector("textarea");
+const copyDownload = document.getElementById("copy-download");
 
 function selectCopyText() {
   copyField.focus();
@@ -451,7 +459,11 @@ function selectCopyText() {
 document.getElementById("copy-select").addEventListener("click", selectCopyText);
 document.getElementById("copy-done").addEventListener("click", () => copyDialog.close());
 copyDialog.addEventListener("close", () => {
-  if (!copyDialog.open) copyField.value = "";
+  if (copyDialog.open) return;
+  copyField.value = "";
+  copyField.oncopy = null;
+  copyDownload.onclick = null;
+  copyDownload.hidden = true;
 });
 
 // The preview host can also add metadata buttons after the document loads.
@@ -460,7 +472,7 @@ document.addEventListener("click", event => {
   if (button) copyText(button.dataset.copy);
 });
 
-async function copyText(value, success = "Copied") {
+async function copyText(value, success = "Copied", onDownloadCsv = null) {
   try {
     if (navigator.clipboard?.writeText && document.featurePolicy?.allowsFeature("clipboard-write") !== false) {
       await navigator.clipboard.writeText(value);
@@ -471,13 +483,29 @@ async function copyText(value, success = "Copied") {
     // The browser can deny clipboard writes even when the API is present.
   }
 
-  // A user-initiated selection copy can still work in a sandboxed frame.
-  // Leave the exact same text selected for manual copy if both methods fail.
   copyField.value = value;
+  copyDownload.hidden = !onDownloadCsv;
+  copyDownload.onclick = onDownloadCsv;
+
+  // Textareas normalize CRLF and CR to LF. Supply the original string for
+  // full copies, including manual retries, but respect a partial selection.
+  let exact = copyField.value === value;
+  copyField.oncopy = event => {
+    if (copyField.selectionStart !== 0 || copyField.selectionEnd !== copyField.value.length) return;
+    if (!event.clipboardData) return;
+    try {
+      event.clipboardData.setData("text/plain", value);
+    } catch {
+      // The browser may allow selection copies but block clipboard data writes.
+      return;
+    }
+    event.preventDefault();
+    exact = true;
+  };
   copyDialog.showModal();
   selectCopyText();
   try {
-    if (document.execCommand?.("copy")) {
+    if (document.execCommand?.("copy") && exact) {
       copyDialog.close();
       showToast(success);
     }

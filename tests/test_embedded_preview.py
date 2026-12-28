@@ -104,7 +104,7 @@ def _preview(html):
             lambda r: r.fulfill(content_type="text/html", body=html),
         )
         page.set_content(
-            '<iframe width="320" height="710" sandbox="allow-scripts" src="https://preview.test/"></iframe>'
+            '<iframe width="320" height="710" sandbox="allow-scripts allow-downloads" src="https://preview.test/"></iframe>'
         )
         yield page, page.frames[1], playwright.expect
 
@@ -195,7 +195,7 @@ def test_embedded_jobs_only_formats_survey_types(tmp_path):
 def test_embedded_manual_copy_preserves_visible_csv_and_original_data():
     rows = [
         {"name": "a", "group": "keep", "answer": 'Yes, "please"'},
-        {"name": "b", "group": "keep", "answer": "No"},
+        {"name": "b", "group": "keep", "answer": "Café\r\nsecond\rthird\nlast"},
         {"name": "c", "group": "hide", "answer": "</textarea>"},
     ]
     html = render_collection_html(
@@ -208,7 +208,8 @@ def test_embedded_manual_copy_preserves_visible_csv_and_original_data():
         raw=rows,
         remote_context={"display_rows": [{"label": "UUID", "value": "id_42"}]},
     )
-    with _preview(html) as (_, frame, expect):
+    csv = '"name","answer"\n"b","Café\r\nsecond\rthird\nlast"\n"a","Yes, ""please"""'
+    with _preview(html) as (page, frame, expect):
         # A denied write and an unavailable API must both offer a manual copy.
         frame.evaluate(
             """() => {
@@ -226,12 +227,37 @@ def test_embedded_manual_copy_preserves_visible_csv_and_original_data():
         frame.locator('th[data-sort="name"]').click()
         frame.get_by_role("button", name="Copy table").click()
         field = frame.get_by_role("textbox", name="Text to copy")
-        expect(field).to_have_value('"name","answer"\n"b","No"\n"a","Yes, ""please"""')
+        expect(field).to_have_value(csv.replace("\r\n", "\n").replace("\r", "\n"))
         expect(field).to_be_focused()
         assert field.evaluate(
             "el => el.selectionStart === 0 && el.selectionEnd === el.value.length"
         )
         expect(frame.locator("html")).to_have_js_property("scrollWidth", 320)
+        # A full manual copy supplies the original line endings. Selecting
+        # only part of the text must leave the browser's copy action alone.
+        assert (
+            field.evaluate(
+                """el => {
+            const data = new DataTransfer();
+            el.dispatchEvent(new ClipboardEvent('copy', {clipboardData: data, cancelable: true}));
+            return data.getData('text/plain');
+        }"""
+            )
+            == csv
+        )
+        assert field.evaluate(
+            """el => {
+            el.setSelectionRange(0, 4);
+            return el.dispatchEvent(new ClipboardEvent('copy', {
+                clipboardData: new DataTransfer(), cancelable: true
+            }));
+        }"""
+        )
+        with page.expect_download() as manual:
+            frame.get_by_role("dialog").get_by_role(
+                "button", name="Download CSV"
+            ).click()
+        assert manual.value.path().read_bytes() == csv.encode("utf-8")
         frame.get_by_role("button", name="Done").click()
         expect(frame.get_by_role("searchbox")).to_have_value("keep")
 
@@ -242,11 +268,57 @@ def test_embedded_manual_copy_preserves_visible_csv_and_original_data():
         }"""
         )
         frame.get_by_text("File details", exact=True).click()
+        with page.expect_download() as direct:
+            frame.get_by_role("button", name="Download CSV").click()
+        assert direct.value.path().read_bytes() == csv.encode("utf-8")
+        assert direct.value.suggested_filename == "survey_results.csv"
         frame.get_by_role("button", name="Copy JSON").click()
         assert json.loads(field.input_value()) == rows
+        expect(frame.locator("#copy-download")).to_be_hidden()
         field.press("Escape")
         frame.locator("#remote-summary button[data-copy]").click()
         expect(field).to_have_value("id_42")
+        expect(frame.locator("#copy-download")).to_be_hidden()
+
+
+def test_embedded_automatic_copy_keeps_original_csv_line_endings():
+    rows = [{"answer": "first\r\nsecond\rthird\nlast"}]
+    html = render_collection_html(
+        embedded=True,
+        title="Survey results",
+        subtitle="",
+        facts=[],
+        columns=["answer"],
+        rows=rows,
+        raw=rows,
+    )
+    with _preview(html) as (_, frame, expect):
+        # Exercise the selection fallback without writing to the system clipboard.
+        frame.evaluate(
+            """() => {
+            Object.defineProperty(navigator, 'clipboard', {value: undefined});
+            document.execCommand = action => {
+                const data = new DataTransfer();
+                const event = new ClipboardEvent(action, {clipboardData: data, cancelable: true});
+                document.activeElement.dispatchEvent(event);
+                window.copied = data.getData('text/plain');
+                return event.defaultPrevented;
+            };
+        }"""
+        )
+        frame.get_by_role("button", name="Copy table").click()
+        assert (
+            frame.evaluate("window.copied")
+            == '"answer"\n"first\r\nsecond\rthird\nlast"'
+        )
+        expect(frame.locator("#toast")).to_have_text("Table copied")
+        expect(frame.get_by_role("dialog")).to_be_hidden()
+
+        # A reported success without a copy event cannot confirm the original
+        # line endings. Keep the exact download available in that case.
+        frame.evaluate("document.execCommand = () => true")
+        frame.get_by_role("button", name="Copy table").click()
+        expect(frame.locator("#copy-download")).to_be_visible()
 
 
 def test_embedded_copy_uses_automatic_methods_when_available(tmp_path):
