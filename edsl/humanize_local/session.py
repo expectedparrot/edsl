@@ -13,8 +13,8 @@ What it reproduces from hosted Humanize:
 * ``question.ready`` hooks, with ``context`` and ``ep.log``;
 * ``ep.log`` limits, and events in the shape ``ep humanize events`` downloads.
 
-What it doesn't: question formats such as sliders and carousels, matrix labels
-(``not_shown`` lists the questions that use these), respondent identity, quotas,
+What it doesn't: question formats such as sliders and carousels, matrix labels,
+human verification (``not_shown`` lists the questions that use these), respondent identity, quotas,
 links, timing limits, assistants, page grouping, and checks of the script rules,
 which the server makes when a schema is saved.
 """
@@ -288,6 +288,8 @@ class LocalHumanizeRun:
                 setting for setting in ("item_labels", "column_labels", "cell_labels")
                 if getattr(question, setting, None)
             ]
+            if self.question_schema(question.question_name).get("human_verification"):
+                missing.append("the human verification check")
             if missing:
                 notes.append(
                     f"{question.question_name}: serve-local can't show {', '.join(missing)}. "
