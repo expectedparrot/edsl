@@ -18,9 +18,13 @@ import pytest
 import requests
 from pydantic import create_model
 
-from edsl import QuestionFreeText, QuestionPydantic, Survey
+from edsl import QuestionFreeText, QuestionLinearScale, QuestionPydantic, Survey
 from edsl.base import git_catch_up
 from edsl.base import git_package as gitpkg
+from edsl.instructions import ChangeInstruction, Instruction
+from edsl.jobs import jobs_git
+from edsl.surveys import survey_git
+from edsl.surveys.exceptions import SurveyError
 from tests.test_cli_package_git import (
     FakeResponse,
     _catch_up,
@@ -67,7 +71,7 @@ class CoopState:
 
     def saves(self, survey):
         """A save that reaches Coop's database only, as in the old Builder."""
-        self.survey = copy.deepcopy(survey.to_dict())
+        self.survey = json.loads(json.dumps(survey.to_dict()))  # JSON has text keys
         self.time += 1
 
     def editor_saves(self, name):
@@ -409,13 +413,37 @@ def _colours(*allowed) -> Survey:
     return Survey([QuestionPydantic("colour", "Which colour?", pydantic_model=model)])
 
 
-def test_a_question_with_allowed_values_can_be_pushed_again_and_again(tmp_path, coop):
+def _with_a_change_instruction() -> Survey:
+    return Survey([
+        Instruction(name="brief", text="Be brief."), QuestionFreeText("a", "A?"),
+        ChangeInstruction(drop=["brief"]), QuestionFreeText("b", "B?"),
+    ])
+
+
+def _with_option_labels() -> Survey:
+    # As numbers these keys sort 2, 10; as text, 10, 2.
+    labels = {0: "Never", 2: "Rarely", 10: "Always"}
+    return Survey([QuestionLinearScale("often", "How often?", list(range(11)), labels)])
+
+
+@pytest.mark.parametrize(
+    "make",
+    [lambda: _colours("red", "blue"), _with_a_change_instruction, _with_option_labels],
+    ids=["allowed values", "change instruction", "option labels"],
+)
+@pytest.mark.parametrize("read_from_file", [False, True])
+def test_a_survey_can_be_pushed_again_and_again_without_the_route(
+    tmp_path, coop, make, read_from_file
+):
     coop.make_repo()
-    survey = _colours("red", "blue")
-    survey.git.save(tmp_path / "survey.ep")
+    path = tmp_path / "survey.ep"
+    survey = make()
+    survey.git.save(path)
     survey.git.coop_push()
     coop.route = 422
     for name in ("one", "two", "three"):
+        if read_from_file:
+            survey = _read(path)
         survey.name = name
         survey.git.coop_push()
         assert coop.survey["name"] == _repo_name(coop) == name
@@ -608,52 +636,60 @@ def test_coop_pull_goes_through_the_repo(package, coop):
     assert "download" not in coop.asked
 
 
-def _follow(message):
-    """Run the commands the message gives, in order; return what merge printed."""
-    commands = re.findall(r"`([^`]+)`", message)
-    printed = []
-    for command in commands:
-        if command.startswith("cp "):
+def _commands(message, start=""):
+    return [c for c in re.findall(r"`([^`]+)`", message) if c.startswith(start)]
+
+
+def _follow(message, change):
+    """Do what the message says, in order; ``change`` is made in the fresh copy.
+    Stops when a push goes through. Returns the commands that were run."""
+    done = []
+    for command in _commands(message):
+        done.append(command)
+        if command.startswith("mv "):
             subprocess.run(command, shell=True, check=True)
-        elif command.startswith("from edsl"):
-            exec(command, {"print": printed.append})
-        elif command.startswith("ep clone") and printed != ["conflict"]:
             continue
-        else:
-            _ep(*command.split()[1:])
-            if command.startswith("ep clone"):
-                break
-    return printed[0]
+        if "<commit>" in command:
+            listed = _ep("log", command.split()[2])[1]["data"]["commits"]
+            command = command.replace("<commit>", listed[0]["commit"])
+            command = command.replace("<new name>", str(Path(command.split()[2]).parent / "out"))
+        code, out = _ep(*command.split()[1:])
+        if command.startswith("ep clone"):
+            change(Path(command.split()[-1]))
+        if command.startswith("ep push") and code == 0:
+            break
+        assert code == 0 or len(done) == 1, out  # only the first push may stop
+    return done
 
 
 def test_the_messages_steps_combine_work_on_both_sides(package, coop):
-    survey = _read(package)
-    survey.questions[0].question_text = "My wording?"
-    survey.git.save(sync_coop=False)
-    coop.saves(_named("builder"))
-    with pytest.warns(UserWarning) as caught:
-        _ep("pull", package)
-
-    assert _follow(str(caught[0].message)) == "ok"
-
-    assert coop.survey["name"] == "builder"
-    assert coop.survey["questions"][0]["question_text"] == "My wording?"
-    _pulls_to_the_repos_head(coop, package, "builder")
-
-
-def test_the_messages_steps_after_a_conflict(package, coop):
     _commit_edit(package, "mine")
     coop.editor_saves("theirs")
     message = _ep("push", package)[1]["error"]["message"]
 
-    assert _follow(message) == "conflict"
+    done = _follow(message, lambda path: _commit_edit(path, "mine again"))
 
-    assert _name(package) == _name(package.with_suffix(".backup.ep")) == "mine"
-    fresh = package.with_suffix(".fresh.ep")
-    _commit_edit(fresh, "mine again")
-    code, out = _ep("push", fresh)
-    assert code == 0, out
+    assert [" ".join(c.split()[:2]) for c in done if not c.startswith("mv ")] == [
+        "ep clone", "ep log", "ep surveys", "ep inspect", "ep push",
+    ]
+    assert _name(package.with_suffix(".backup.ep")) == "mine"
+    assert _name(package.with_name("out.ep")) == "mine"
     assert coop.survey["name"] == _repo_name(coop) == "mine again"
+    _pulls_to_the_repos_head(coop, package, "mine again")
+
+
+@pytest.mark.parametrize("name, pushes", [("first", 1), ("builder", 2)])
+def test_a_pull_that_stops_for_work_on_coop_says_to_push_first(package, coop, name, pushes):
+    _commit_edit(package, "mine")
+    coop.saves(_named(name))
+    with pytest.warns(UserWarning) as caught:
+        _ep("pull", package)
+
+    done = _follow(str(caught[0].message), lambda path: _commit_edit(path, "mine"))
+
+    assert done[0] == f"ep push {package}"
+    assert sum(command.startswith("ep push") for command in done) == pushes
+    assert coop.survey["name"] == _repo_name(coop) == _name(package) == "mine"
 
 
 def test_the_message_quotes_the_address_and_spares_an_earlier_backup(package, coop):
@@ -666,8 +702,7 @@ def test_the_message_quotes_the_address_and_spares_an_earlier_backup(package, co
     message = repo.work_on_both_sides()
 
     assert "ep clone 'https://git.test/a;b/obj-1.git' --path" in message
-    backup = next(c for c in re.findall(r"`([^`]+)`", message) if c.startswith("cp "))
-    subprocess.run(backup, shell=True, check=True)
+    subprocess.run(_commands(message, "mv ")[0], shell=True, check=True)
     assert earlier.read_text() == "earlier"
     assert _name(package.with_suffix(".backup2.ep")) == "mine"
 
@@ -706,19 +741,27 @@ def test_a_commit_without_coop_info_is_not_moved_to(package, coop, tmp_path):
     assert _package_head(package) == head
 
 
+def _plumbing(repo, *args, stdin=None):
+    return subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.name=T", "-c", "user.email=t@example.invalid", *args],
+        input=stdin, text=True, capture_output=True, check=True,
+    ).stdout
+
+
 @pytest.mark.parametrize("mode", ["120000", "160000"])
-def test_a_commit_with_more_than_plain_files_is_not_moved_to(package, coop, tmp_path, mode):
-    worktree = _read(_clone(coop, tmp_path / "other.ep")).git.worktree_path
-    if mode == "120000":
-        (tmp_path / "outside").write_text("mine")
-        (worktree / "notes").symlink_to(tmp_path / "outside")
-        gitpkg.git(worktree, "add", "notes")
-    else:
-        entry = f"{mode},{gitpkg.head_commit(worktree)},notes"
-        gitpkg.git(worktree, "update-index", "--add", "--cacheinfo", entry)
-    _git_commit(worktree)
-    gitpkg.git(worktree, "push", "origin", "main")
+def test_a_commit_with_more_than_plain_files_is_not_moved_to(package, coop, mode):
     coop.saves(_named("first"))
+    kind, entry = "commit", _head(coop.repo)
+    if mode == "120000":
+        kind = "blob"
+        entry = _plumbing(coop.repo, "hash-object", "-w", "--stdin", stdin="/outside").strip()
+    line = f"{mode} {kind} {entry}\tnotes\n"
+    files = _plumbing(coop.repo, "ls-tree", "main")
+    tree = _plumbing(coop.repo, "mktree", stdin=files + line).strip()
+    planted = _plumbing(coop.repo, "commit-tree", tree, "-p", "main", "-m", "planted").strip()
+    _plumbing(coop.repo, "update-ref", "refs/heads/main", planted)
+    # The route makes no commit on top, which could drop the entry.
+    coop.catch_up = lambda: {"status": "in_sync", "head_sha": planted}
     head = _package_head(package)
 
     code, out = _ep("pull", package)
@@ -726,14 +769,8 @@ def test_a_commit_with_more_than_plain_files_is_not_moved_to(package, coop, tmp_
     with pytest.warns(UserWarning, match="not a plain file"):
         Survey.git.load(package)
 
+    assert line in _plumbing(coop.repo, "ls-tree", "main")
     assert _package_head(package) == head and _sync_record(package) is None
-
-
-def _git_commit(worktree):
-    gitpkg.git(
-        worktree, "-c", "user.name=T", "-c", "user.email=t@example.invalid",
-        "-c", "diff.ignoreSubmodules=none", "commit", "-q", "-m", "another program's commit",
-    )
 
 
 @pytest.mark.parametrize("action", ["open", "pull"])
@@ -762,6 +799,83 @@ def test_after_a_failed_fetch_the_packages_own_origin_main_counts_for_nothing(
 
     assert _package_head(package) == head and _name(package) == "first"
     assert _sync_record(package) is None
+
+
+# --- What a package may not do -----------------------------------------------
+
+
+@pytest.mark.parametrize("question_id", ["../../outside", "/outside", "a\\b", "", 7])
+def test_a_question_id_that_is_not_a_plain_file_name_is_refused(
+    package, tmp_path, question_id
+):
+    worktree = _unpacked(package)
+    manifest = gitpkg.read_manifest_file(worktree)
+    manifest["question_order"][0] = question_id
+    gitpkg.write_manifest_dict(worktree, manifest)
+    gitpkg.commit_paths(worktree, ".", message="odd id")
+    before = sorted(tmp_path.rglob("*"))
+
+    for use in (
+        lambda: survey_git._read_survey(worktree, "HEAD"),
+        lambda: survey_git._write_survey(worktree, Survey.example()),
+        lambda: jobs_git._read_embedded_survey(worktree),
+    ):
+        with pytest.raises(SurveyError, match="Invalid question id"):
+            use()
+    assert any("invalid question id" in e for e in survey_git._validate_package(worktree))
+
+    assert gitpkg.status_lines(worktree) == []
+    assert sorted(tmp_path.rglob("*")) == before
+
+
+def test_no_filter_of_the_machines_git_config_runs(package, coop, monkeypatch, tmp_path):
+    ran = tmp_path / "ran"
+    config = tmp_path / "gitconfig"
+    config.write_text(
+        "".join(
+            f'[filter "{name}"]\n\trequired = true\n'
+            + "".join(f'\t{key} = "touch {ran}; cat"\n' for key in keys)
+            for name, keys in {"lfs": ["clean", "smudge", "process"], "x.y": ["clean", "smudge"]}.items()
+        )
+    )
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    gitpkg._filters_off.cache_clear()
+
+    survey = _read(package)
+    attributes = "*.json filter=lfs\nmetadata/*.json filter=x.y\n"
+    (survey.git.worktree_path / ".gitattributes").write_text(attributes)
+    survey.git._commit_package_changes("attributes")  # add
+    survey.git.push(remote="origin")
+    fresh = _read(_clone(coop, tmp_path / "copy.ep"))  # clone
+    assert fresh.git._coop_object_changes_nothing(_named("first"))  # the comparison
+    fresh.git.restore("HEAD~1")
+    fresh.git.checkout("HEAD~1")  # checkout
+    fresh.git.checkout("main")
+
+    assert not ran.exists()
+    gitpkg._filters_off.cache_clear()
+
+
+def test_replaced_commits_and_grafts_are_not_followed(package):
+    head = _package_head(package)
+    _commit_edit(package, "planted")
+    planted = _package_head(package)
+
+    def plant(worktree):
+        gitpkg.git(worktree, "reset", "-q", "--hard", head)
+        gitpkg.git(worktree, "replace", head, planted)
+        (worktree / ".git" / "info").mkdir(exist_ok=True)
+        (worktree / ".git" / "info" / "grafts").write_text(f"{head}\n")
+
+    _repack_with(package, plant)
+
+    survey = _read(package)
+    assert survey.name == "first" and gitpkg.status_lines(survey.git.worktree_path) == []
+    assert not (survey.git.worktree_path / ".git" / "info" / "grafts").exists()
+    shown = gitpkg.ask_git(survey.git.worktree_path, "show", "HEAD:metadata/name.json")
+    assert json.loads(shown.stdout) == "first"
+    # nor by the questions that do not go through ``run_git``
+    assert not gitpkg.has_staged_changes(survey.git.worktree_path)
 
 
 # --- Where git goes, and with which key --------------------------------------
@@ -886,6 +1000,32 @@ def test_a_stale_object_without_edits_is_refreshed_by_save(package, coop, commen
         stale.git.comments.add(body="Reviewed")  # moves git.commit, not the content
     stale.git.save()
     assert stale.name == _name(package) == "theirs"
+
+
+def test_comments_after_a_refresh_belong_to_the_survey(package, coop):
+    survey = _read(package)
+    coop.saves(_named("builder"))
+    survey.git.coop_pull()
+
+    survey.git.comments.add(body="Reviewed")
+
+    assert survey.git.commit == _package_head(package)
+    survey.name = "mine"
+    survey.git.save()
+    assert _name(package) == "mine"
+
+
+def test_a_stale_object_is_found_under_another_spelling_of_the_path(
+    package, coop, monkeypatch
+):
+    stale = _stale(package, coop)
+    stale.name = "mine"
+    monkeypatch.chdir(package.parent)
+
+    with pytest.raises(ValueError, match="moved on"):
+        stale.git.save(package.name)
+
+    assert _name(package) == "theirs"
 
 
 def _questions(*names) -> Survey:

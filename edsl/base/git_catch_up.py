@@ -13,12 +13,11 @@ from __future__ import annotations
 
 import contextlib
 import itertools
+import json
 import re
 import shlex
-import subprocess
 import sys
 import time
-import types
 import warnings
 from pathlib import Path
 from typing import Any, Mapping, Optional
@@ -122,9 +121,22 @@ def _coop_requests(seconds: Optional[float] = None):
         yield
 
 
-def _unused_name(path: Path, word: str) -> Path:
-    names = (path.with_suffix(f".{word}{n}.ep") for n in itertools.chain([""], itertools.count(2)))
+def _unused_name(path: Path) -> Path:
+    names = (path.with_suffix(f".backup{n}.ep") for n in itertools.chain([""], itertools.count(2)))
     return next(name for name in names if not name.exists())
+
+
+def _stored_form(survey: Mapping[str, Any]) -> str:
+    """A survey's JSON without what Coop's copy and a package write differently:
+    the version and class names, nulls, and the order of the keys. It is
+    compared as it is: a question built from it can lose constraints."""
+
+    def bare(item: Mapping[str, Any]) -> dict:
+        names = ("edsl_version", "edsl_class_name")
+        return {k: v for k, v in item.items() if k not in names and v is not None}
+
+    questions = [bare(question) for question in survey["questions"]]
+    return json.dumps({**bare(survey), "questions": questions}, sort_keys=True)
 
 
 def _warn(message: str) -> None:
@@ -225,9 +237,7 @@ class _SharedRepo:
 
     def _ask_git(self, *args: str) -> Optional[str]:
         """The answer of a local git question; None when it is no."""
-        answer = subprocess.run(
-            ["git", "-C", str(self.path), *args], text=True, capture_output=True
-        )
+        answer = gitpkg.ask_git(self.path, *args)
         return answer.stdout.strip() if answer.returncode == 0 else None
 
     def contains(self, commit: str, ref: str) -> bool:
@@ -252,7 +262,7 @@ class _SharedRepo:
         if tracked is None or self.contains(tracked, "HEAD"):
             return
         if self.has_own_work():
-            raise CatchUpError(self.work_on_both_sides(pushing=True))
+            raise CatchUpError(self.work_on_both_sides())
         raise CatchUpError(
             "The survey's git repo has newer commits, so nothing was sent to Coop. "
             f"Run `ep pull {shlex.quote(str(self.git.path))}`, then push again."
@@ -349,40 +359,33 @@ class _SharedRepo:
             and self.contains(head, TRACKING_REF)
         ):
             return True
+        from edsl.surveys.survey_git import _read_survey_dict_at_ref
+
         try:
-            survey_json = self.coop.pull(self.uuid, "survey", raw=True)
-            # A package keeps its questions without these two. The JSON is
-            # compared as it is: a question built from it can lose constraints.
-            for question in survey_json["questions"]:
-                question.pop("edsl_version", None)
-                if "question_type" in question:
-                    question.pop("edsl_class_name", None)
-            survey = types.SimpleNamespace(to_dict=lambda **_: survey_json)
-            return self.git._coop_object_changes_nothing(survey, TRACKING_REF)
+            on_coop = self.coop.pull(self.uuid, "survey", raw=True)
+            in_git = _read_survey_dict_at_ref(self.path, TRACKING_REF)
+            return _stored_form(on_coop) == _stored_form(in_git)
         except Exception:
             return False
 
-    def work_on_both_sides(self, pushing: bool = False) -> str:
+    def work_on_both_sides(self, only_on_coop: bool = False) -> str:
         file = shlex.quote(str(self.git.path))
-        backup, fresh = (
-            shlex.quote(str(_unused_name(Path(self.git.path), word)))
-            for word in ("backup", "fresh")
-        )
-        steps = [f"Keep a backup: `cp {file} {backup}`."]
-        if not pushing:
-            steps.append(
-                f"Run `ep push {file}`. If it goes through, you are done. If it stops "
-                "again, the git repo now has Coop's version."
-            )
-        steps += [
-            "In Python: `from edsl import Survey; "
-            f"survey = Survey.git.load({str(self.git.path)!r}, sync_coop=False); "
-            "survey.git.fetch('origin'); "
-            "print(survey.git.merge('origin/main')['status'])`.",
-            f"If that prints conflict, nothing was merged. Run `ep clone {shlex.quote(self.address)} "
-            f"--path {fresh}`, make your change again in that copy and push it.",
-            f"Otherwise run `ep push {file}`.",
+        backup = shlex.quote(str(_unused_name(Path(self.git.path))))
+        steps = [
+            f"Move your copy aside: `mv {file} {backup}`.",
+            f"Get a fresh one: `ep clone {shlex.quote(self.address)} --path {file}`.",
+            "Make your change again in the fresh copy. The backup still has it: "
+            f"`ep log {backup}` lists its commits, `ep surveys diff {backup}` shows the "
+            f"last change, and `ep inspect {backup} --ref <commit> --save <new name>.ep` "
+            "takes out one version.",
+            f"Run `ep push {file}`.",
         ]
+        if only_on_coop:
+            steps.insert(
+                0,
+                f"Run `ep push {file}`. If it goes through, you are done. If it says "
+                "again that there is work on both sides, go on with the next step.",
+            )
         return (
             f"There is work on both sides: {self.git.path} has changes the survey's git "
             "repo lacks, and there is a newer version on Coop or in that repo. Your "
@@ -428,7 +431,7 @@ def _bring_in(repo: _SharedRepo, pull: bool) -> dict:
         if not repo.moved:
             return info
     if repo.has_own_work():
-        _warn(repo.work_on_both_sides())
+        _warn(repo.work_on_both_sides(only_on_coop=True))
         return repo.report("unchanged")
     answer = repo.catch_up()
     try:

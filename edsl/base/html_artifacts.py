@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from html import escape
 from pathlib import Path
 from typing import Any
@@ -434,11 +433,7 @@ def _optional_json_at_ref(
 ) -> dict[str, Any] | None:
     from edsl.base import git_package as gitpkg
 
-    exists = subprocess.run(
-        ["git", "-C", str(path), "cat-file", "-e", f"{ref}:{file_path}"],
-        text=True,
-        capture_output=True,
-    )
+    exists = gitpkg.ask_git(path, "cat-file", "-e", f"{ref}:{file_path}")
     if exists.returncode != 0:
         return None
     try:

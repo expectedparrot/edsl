@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import os
 import re
@@ -765,10 +766,12 @@ def _sanitize_package_git(worktree: Path) -> None:
     #   config.worktree      -> per-worktree config (command-valued keys)
     #   worktrees/           -> linked-worktree metadata (its own config/hooks)
     #   objects/info/alternates -> alternate object stores
+    #   info/grafts          -> shows commits with other parents
     redirects = [
         git_dir / "commondir",
         git_dir / "config.worktree",
         git_dir / "objects" / "info" / "alternates",
+        git_dir / "info" / "grafts",
     ]
     for target in redirects:
         if target.is_file() or target.is_symlink():
@@ -852,6 +855,40 @@ def git(
     return ""
 
 
+def _package_git_env() -> dict[str, str]:
+    """A package can carry ``refs/replace``, which shows other content under a
+    commit's id. No git command on a package may follow those."""
+    return {**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"}
+
+
+def ask_git(path: Path, *args: str) -> subprocess.CompletedProcess:
+    """A local git question whose exit code is the answer."""
+    return subprocess.run(
+        ["git", "-C", str(path), *args],
+        text=True,
+        capture_output=True,
+        env=_package_git_env(),
+    )
+
+
+@functools.lru_cache(maxsize=256)
+def _filters_off(*where: str) -> tuple[str, ...]:
+    """Options that switch off every filter in the machine's git config (such as
+    Git LFS), which a package's ``.gitattributes`` could name. ``where`` is
+    ``-C <path>`` or nothing."""
+    listed = subprocess.run(
+        ["git", *where, "config", "-z", "--name-only", "--get-regexp", r"^filter\."],
+        text=True,
+        capture_output=True,
+    ).stdout
+    drivers = sorted({name.rpartition(".")[0] for name in listed.split("\0") if name})
+    settings = ("clean=", "smudge=", "process=", "required=false")
+    return tuple(
+        option for driver in drivers for setting in settings
+        for option in ("-c", f"{driver}.{setting}")
+    )
+
+
 def run_git(
     command: list[str],
     *,
@@ -892,6 +929,7 @@ def run_git(
             "maintenance.autoDetach=false",
             "-c",
             "gc.autoDetach=false",
+            *_filters_off(*(command[1:3] if command[1] == "-C" else ())),
             *command[1:],
         ]
     try:
@@ -901,7 +939,7 @@ def run_git(
             check=True,
             text=True,
             capture_output=True,
-            env={**os.environ, **env} if env else None,
+            env={**_package_git_env(), **(env or {})},
             **({} if timeout is None else {"timeout": timeout}),
         )
     except subprocess.TimeoutExpired as exc:
@@ -1052,21 +1090,11 @@ def holds_only_plain_files(path: Path, ref: str) -> bool:
 
 
 def has_commits(path: Path) -> bool:
-    result = subprocess.run(
-        ["git", "-C", str(path), "rev-parse", "--verify", "--quiet", "HEAD"],
-        text=True,
-        capture_output=True,
-    )
-    return result.returncode == 0
+    return ask_git(path, "rev-parse", "--verify", "--quiet", "HEAD").returncode == 0
 
 
 def has_staged_changes(path: Path) -> bool:
-    result = subprocess.run(
-        ["git", "-C", str(path), "diff", "--cached", "--quiet"],
-        text=True,
-        capture_output=True,
-    )
-    return result.returncode == 1
+    return ask_git(path, "diff", "--cached", "--quiet").returncode == 1
 
 
 def archived_content_changes(worktree: Path, commit: str) -> list[str]:
@@ -1163,11 +1191,7 @@ def resolve_commit(
 
 
 def upstream_branch(path: Path) -> Optional[str]:
-    result = subprocess.run(
-        ["git", "-C", str(path), "rev-parse", "--abbrev-ref", "@{u}"],
-        text=True,
-        capture_output=True,
-    )
+    result = ask_git(path, "rev-parse", "--abbrev-ref", "@{u}")
     if result.returncode != 0:
         return None
     return result.stdout.strip() or None
@@ -1292,11 +1316,7 @@ def _coop_info(path: Path) -> dict:
 
 
 def _origin_url(path: Path) -> Optional[str]:
-    result = subprocess.run(
-        ["git", "-C", str(path), "config", "--get", f"remote.{REMOTE_NAME}.url"],
-        text=True,
-        capture_output=True,
-    )
+    result = ask_git(path, "config", "--get", f"remote.{REMOTE_NAME}.url")
     return result.stdout.strip() or None
 
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-import subprocess
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -158,7 +158,7 @@ def _read_questions_at_ref(path: Path, ref: str) -> list[dict]:
     manifest = _load_manifest_at_ref(path, ref)
     return [
         gitpkg.read_json_at_ref(path, f"questions/{question_id}.json", ref, error_cls=SurveyGitError)
-        for question_id in manifest.get("question_order", [])
+        for question_id in _manifest_question_ids(manifest)
     ]
 
 
@@ -215,11 +215,7 @@ def _read_survey_dict_at_ref(path: Path, ref: str) -> dict:
 
 
 def _read_optional_json_at_ref(path: Path, file_path: str, ref: str, default):
-    exists = subprocess.run(
-        ["git", "-C", str(path), "cat-file", "-e", f"{ref}:{file_path}"],
-        text=True,
-        capture_output=True,
-    )
+    exists = gitpkg.ask_git(path, "cat-file", "-e", f"{ref}:{file_path}")
     if exists.returncode != 0:
         return default
     try:
@@ -242,9 +238,22 @@ def _load_manifest_at_ref(path: Path, ref: str) -> dict:
     return manifest
 
 
+def _is_question_id(value) -> bool:
+    """An id becomes a file name, and the package may be anyone's, so it must be
+    a single plain name."""
+    return isinstance(value, str) and re.fullmatch(r"[\w.-]+", value) is not None
+
+
+def _manifest_question_ids(manifest: dict) -> list[str]:
+    ids = list(manifest.get("question_order", []))
+    for question_id in ids:
+        if not _is_question_id(question_id):
+            raise SurveyError(f"Invalid question id in manifest: {question_id!r}")
+    return ids
+
+
 def _load_existing_order(path: Path) -> list[str]:
-    manifest = gitpkg.read_manifest_file(path)
-    return list(manifest.get("question_order", []))
+    return _manifest_question_ids(gitpkg.read_manifest_file(path))
 
 
 def _load_existing_package_state(path: Path) -> tuple[list[str], dict[str, dict]]:
@@ -446,7 +455,7 @@ def _validate_package(path: Path) -> list[str]:
         question_order = []
     seen: set[str] = set()
     for question_id in question_order:
-        if not isinstance(question_id, str):
+        if not _is_question_id(question_id):
             errors.append(f"invalid question id in manifest: {question_id!r}")
             continue
         if question_id in seen:

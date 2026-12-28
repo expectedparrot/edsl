@@ -268,9 +268,7 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             path = self.path or self._spec.default_path()
         path = self._spec.normalize_path(path)
         gitpkg.ensure_git_available()
-        if self.worktree_path is None or self.path != path:
-            self._worktree = self._open_worktree(path, create=True)
-            self._seen = None
+        self._bind(path)
         worktree_path = self._bound_worktree_path()
         if (worktree_path / ".git").exists():
             gitpkg.ensure_clean(worktree_path, "save", error_cls=self._spec.error_cls)
@@ -288,6 +286,17 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         info = self._save_instance(path, message, **kwargs)
         self._remember()
         return info
+
+    def _bind(self, path: Path) -> None:
+        """Use the checkout of ``path``: the one this object has if it is the same
+        file, however its path is spelled."""
+        if (
+            self.worktree_path is None
+            or self.path is None
+            or self.path.resolve() != path.resolve()
+        ):
+            self._worktree = self._open_worktree(path, create=True)
+            self._seen = None
 
     def _save_instance(self, path: Path, message: str, **kwargs) -> dict:
         worktree_path = self._bound_worktree_path()
@@ -953,10 +962,10 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             return False
         return True
 
-    def _coop_object_changes_nothing(self, coop_object, ref: str = "HEAD") -> bool:
+    def _coop_object_changes_nothing(self, coop_object) -> bool:
         """Whether main's sync commit would hold nothing but the new time.
 
-        The files committed at ``ref`` are put in a scratch folder, Coop's
+        The files committed at HEAD are put in a scratch folder, Coop's
         object is written over them as the sync writes into the checkout, and
         git says what staging that would change. Git runs with its work tree,
         index and new objects all in the scratch folder, so the package's
@@ -989,19 +998,19 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
                     return gitpkg.git(package, *args, capture=True, env=env)
 
                 # A committed symlink or submodule entry is never written out.
-                if not gitpkg.holds_only_plain_files(worktree_path, ref):
+                if not gitpkg.holds_only_plain_files(worktree_path, "HEAD"):
                     return False
-                git("read-tree", ref)
+                git("read-tree", "HEAD")
                 git("checkout-index", "-a")
                 self._spec.write(package, coop_object)
                 gitpkg.record_object_uuid(package)
                 git("add", "-A", "-f", "--", ".")
-                changed = git("diff-index", "--cached", "--name-only", "-z", ref)
+                changed = git("diff-index", "--cached", "--name-only", "-z", "HEAD")
                 for name in filter(None, changed.split("\0")):
                     if name == "README.md":
                         continue
                     if name == "manifest.json":
-                        before = json.loads(git("cat-file", "blob", f"{ref}:{name}"))
+                        before = json.loads(git("cat-file", "blob", f"HEAD:{name}"))
                         after = json.loads((package / name).read_text(encoding="utf-8"))
                         before.pop("edsl_version", None)
                         after.pop("edsl_version", None)
@@ -1030,9 +1039,7 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
     ) -> dict:
         path = self._spec.normalize_path(path)
         gitpkg.ensure_git_available()
-        if self.worktree_path is None or self.path != path:
-            self._worktree = self._open_worktree(path, create=True)
-            self._seen = None
+        self._bind(path)
         worktree_path = self._bound_worktree_path()
         gitpkg.init_package(worktree_path, error_cls=self._spec.error_cls)
         extra_info = self._spec.write(worktree_path, self._instance)
@@ -1115,6 +1122,7 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
                 "worktree_path",
                 "commit",
                 "current_branch",
+                "comments",  # bound to the loaded object's accessor
             }:
                 continue
             setattr(self, key, value)
