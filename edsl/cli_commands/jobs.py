@@ -137,6 +137,9 @@ def _verify_results_receipt(job_uuid, supplied, status):
 
 
 def register(jobs_group: click.Group) -> None:
+    from .survey_take import take
+
+    jobs_group.add_command(take)
     jobs_group.add_command(audit_receipts)
     from . import job_prompt_preview
     from .job_test_case import test_case

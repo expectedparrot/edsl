@@ -420,7 +420,7 @@ def check_question_paths(survey, cases_path: Path):
     output({"passed": len(checked), "cases": checked})
 
 
-def require_fixed_routing(survey):
+def require_fixed_routing(survey, *, with_context=False):
     """Check that responses alone can determine a repeatable route."""
     from jinja2 import nodes
     from jinja2.meta import find_undeclared_variables
@@ -435,7 +435,7 @@ def require_fixed_routing(survey):
         template = environment.parse(rule.expression)
         if any(node.name == "random" for node in template.find_all(nodes.Filter)):
             raise ValueError("Sample answers do not determine a path through a randomized routing rule.")
-        if find_undeclared_variables(template) & {"scenario", "agent"}:
+        if not with_context and find_undeclared_variables(template) & {"scenario", "agent"}:
             raise ValueError("This rule needs scenario or agent context. Use check-paths --cases with those inputs.")
 
 

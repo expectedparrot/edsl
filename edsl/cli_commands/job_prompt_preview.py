@@ -59,11 +59,17 @@ def assigned_interviews(jobs_path, *, iterations=None, skip_retry=False):
 def load_assignment_schedule(jobs_path, *, iterations=None, skip_retry=False):
     """Load the source collections and the iterator over their realized schedule."""
     from edsl.jobs import Jobs
-    from edsl.jobs.async_interview_runner import AsyncInterviewRunner
 
     job = load_any_object(jobs_path, preview=True)
     if not isinstance(job, Jobs):
         raise ValueError(f"Expected Jobs, found {type(job).__name__}.")
+    return expand_assignment_schedule(job, iterations=iterations, skip_retry=skip_retry)
+
+
+def expand_assignment_schedule(job, *, iterations=None, skip_retry=False):
+    """Use the same interview ordering for previews, direct responses and rehearsals."""
+    from edsl.jobs.async_interview_runner import AsyncInterviewRunner
+
     if any(getattr(q, "option_sample_size", None) for q in job.survey.questions) or (
         job.survey.question_order["blocks"] and job.survey.rule_collection.non_default_rules
     ):
