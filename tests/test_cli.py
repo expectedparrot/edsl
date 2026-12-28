@@ -4217,6 +4217,7 @@ class TestHumanizeCli:
             "preview",
             "check-contacts",
             "paper",
+            "conversation",
             "respondents",
             "links",
             "events",
