@@ -349,3 +349,149 @@ def test_one_input_list_and_numeric_feedback(tmp_path, monkeypatch, kind):
         ]["data"][0]["validated.n_validated"]
         is True
     )
+
+
+def test_default_crossed_interviews_resume_and_export(design, tmp_path):
+    args = (
+        "surveys",
+        "take",
+        "survey.ep",
+        "--agents",
+        "people.ep",
+        "--scenarios",
+        "places.ep",
+        "--draft",
+        "all.json",
+    )
+    start = invoke(*args, "--respondent", "coding-agent")["data"]
+    assert start["planned_interviews"] == 4 and start["completed_interviews"] == 0
+    assert start["interview_index"] == 0
+
+    def answer(value):
+        return invoke(*args, "--answers", "-", stdin=json.dumps({"travel": value}))[
+            "data"
+        ]
+
+    second = answer("Tram")
+    assert second["updated_interview_index"] == 0
+    assert second["interview_index"] == second["completed_interviews"] == 1
+    assert second["answered"] == [] and "Lyon" in second["next"]["question_text"]
+    before = (tmp_path / "all.json").read_bytes()
+    invoke(*args, "--answers", "-", stdin='{"travel":"Tram"}', code=5)
+    invoke(*args, "--interview-index", "0", code=5)
+    invoke(*args, "-o", "unfinished.ep", code=5)
+    assert not (tmp_path / "unfinished.ep").exists()
+    assert (tmp_path / "all.json").read_bytes() == before
+    assert invoke(*args, "--partial", "-o", "partial.ep")["data"]["rows"] == 1
+    resumed = invoke(*args)["data"]
+    assert resumed["next"] == second["next"] and resumed["respondent"] == "coding-agent"
+    assert answer("Bus")["interview_index"] == 2
+    assert answer("Walk")["interview_index"] == 3
+    done = answer("Bus")
+    assert done["next"] is None and done["completed_interviews"] == 4
+    assert invoke(*args)["data"]["next"] is None
+    result = invoke(*args, "-o", "all.ep")["data"]
+    assert result["rows"] == result["planned_interviews"] == 4
+    rows = invoke(
+        "results",
+        "select",
+        "all.ep",
+        "--column",
+        "agent.role",
+        "--column",
+        "scenario.city",
+        "--column",
+        "answer.travel",
+    )["data"]["data"]
+    assert [
+        (r["agent.role"], r["scenario.city"], r["answer.travel"]) for r in rows
+    ] == [
+        ("reader", "Oslo", "Tram"),
+        ("reader", "Lyon", "Bus"),
+        ("writer", "Oslo", "Walk"),
+        ("writer", "Lyon", "Bus"),
+    ]
+
+
+def test_jobs_take_all_direct_and_paired(design):
+    invoke(
+        "jobs",
+        "build",
+        "--survey",
+        "survey.ep",
+        "--agents",
+        "people.ep",
+        "--scenarios",
+        "places.ep",
+        "--pair-agents-scenarios",
+        "-o",
+        "pairs.ep",
+    )
+    args = ("jobs", "take", "pairs.ep")
+    direct = (*args, "--answers", "-", "-o", "both.ep")
+    invoke(*direct, stdin='{"travel":"Walk"}', code=5)
+    invoke(*direct, stdin='[{"travel":"Walk"}]', code=5)
+    invoke(*direct, stdin='[{"travel":"Walk"},{"travel":"Tram"}]', code=5)
+    assert (
+        invoke(*direct, stdin='[{"travel":"Walk"},{"travel":"Bus"}]')["data"]["rows"]
+        == 2
+    )
+    draft = (*args, "--draft", "pairs.json")
+    second = invoke(*draft, "--answers", "-", stdin='{"travel":"Walk"}')["data"]
+    assert (
+        second["planned_interviews"] == 2
+        and "writer" in second["next"]["question_text"]
+    )
+    assert (
+        invoke(*draft, "--answers", "-", stdin='{"travel":"Bus"}')["data"]["next"]
+        is None
+    )
+    invoke(*draft, "-o", "draft.ep")
+
+    def read(path):
+        return invoke(
+            "results",
+            "select",
+            path,
+            "--column",
+            "agent.role",
+            "--column",
+            "scenario.city",
+            "--column",
+            "answer.travel",
+        )["data"]["data"]
+
+    assert read("both.ep") == read("draft.ep")
+
+
+def test_branches_restart_and_schedule_is_bound(survey):
+    from edsl import Scenario, ScenarioList
+
+    survey.get("consent").question_text = "Agree to visit {{ scenario.city }}?"
+    survey.git.save("visits.ep", sync_coop=False)
+    for path, city in [("original.ep", "Lyon"), ("changed.ep", "Bonn")]:
+        ScenarioList([Scenario(city="Oslo"), Scenario(city=city)]).git.save(
+            path, sync_coop=False
+        )
+    args = ("surveys", "take", "visits.ep", "--draft", "sessions.json", "--scenarios")
+    invoke(*args, "original.ep")
+    invoke(*args, "changed.ep", code=5)
+
+    def submit(data):
+        return invoke(*args, "original.ep", "--answers", "-", stdin=json.dumps(data))[
+            "data"
+        ]
+
+    assert submit({"consent": "No"})["next"]["name"] == "consent"
+    second = submit({"consent": "Yes"})
+    assert second["next"]["name"] == "why" and second["completed_interviews"] == 1
+    invoke(*args, "original.ep", "-o", "too_soon.ep", code=5)
+    assert submit({"why": "Follow-up"})["next"] is None
+    invoke(*args, "original.ep", "-o", "finished.ep")
+    rows = invoke("results", "select", "finished.ep", "--column", "answer.*")["data"][
+        "data"
+    ]
+    assert rows == [
+        {"answer.consent": "No", "answer.why": None},
+        {"answer.consent": "Yes", "answer.why": "Follow-up"},
+    ]

@@ -1,4 +1,4 @@
-"""Resolve one local direct-response interview, without invoking a model."""
+"""Resolve local direct-response interviews, without invoking a model."""
 
 import json
 from dataclasses import dataclass
@@ -94,7 +94,8 @@ def _component(path, expected):
     return obj
 
 
-def select_interview(path, agents, scenarios, index):
+def interview_schedule(path, agents, scenarios, index):
+    """Return the ordered selection, its size, and an identity for draft resumption."""
     from edsl import Agent, AgentList, Jobs, Model, Scenario, ScenarioList, Survey
     from .job_prompt_preview import expand_assignment_schedule
 
@@ -104,9 +105,10 @@ def select_interview(path, agents, scenarios, index):
         if not contextual:
             if index:
                 raise ValueError("This survey has only interview 0.")
-            return DirectInterview(
+            only = DirectInterview(
                 source, Agent(instruction=""), Scenario(), 0, 1, {}, 0, False
             )
+            return iter([only]), 1, only.digest()
         job = Jobs(survey=source)
         if agents:
             job = job.by(_component(agents, AgentList))
@@ -132,18 +134,32 @@ def select_interview(path, agents, scenarios, index):
     ):
         raise ValueError("Use fixed questions and options for direct responses.")
     _, interviews, count = expand_assignment_schedule(job)
-    selected = next(islice(interviews, index, index + 1), None)
-    if selected is None:
-        raise ValueError(
-            f"No interview at index {index}. This input has {count} interviews."
+    if not count:
+        raise ValueError("The assignment schedule contains no interviews.")
+    ordered = (
+        DirectInterview(
+            item.survey,
+            item.agent,
+            item.scenario,
+            i,
+            count,
+            item.indices,
+            item.iteration,
+            True,
         )
-    return DirectInterview(
-        selected.survey,
-        selected.agent,
-        selected.scenario,
-        index,
-        count,
-        selected.indices,
-        selected.iteration,
-        True,
+        for i, item in enumerate(interviews)
     )
+    if index is not None or count == 1:
+        index = index or 0
+        selected = next(islice(ordered, index, index + 1), None)
+        if selected is None:
+            raise ValueError(
+                f"No interview at index {index}. This input has {count} interviews."
+            )
+        return iter([selected]), 1, selected.digest()
+
+    # Bind even unanswered rows to the saved assignment, without expanding the product.
+    payload = json.dumps(
+        [count, job.to_dict(add_edsl_version=False)], sort_keys=True, default=str
+    )
+    return ordered, count, sha256(payload.encode()).hexdigest()

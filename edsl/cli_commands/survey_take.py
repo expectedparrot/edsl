@@ -1,4 +1,4 @@
-"""Record one directly supplied response to a local questionnaire."""
+"""Record directly supplied responses to a local questionnaire."""
 
 import json
 from pathlib import Path
@@ -102,6 +102,7 @@ def _reject(interview, q, exc):
         suggestion="Correct the answer and resubmit the update. No answers from this update were saved.",
         details=[
             {
+                **interview.summary(),
                 "question": q.question_name,
                 "errors": reasons,
                 "expected": _question(interview, q),
@@ -116,7 +117,7 @@ def _validate(interview, answers, partial, drafting):
     from .survey_paths import _question_sequence, _routing_inputs, require_fixed_routing
 
     survey = interview.survey
-    if not isinstance(answers, dict) or (not drafting and not answers):
+    if not isinstance(answers, dict):
         raise ValueError("Provide a nonempty JSON object keyed by question name.")
     unknown = answers.keys() - set(survey.question_names)
     if unknown:
@@ -165,6 +166,8 @@ def _validate(interview, answers, partial, drafting):
         except (ValueError, TypeError, QuestionErrors) as exc:
             _reject(interview, q, exc)
         entry["answer"] = decoded[name]
+    if entries and not answers and not drafting:
+        raise ValueError("Provide answers for this interview.")
     skipped = answers.keys() - entries.keys()
     if skipped:
         raise ValueError(f"Answers supplied for skipped questions: {sorted(skipped)}.")
@@ -172,7 +175,7 @@ def _validate(interview, answers, partial, drafting):
 
 
 def _response(interview, entries, rendered, respondent):
-    from edsl import Agent, Model, Results
+    from edsl import Agent, Model
     from edsl.results import Result
 
     survey = interview.survey
@@ -204,7 +207,7 @@ def _response(interview, entries, rendered, respondent):
         }
         for name in survey.question_names
     }
-    result = Result(
+    return Result(
         agent=agent,
         scenario=interview.scenario,
         model=Model("test"),
@@ -214,7 +217,8 @@ def _response(interview, entries, rendered, respondent):
         },
         question_to_attributes=attributes,
         survey=survey,
-        metadata=interview.summary(),
+        # Results already exposes iteration as a built-in column.
+        metadata={k: v for k, v in interview.summary().items() if k != "iteration"},
         indices=interview.indices or None,
         validated_dict={
             f"{k}_validated": True for k, v in entries.items() if "answer" in v
@@ -238,39 +242,78 @@ def _response(interview, entries, rendered, respondent):
             "exposure_events": events,
         },
     )
-    return Results(survey=survey, data=[result])
 
 
-def _resume(path, digest, respondent):
+def _draft_format(size):
+    return "edsl.survey-response.v1" if size == 1 else "edsl.survey-responses.v1"
+
+
+def _resume(path, digest, respondent, size):
     if not path.exists():
-        return {}, respondent or "unspecified"
+        return [{}], respondent or "unspecified"
     state = read_json_file(str(path))
     if (
         not isinstance(state, dict)
         or state.get("survey_digest") != digest
-        or state.get("format") != "edsl.survey-response.v1"
-        or not isinstance(state.get("answers"), dict)
+        or state.get("format") != _draft_format(size)
     ):
         raise ValueError(
-            "Use a new draft or resume the original survey revision and interview context."
+            "Resume with the original survey, assignment and interview selection, or choose a new draft."
         )
+    rows = [state.get("answers")] if size == 1 else state.get("interviews")
+    if (
+        not isinstance(rows, list)
+        or not 1 <= len(rows) <= size
+        or not all(isinstance(row, dict) for row in rows)
+    ):
+        raise ValueError("Invalid interview answers in draft.")
     kind = state.get("respondent")
     if kind not in ("human", "coding-agent", "unspecified") or (
         respondent and kind != respondent
     ):
         raise ValueError("Resume with the same respondent kind.")
-    return state["answers"], kind
+    return rows, kind
 
 
-def _save_draft(path, digest, data, respondent, interview, entries, rendered, updated):
+def _advance(path, digest, rows, respondent, interviews, size, patch, clear):
+    # Only the last row can be in progress. Never carry an answer across interviews.
+    from itertools import islice
+
+    if not isinstance(patch, dict):
+        raise ValueError("Supply one JSON object for the current interview.")
+    data = rows[-1]
+    for name in clear:
+        if name not in data:
+            raise ValueError(f"No draft answer for {name!r}.")
+        del data[name]
+    data.update(patch)
+    updated_index = len(rows) - 1
+    for interview in islice(interviews, updated_index, None):
+        entries, rendered = _validate(interview, data, partial=False, drafting=True)
+        remaining = [name for name in entries if name not in data]
+        if remaining or len(rows) == size:
+            break
+        data = {}
+        rows.append(data)
+    else:
+        raise ValueError(
+            "The assignment schedule ended before the requested interview."
+        )
+
+    question = _question(interview, rendered[remaining[0]]) if remaining else None
     state = {
-        "format": "edsl.survey-response.v1",
+        "format": _draft_format(size),
         "survey_digest": digest,
         "respondent": respondent,
-        "answers": data,
     }
-    remaining = [name for name in entries if name not in data]
-    question = _question(interview, rendered[remaining[0]]) if remaining else None
+    progress = {}
+    if size == 1:
+        state["answers"] = data
+    else:
+        state["interviews"] = rows
+        progress["completed_interviews"] = len(rows) - int(bool(remaining))
+        if patch or clear:
+            progress["updated_interview_index"] = updated_index
     with private_output(path) as tmp:
         tmp.write_text(
             json.dumps(state, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
@@ -280,7 +323,8 @@ def _save_draft(path, digest, data, respondent, interview, entries, rendered, up
             "draft": str(path),
             "respondent": respondent,
             **interview.summary(),
-            "validated": list(updated),
+            **progress,
+            "validated": list(patch),
             "answered": list(data),
             "remaining": remaining,
             "next": question,
@@ -288,11 +332,53 @@ def _save_draft(path, digest, data, respondent, interview, entries, rendered, up
     )
 
 
+def _export(interviews, size, rows, respondent, partial):
+    from edsl import Results
+
+    if (
+        not isinstance(rows, list)
+        or len(rows) > size
+        or not all(isinstance(row, dict) for row in rows)
+    ):
+        raise ValueError(
+            f"Supply a JSON array of {size} answer objects in assignment order."
+        )
+    if size > 1 and partial and rows and not rows[-1]:
+        # Advancing to a new interview creates an empty current row.
+        rows = rows[:-1]
+    if not rows:
+        raise ValueError("No answered interviews to export.")
+    if not partial and len(rows) != size:
+        raise ValueError(
+            f"Expected answers for all {size} interviews. Finish the draft or use --partial."
+        )
+    results = []
+    for data, interview in zip(rows, interviews):
+        try:
+            entries, rendered = _validate(interview, data, partial, False)
+        except ValueError as exc:
+            if size == 1:
+                raise
+            raise ValueError(f"Interview {interview.index}: {exc}") from exc
+        results.append(_response(interview, entries, rendered, respondent))
+    if len(results) != len(rows):
+        raise ValueError(
+            "The assignment schedule ended before all answers were consumed."
+        )
+    summary = interview.summary() if size == 1 else {"planned_interviews": size}
+    summary.update(
+        rows=len(rows),
+        answered=sum(map(len, rows)),
+        validated=list(rows[0]) if size == 1 else [list(data) for data in rows],
+    )
+    return Results(survey=interview.survey, data=results), summary
+
+
 @click.command("take")
 @click.argument("survey_path", type=click.Path(exists=True, dir_okay=False))
 @click.option(
     "--answers",
-    help="JSON object of raw answers by question name. Use - for stdin.",
+    help="JSON answers by question name for the current interview. For direct multi-row export, use an ordered array of objects. Use - for stdin.",
 )
 @click.option(
     "--respondent",
@@ -329,9 +415,8 @@ def _save_draft(path, digest, data, respondent, interview, entries, rendered, up
 @click.option(
     "--interview-index",
     type=click.IntRange(min=0),
-    default=0,
-    show_default=True,
-    help="Select one interview in EDSL assignment order. Use a separate draft per interview.",
+    default=None,
+    help="Select a single zero-based interview. By default take all interviews in assignment order.",
 )
 def take(
     survey_path,
@@ -345,7 +430,7 @@ def take(
     scenarios,
     interview_index,
 ):
-    """Answer one local Survey or Jobs interview and save one row of Results.
+    """Take a local Survey or Jobs schedule and save one Results file.
 
     No inference or network access. Inspect data.next for the rendered prompt,
     instructions and raw answer schema. Lists are crossed by default. Use
@@ -353,17 +438,20 @@ def take(
     Use fixed wording, menus and order. Branches follow the supplied answers.
 
     Save one or more answers at a time with --draft. Later values replace
-    earlier ones by name. Use -o to finalize the saved draft separately.
+    earlier ones by name in the current interview. Completing a row advances
+    to the next interview. Resume with the same inputs and draft. When
+    data.next is null, finalize the draft with -o for all rows.
 
     \b
     ep surveys take survey.ep --draft work.json --respondent coding-agent
     ep surveys take survey.ep --draft work.json --answers answers.json
     ep surveys take survey.ep --draft work.json -o response.ep
     ep surveys take survey.ep --agents people.ep --scenarios places.ep --interview-index 1 --draft one.json
-    ep jobs take paired.ep --interview-index 1 --draft pair.json
+    ep jobs take paired.ep --draft pairs.json
+    ep jobs take paired.ep --draft pairs.json -o pairs.ep
     """
     from edsl.base import BaseException as EdslError
-    from .take_interview import select_interview
+    from .take_interview import interview_schedule
 
     if not draft and (not answers or not destination or clear):
         error(
@@ -384,28 +472,21 @@ def take(
             exit_code=EXIT_USAGE,
         )
     try:
-        interview = select_interview(survey_path, agents, scenarios, interview_index)
-        patch = {}
-        data = {}
+        interviews, size, digest = interview_schedule(
+            survey_path, agents, scenarios, interview_index
+        )
         if draft:
-            digest = interview.digest()
-            data, respondent = _resume(draft, digest, respondent)
-            for name in clear:
-                if name not in data:
-                    raise ValueError(f"No draft answer for {name!r}.")
-                del data[name]
-        if answers:
-            patch = read_json_file(answers)
-            if not isinstance(patch, dict):
-                raise ValueError("Expected a JSON object of answers.")
-            data.update(patch)
-        respondent = respondent or "unspecified"
-        entries, rendered = _validate(interview, data, partial, not destination)
-        if not destination:
-            return _save_draft(
-                draft, digest, data, respondent, interview, entries, rendered, patch
-            )
-        results = _response(interview, entries, rendered, respondent)
+            rows, respondent = _resume(draft, digest, respondent, size)
+            if not destination:
+                patch = read_json_file(answers) if answers else {}
+                return _advance(
+                    draft, digest, rows, respondent, interviews, size, patch, clear
+                )
+        else:
+            supplied = read_json_file(answers)
+            rows = [supplied] if size == 1 else supplied
+            respondent = respondent or "unspecified"
+        results, summary = _export(interviews, size, rows, respondent, partial)
     except (ValueError, EdslError) as exc:
         error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
     saved = save_new_edsl_object(results, destination)
@@ -413,10 +494,7 @@ def take(
         output(
             {
                 "object_type": "Results",
-                **interview.summary(),
-                "validated": list(data),
-                "rows": 1,
-                "answered": len(data),
+                **summary,
                 "respondent": respondent,
                 "saved": saved,
             }

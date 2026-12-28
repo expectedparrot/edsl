@@ -6,22 +6,38 @@ tags: [edsl, surveys]
 
 # Create or edit a questionnaire
 
-To take a local questionnaire yourself, read the full instrument with `ep surveys show survey.ep --markdown --with-question-names` and check the raw answer formats with `ep surveys response-schema survey.ep`. Save a JSON object keyed by question name. Record your own response with `ep surveys take survey.ep --answers answers.json --respondent coding-agent -o response.ep`. Use `--partial` to leave unsupported answers blank. The output is one row of Results. Check `ep results select response.ep --column 'answer.*'`. This local command uses fixed wording, order and options and makes no model calls. Use `--respondent human` only for an actual person's answers.
+To take a local questionnaire yourself, read the full instrument with `ep surveys show survey.ep --markdown --with-question-names` and check the raw answer formats with `ep surveys response-schema survey.ep`. Save a JSON object keyed by question name. Record your own response with `ep surveys take survey.ep --answers answers.json --respondent coding-agent -o response.ep`. Use `--partial` to leave unsupported answers blank. A survey alone produces one row of Results. Check `ep results select response.ep --column 'answer.*'`. This local command uses fixed wording, order and options and makes no model calls. Use `--respondent human` only for an actual person's answers.
 
-When research is needed between answers, start `ep surveys take survey.ep --draft work.json --respondent coding-agent`. Read the rendered question in `data.next.instructions` and any `respondent_instructions`. Check `answer_schema`, `constraints` when present and `response_instructions` for the raw JSON value. Use option codes only where requested. Save each answer with `ep surveys take survey.ep --draft work.json --answers reply.json`. Each file is a JSON object with one or more question names. Repeating a name revises that answer. Run the draft command alone to resume. Use `--clear NAME` to withdraw an answer. Finalize separately with `ep surveys take survey.ep --draft work.json -o response.ep`. Keep the draft private. It is tied to the saved questionnaire and respondent kind.
+When research is needed between answers, start `ep surveys take survey.ep --draft work.json --respondent coding-agent`. Read the rendered question in `data.next.instructions` and any `respondent_instructions`. Check `answer_schema`, `constraints` when present and `response_instructions` for the raw JSON value. Use option codes only where requested. Save each answer with `ep surveys take survey.ep --draft work.json --answers reply.json`. Each file is a JSON object with one or more question names. Repeating a name revises that answer in the current interview. Run the draft command alone to resume. Use `--clear NAME` to withdraw an answer. Finalize separately with `ep surveys take survey.ep --draft work.json -o response.ep`. Keep the draft private. It is tied to the saved questionnaire and respondent kind.
 
 Check `data.validated` after saving. If an answer fails validation, inspect `error.details[0].errors` and `error.details[0].expected`, correct the reply and resubmit the whole update. A rejected update leaves the draft unchanged.
 
-### Taking an assigned interview
+### Taking a sequence of interviews
+
+Omit `--interview-index` to take every interview in assignment order. Use either list or both. Lists supplied with a Survey are crossed. A saved Jobs package uses its own schedule, including any specific agent and scenario pairings.
 
 ```sh
-ep surveys take survey.ep --scenarios places.ep --agents people.ep --interview-index 1 --draft one.json --respondent coding-agent
-ep surveys take survey.ep --scenarios places.ep --agents people.ep --interview-index 1 --draft one.json --answers reply.json
-ep surveys take survey.ep --scenarios places.ep --agents people.ep --interview-index 1 --draft one.json -o one.ep
-ep jobs take paired.ep --interview-index 1 --draft pair.json --respondent coding-agent
+ep surveys take survey.ep --scenarios places.ep --agents people.ep --draft work.json --respondent coding-agent
+ep surveys take survey.ep --scenarios places.ep --agents people.ep --draft work.json --answers reply.json
+ep surveys take survey.ep --scenarios places.ep --agents people.ep --draft work.json -o all.ep
 ```
 
-Use either list or both. Lists supplied with a Survey are crossed. A saved Jobs package uses its existing assignment schedule. `--interview-index` starts at zero. Inspect `data.planned_interviews` and `data.indices` and keep a separate draft and Results file for each interview. Repeat the input files and index when resuming. Each Results row preserves the assigned agent and scenario. No provider is called. Fixed wording and options may contain scenario and agent placeholders. Randomized order or options, prior-answer templates and model execution are outside this command.
+Repeat the second command with fresh answers until `data.next` is null. A reply updates only the current interview. Completing its last reachable question moves to the next interview automatically. Check `data.updated_interview_index` for the row just saved and `data.interview_index` for the current row. Indices start at zero. The next question can have the same name with different wording or choices. Read its context again.
+
+Use the same input files and draft to resume. Check `data.completed_interviews` against `data.planned_interviews` on multi-interview drafts. Finalize once with `-o` for one Results package in assignment order. `--partial` can export the completed interviews and a started interview with missing answers. It leaves out untouched interviews and preserves the draft for later. Answers needed for routing are still required.
+
+```sh
+ep jobs take paired.ep --draft pairs.json --respondent coding-agent
+ep jobs take paired.ep --draft pairs.json --answers reply.json
+ep jobs take paired.ep --draft pairs.json -o responses.ep
+ep results select responses.ep --column 'answer.*'
+```
+
+For direct export without a draft, pass `--answers replies.json -o responses.ep`. For multiple interviews supply an array of objects in assignment order, such as `[{"travel":"Tram"},{"travel":"Bus"}]`. One interview takes a single object.
+
+To take just one interview use `ep jobs take paired.ep --interview-index 1 --draft one.json`. Repeat the same index with a separate draft when resuming or exporting that interview. Older single-interview drafts from a multi-interview schedule need their original index (zero if omitted).
+
+Each Results row preserves the assigned agent and scenario. No provider is called. Fixed wording and options may contain scenario and agent placeholders. Randomized order or options, prior-answer templates and model execution are outside this command.
 
 For pretesting, cognitive interviews, burden estimates and scale reliability see `edsl:edsl-survey-pretesting`.
 
