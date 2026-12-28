@@ -1,16 +1,26 @@
 ---
 name: edsl-surveys
-description: Audit draft questionnaires and create or edit EDSL surveys, including question types, routing, randomization, option sampling, piping, memory, and survey imports.
+description: Take a survey as a coding agent, resume interviews and save Results. Audit drafts and create or edit EDSL surveys, including question types, routing, randomization, option sampling, piping, memory, and survey imports.
 tags: [edsl, surveys]
 ---
 
-# Create or edit a questionnaire
+# Create, edit or take a questionnaire
 
-To take a local questionnaire yourself, read the full instrument with `ep surveys show survey.ep --markdown --with-question-names` and check the raw answer formats with `ep surveys response-schema survey.ep`. Save a JSON object keyed by question name. Record your own response with `ep surveys take survey.ep --answers answers.json --respondent coding-agent -o response.ep`. Use `--partial` to leave unsupported answers blank. A survey alone produces one row of Results. Check `ep results select response.ep --column 'answer.*'`. This local command uses fixed wording, order and options and makes no model calls. Use `--respondent human` only for an actual person's answers.
+## Take a survey as a coding agent
 
-When research is needed between answers, start `ep surveys take survey.ep --draft work.json --respondent coding-agent`. Read the rendered question in `data.next.instructions` and any `respondent_instructions`. Check `answer_schema`, `constraints` when present and `response_instructions` for the raw JSON value. Use option codes only where requested. Save each answer with `ep surveys take survey.ep --draft work.json --answers reply.json`. Each file is a JSON object with one or more question names. Repeating a name revises that answer in the current interview. Run the draft command alone to resume. Use `--clear NAME` to withdraw an answer. Finalize separately with `ep surveys take survey.ep --draft work.json -o response.ep`. Keep the draft private. It is tied to the saved questionnaire and respondent kind.
+When asked to answer from study materials, start a private draft. The CLI records your answers locally without calling a model. Use `--respondent coding-agent` for your own answers and `--respondent human` only for answers a person supplied.
 
-Check `data.validated` after saving. If an answer fails validation, inspect `error.details[0].errors` and `error.details[0].expected`, correct the reply and resubmit the whole update. A rejected update leaves the draft unchanged.
+```sh
+ep surveys take survey.ep --draft work.json --respondent coding-agent
+```
+
+1. Read `data.next.question_text`, `instructions` and any `respondent_instructions`. Check the relevant materials before answering. You can stop to research and run the same command to resume.
+2. Follow `response_instructions`, `answer_schema` and any `constraints`. Write a JSON object keyed by question name to `reply.json`, for example `{"sample_size":48}`. Use option codes only when requested.
+3. Run `ep surveys take survey.ep --draft work.json --answers reply.json`. Check `data.validated` and read the new `data.next`. To revise an answer in the current interview, submit the same name again or remove it with `--clear NAME`.
+4. If a value fails validation, read `error.details[0].errors` and `error.details[0].expected`. Correct and resubmit the whole update. A rejected update leaves the draft unchanged.
+5. When `data.next` is null, run `ep surveys take survey.ep --draft work.json -o response.ep`. Verify the row with `ep results select response.ep --column 'answer.*'`.
+
+If all answers are ready, inspect `ep surveys response-schema survey.ep` and use `ep surveys take survey.ep --answers answers.json --respondent coding-agent -o response.ep`. A survey alone produces one row of Results.
 
 ### Taking a sequence of interviews
 
@@ -38,6 +48,8 @@ For direct export without a draft, pass `--answers replies.json -o responses.ep`
 To take just one interview use `ep jobs take paired.ep --interview-index 1 --draft one.json`. Repeat the same index with a separate draft when resuming or exporting that interview. Older single-interview drafts from a multi-interview schedule need their original index (zero if omitted).
 
 Each Results row preserves the assigned agent and scenario. No provider is called. Fixed wording and options may contain scenario and agent placeholders. Randomized order or options, prior-answer templates and model execution are outside this command.
+
+## Create or edit a questionnaire
 
 For pretesting, cognitive interviews, burden estimates and scale reliability see `edsl:edsl-survey-pretesting`.
 

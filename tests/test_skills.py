@@ -249,6 +249,8 @@ def test_skills_search_indexes_worked_example_references():
         ("structural causal models", "edsl-simulations"),
         ("SimPy", "edsl-simulations"),
         ("discrete events", "edsl-simulations"),
+        ("take a survey", "edsl-surveys"),
+        ("resume interviews", "edsl-surveys"),
         ("survey quotas", "edsl-shared-state"),
         ("live poll results", "edsl-shared-state"),
         ("compile simulation plans", "edsl-shared-state-rust"),
