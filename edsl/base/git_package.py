@@ -721,8 +721,15 @@ def _read_safe_config_structure(text: str) -> dict:
 
 
 def _build_safe_config(structure: dict) -> str:
-    """Render the minimal, command-free config from ``_read_safe_config_structure``."""
-    out = [f"[core]\n\trepositoryformatversion = {structure['rfv']}\n\tbare = false\n"]
+    """Render the minimal, command-free config from ``_read_safe_config_structure``.
+
+    ``useReplaceRefs``: a package can carry ``refs/replace``, which would show
+    other content under a commit's id. ``fileMode``: unpacking an ``.ep`` drops
+    the executable bit, which is not a change."""
+    out = [
+        f"[core]\n\trepositoryformatversion = {structure['rfv']}\n\tbare = false\n"
+        "\tuseReplaceRefs = false\n\tfileMode = false\n"
+    ]
     if structure["extensions"]:
         out.append(
             "[extensions]\n"
@@ -855,26 +862,6 @@ def git(
     return ""
 
 
-def _package_git_env() -> dict[str, str]:
-    """A package can carry ``refs/replace``, which shows other content under a
-    commit's id. No git command on a package may follow those."""
-    return {**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"}
-
-
-# Unpacking an ``.ep`` drops the executable bit, which is not a change.
-_IGNORE_MODES = ("-c", "core.fileMode=false")
-
-
-def ask_git(path: Path, *args: str) -> subprocess.CompletedProcess:
-    """A local git question whose exit code is the answer."""
-    return subprocess.run(
-        ["git", *_IGNORE_MODES, "-C", str(path), *args],
-        text=True,
-        capture_output=True,
-        env=_package_git_env(),
-    )
-
-
 @functools.lru_cache(maxsize=256)
 def _filters_off(*where: str) -> tuple[str, ...]:
     """Options that switch off every filter in the machine's git config (such as
@@ -933,7 +920,6 @@ def run_git(
             "maintenance.autoDetach=false",
             "-c",
             "gc.autoDetach=false",
-            *_IGNORE_MODES,
             *_filters_off(*(command[1:3] if command[1] == "-C" else ())),
             *command[1:],
         ]
@@ -944,7 +930,7 @@ def run_git(
             check=True,
             text=True,
             capture_output=True,
-            env={**_package_git_env(), **(env or {})},
+            env={**os.environ, **env} if env else None,
             **({} if timeout is None else {"timeout": timeout}),
         )
     except subprocess.TimeoutExpired as exc:
@@ -1039,15 +1025,10 @@ def http_auth_git_env(url: str, token: Optional[str] = None) -> dict[str, str]:
         raise ValueError(
             "HTTP git remote requires EXPECTED_PARROT_API_KEY for bearer auth."
         )
-    return bearer_git_env(token)
-
-
-def bearer_git_env(token: str, url: Optional[str] = None) -> dict[str, str]:
-    """Make git send ``token`` as a Bearer header, only to ``url`` if given."""
     fd, path = tempfile.mkstemp(prefix="edsl-git-auth-", suffix=".gitconfig")
     os.chmod(path, 0o600)
     with os.fdopen(fd, "w") as config:
-        config.write(f'[http "{url}"]\n' if url else "[http]\n")
+        config.write("[http]\n")
         config.write(f"\textraHeader = Authorization: Bearer {token}\n")
     return {
         "GIT_CONFIG_COUNT": "1",
@@ -1095,11 +1076,21 @@ def holds_only_plain_files(path: Path, ref: str) -> bool:
 
 
 def has_commits(path: Path) -> bool:
-    return ask_git(path, "rev-parse", "--verify", "--quiet", "HEAD").returncode == 0
+    result = subprocess.run(
+        ["git", "-C", str(path), "rev-parse", "--verify", "--quiet", "HEAD"],
+        text=True,
+        capture_output=True,
+    )
+    return result.returncode == 0
 
 
 def has_staged_changes(path: Path) -> bool:
-    return ask_git(path, "diff", "--cached", "--quiet").returncode == 1
+    result = subprocess.run(
+        ["git", "-C", str(path), "diff", "--cached", "--quiet"],
+        text=True,
+        capture_output=True,
+    )
+    return result.returncode == 1
 
 
 def archived_content_changes(worktree: Path, commit: str) -> list[str]:
@@ -1196,7 +1187,11 @@ def resolve_commit(
 
 
 def upstream_branch(path: Path) -> Optional[str]:
-    result = ask_git(path, "rev-parse", "--abbrev-ref", "@{u}")
+    result = subprocess.run(
+        ["git", "-C", str(path), "rev-parse", "--abbrev-ref", "@{u}"],
+        text=True,
+        capture_output=True,
+    )
     if result.returncode != 0:
         return None
     return result.stdout.strip() or None
@@ -1321,7 +1316,11 @@ def _coop_info(path: Path) -> dict:
 
 
 def _origin_url(path: Path) -> Optional[str]:
-    result = ask_git(path, "config", "--get", f"remote.{REMOTE_NAME}.url")
+    result = subprocess.run(
+        ["git", "-C", str(path), "config", "--get", f"remote.{REMOTE_NAME}.url"],
+        text=True,
+        capture_output=True,
+    )
     return result.stdout.strip() or None
 
 

@@ -98,7 +98,7 @@ def request_deadline(seconds: float):
         _requests_end_at.reset(token)
 
 
-def _time_left() -> Optional[float]:
+def time_left() -> Optional[float]:
     """Seconds until the ``request_deadline``, never 0; None without one."""
     end = _requests_end_at.get()
     return None if end is None else max(end - time.monotonic(), 0.001)
@@ -328,8 +328,8 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
             timeout = max(
                 60, 2 * (len(payload.get("json_string", "")) // (1024 * 1024))
             )
-        if _time_left() is not None:
-            timeout = _time_left()
+        if time_left() is not None:
+            timeout = time_left()
 
         # Log the outgoing request
         self._logger.info(f"Sending {method} request to {url}")
@@ -1398,7 +1398,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         json_string = response.json().get("json_string")
         if "load_from:" in json_string[0:12]:
             load_link = json_string.split("load_from:")[1]
-            object_data = requests.get(load_link, timeout=_time_left())
+            object_data = requests.get(load_link, timeout=time_left())
             self._resolve_gcs_response(object_data)
             json_string = object_data.text
         object_type = response.json().get("object_type")
@@ -7792,7 +7792,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
             return self.get(url_or_uuid, expected_object_type, raw)
 
         try:
-            response = requests.get(signed_url, timeout=_time_left())
+            response = requests.get(signed_url, timeout=time_left())
 
             self._resolve_gcs_response(response)
 

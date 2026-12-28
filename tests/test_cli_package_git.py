@@ -1248,7 +1248,7 @@ def test_a_record_replaces_the_tracked_time(
     # Back on production at t1: the replaced record no longer skips.
     caught_up = len(coop["caught_up"])
     _coop_serves(monkeypatch, coop, Survey, b, t1)
-    Survey.git.load(package_path)
+    _ep("pull", package_path)
     assert len(coop["caught_up"]) == caught_up + 1
     assert _sync_record(package_path) == {"last_updated_ts": t1}
 

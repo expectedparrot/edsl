@@ -435,7 +435,7 @@ objects that have no package format, such as prompts. Other regular files
                 )
 
             obj = load_git_object(source_path, sync_coop=False)
-            if hasattr(obj, "git") and not git_catch_up.is_covered(obj.git):
+            if hasattr(obj, "git") and git_catch_up.covered_uuid(obj.git) is None:
                 obj.git._coop_pull_if_remote_updated(
                     message=f"Coop sync {obj.git._spec.object_type}"
                 )
@@ -475,18 +475,10 @@ objects that have no package format, such as prompts. Other regular files
                     details=[jsonable(exc.result)],
                 )
             except git_catch_up.CoopStepError as exc:
-                options = {"--description": description, "--alias": alias, "--visibility": visibility}
-                command = ["ep", "push", str(source_path)]
-                for option, value in options.items():
-                    command += [] if value is None else [option, value]
-                for share in shares:
-                    command += ["--share", share]
-                command += ["--org-role", org_role] if org_role else []
-                command += ["--force"] if force else []
                 error(
                     "COOP_PUSH_ERROR",
                     str(exc),
-                    suggestion=f"Run it again: {shlex.join(command)}",
+                    suggestion="Run the same command again.",
                     exit_code=EXIT_REMOTE,
                     details=[jsonable(exc.result)],
                 )
@@ -688,7 +680,7 @@ objects that have no package format, such as prompts. Other regular files
             if type(obj).__name__ == "FileTree" and binding:
                 info = obj.git.coop_pull()
                 changed = obj.git.commit != before
-            elif git_catch_up.is_covered(obj.git) and (pulled := _pull_covered(obj)):
+            elif pulled := git_catch_up.pull(obj.git):
                 git_info = info = pulled
                 binding = obj.git._read_coop_info()
                 changed = obj.git.commit != before
@@ -725,14 +717,6 @@ objects that have no package format, such as prompts. Other regular files
                 suggestion="Check the package path, its remotes, and your Expected Parrot API key.",
                 exit_code=EXIT_REMOTE,
             )
-
-
-    def _pull_covered(obj):
-        """None when origin is not the repo Coop names, for the ordinary pull."""
-        try:
-            return git_catch_up.sync(obj.git, pull=True)
-        except git_catch_up.NotCovered:
-            return None
 
 
     def _object_has_coop_info(obj) -> bool:

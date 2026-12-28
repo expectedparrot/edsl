@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -215,7 +216,11 @@ def _read_survey_dict_at_ref(path: Path, ref: str) -> dict:
 
 
 def _read_optional_json_at_ref(path: Path, file_path: str, ref: str, default):
-    exists = gitpkg.ask_git(path, "cat-file", "-e", f"{ref}:{file_path}")
+    exists = subprocess.run(
+        ["git", "-C", str(path), "cat-file", "-e", f"{ref}:{file_path}"],
+        text=True,
+        capture_output=True,
+    )
     if exists.returncode != 0:
         return default
     try:

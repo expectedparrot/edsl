@@ -309,14 +309,14 @@ class InstanceCoopAccessor(BoundCoopAccessor):
         result = super().transfer_owner(new_owner_email, drop_alias)
         if result.get("status") == "pending":
             return result, {}
-        from edsl.base.git_catch_up import is_covered
+        from edsl.base.git_catch_up import covered_uuid
 
         git = _git_package(self._obj)
         coop_info = git._read_coop_info() if git is not None else None
         if not coop_info:
             return result, {}
         coop_info.update(git._remote_coop_info(self._server(), coop_info=coop_info))
-        if is_covered(git):  # its shared git repo would not have the commit
+        if covered_uuid(git):  # its shared git repo would not have the commit
             return result, {"coop_info": coop_info}
         commit_info = git._write_coop_info_and_commit(
             coop_info, message=f"Transfer ownership to {new_owner_email}"

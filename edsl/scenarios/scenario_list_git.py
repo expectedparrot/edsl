@@ -159,10 +159,7 @@ def _read_scenario_rows(path: Path, ref: str, order: list):
         if any("\0" in spec for spec in specs):
             raise ValueError("Invalid null character in ScenarioList member path.")
         response = subprocess.run(
-            command,
-            input=("\n".join(specs) + "\n").encode(),
-            capture_output=True,
-            env=gitpkg._package_git_env(),
+            command, input=("\n".join(specs) + "\n").encode(), capture_output=True
         )
         if response.returncode:
             raise ScenarioListGitError(
@@ -203,7 +200,11 @@ def _read_scenario_list_dict_at_ref(path: Path, ref: str) -> dict:
 
 
 def _read_optional_json_at_ref(path: Path, file_path: str, ref: str, default):
-    exists = gitpkg.ask_git(path, "cat-file", "-e", f"{ref}:{file_path}")
+    exists = subprocess.run(
+        ["git", "-C", str(path), "cat-file", "-e", f"{ref}:{file_path}"],
+        text=True,
+        capture_output=True,
+    )
     if exists.returncode != 0:
         return default
     try:
@@ -466,9 +467,7 @@ def _read_filestore_ref(path: Path, filestore_ref: dict, ref: str) -> dict:
     blob_relpath = _filestore_blob_relpath(sha256)
     command = ["git", "-C", str(path), "show", f"{ref}:{blob_relpath}"]
     try:
-        completed = subprocess.run(
-            command, check=True, capture_output=True, env=gitpkg._package_git_env()
-        )
+        completed = subprocess.run(command, check=True, capture_output=True)
     except subprocess.CalledProcessError as exc:
         raise ValueError(f"Missing FileStore blob for sha256 {sha256}") from None
     content = completed.stdout
