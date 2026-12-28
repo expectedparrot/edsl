@@ -13,6 +13,24 @@ from edsl.skills.cli import _anchor_slug
 from edsl.skills.cli import skills as skills_command
 
 
+def test_catalog_workflows_find_their_bundled_skill():
+    catalog = json.loads(Path("harnesses/trials/catalog.json").read_text())
+    runner = CliRunner()
+    for task in catalog.values():
+        for query in task.get("queries", []):
+            response = runner.invoke(
+                skills_command, ["search", query, "--limit", "3", "--snippets"]
+            )
+            assert response.exit_code == 0, response.output
+            result = json.loads(response.output)
+            assert result["status"] == "ok" and not result["warnings"], response.output
+            hits = result["data"]["results"]
+            expected = task["skill"]
+            assert any(row["name"] == expected and row["snippet"] for row in hits), (
+                query, expected, [row["name"] for row in hits]
+            )
+
+
 def test_skills_index_advertises_package_guide():
     result = CliRunner().invoke(skills_command, [])
 
@@ -29,6 +47,7 @@ def test_skills_index_routes_to_runnable_task_entrypoints():
     expected = {
         "edsl-surveys", "edsl-run", "edsl-agent-lists", "edsl-human-survey",
         "edsl-human-survey-paper", "edsl-results",
+        "edsl-results-scoring", "edsl-results-classification", "edsl-results-weighting",
     }
     found = set()
     for route in index["tasks"]:
@@ -44,8 +63,50 @@ def test_skills_index_routes_to_runnable_task_entrypoints():
         found.add(data["name"])
     assert expected <= found
     fallback = shlex.split(index["search_command"].replace("<task topic>", "shared state"))
-    assert fallback[:2] == ["ep", "skills"]
-    assert runner.invoke(skills_command, fallback[2:]).exit_code == 0
+    from edsl.__main__ import app
+
+    assert fallback[:2] == ["ep", "search"]
+    assert fallback[3:] == ["--kind", "skill", "--kind", "package"]
+    response = runner.invoke(app, fallback[1:])
+    assert response.exit_code == 0, response.output
+    hits = json.loads(response.stdout)["data"]["results"]
+    assert hits[0]["name"] == "edsl-shared-state"
+    assert hits[0]["next_command"].startswith("ep skills show edsl-shared-state ")
+
+
+@pytest.mark.parametrize(
+    "query, skill",
+    [
+        ("grade an exam", "edsl-results-scoring"),
+        ("checkbox partial credit", "edsl-results-scoring"),
+        ("confusion matrix", "edsl-results-classification"),
+        ("inter-rater agreement", "edsl-results-classification"),
+        ("survey weights", "edsl-results-weighting"),
+        ("held-out margins", "edsl-results-weighting"),
+    ],
+)
+def test_find_results_skill(query, skill):
+    runner = CliRunner()
+    result = runner.invoke(skills_command, ["search", query, "--snippets"])
+    assert result.exit_code == 0, result.output
+    match = json.loads(result.stdout)["data"]["results"][0]
+    assert match["name"] == skill
+    command = shlex.split(match["show_command"])
+    assert command == ["ep", "skills", "show", skill, "--reference", "SKILL.md"]
+    shown = runner.invoke(skills_command, command[2:])
+    assert shown.exit_code == 0, shown.output
+
+
+def test_results_skills_install_with_routing_tags(tmp_path):
+    runner = CliRunner()
+    result = runner.invoke(skills_command, ["list", "--routing"])
+    catalog = {s["name"]: s for s in json.loads(result.stdout)["data"]["skills"]}
+    for task in ("scoring", "classification", "weighting"):
+        name = "edsl-results-" + task
+        assert task in catalog[name]["tags"]
+        install = runner.invoke(skills_command, ["install", "--skill", name, "--target", str(tmp_path)])
+        assert install.exit_code == 0, install.output
+        assert (tmp_path / name / "SKILL.md").is_file()
 
 
 @pytest.mark.parametrize("query", ["printable survey", "comment card", "bulk scans", "paper survey API"])
@@ -325,8 +386,8 @@ def test_directory_catalog_entries_are_unique_and_searchable():
 def test_package_search_recognizes_word_forms_across_research_methods():
     runner = CliRunner()
     for query, expected in (
-        ("forecast", {"Flyvbjerg", "Vorhersage"}),
-        ("forecasts", {"Flyvbjerg", "Vorhersage"}),
+        ("forecast", {"Predict"}),
+        ("forecasts", {"Predict"}),
         ("rank ballots", {"Voting"}),
         ("coded interviews", {"Bewley"}),
         ("review manuscripts", {"Katz"}),
@@ -341,7 +402,7 @@ def test_package_search_recognizes_word_forms_across_research_methods():
 def test_package_search_recovers_supported_partial_matches():
     runner = CliRunner()
     for query, expected in (
-        ("forecasting scoring probabilities", ["Vorhersage"]),
+        ("forecasting scoring probabilities", ["Predict"]),
         ("staff hiring application database", ["Spence"]),
         ("sensitivity analysis", []),  # "price sensitivity" and "conjoint analysis" are separate methods.
     ):
@@ -583,6 +644,20 @@ def test_router_description_states_when_to_use_it():
     assert "Use whenever" in router["description"]
     for topic in ("survey", "label", "classify", "respondents"):
         assert topic in router["description"]
+
+
+def test_router_copy_preserves_catalog_metadata(tmp_path):
+    import yaml
+
+    _install("--target", tmp_path, "--skill", "expectedparrot", "--executable", "/opt/ep/bin/ep")
+    installed = (tmp_path / "expectedparrot" / "SKILL.md").read_text(encoding="utf-8")
+    header = yaml.safe_load(installed.split("---", 2)[1])
+    catalog = CliRunner().invoke(skills_command, ["list", "--routing"])
+    skills = json.loads(catalog.stdout)["data"]["skills"]
+    router = next(skill for skill in skills if skill["name"] == "expectedparrot")
+    assert header["name"] == router["name"]
+    assert header["description"] == router["description"]
+    assert header["metadata"]["tags"] == router["tags"] == ["edsl", "harness", "routing"]
 
 
 def test_legacy_router_name_still_shows_the_router():

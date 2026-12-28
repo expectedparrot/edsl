@@ -1,10 +1,12 @@
 ---
 name: edsl-surveys
-description: Audit draft questionnaires and create or edit EDSL surveys, including question types, routing, randomization, piping, memory, and survey imports.
+description: Audit draft questionnaires and create or edit EDSL surveys, including question types, routing, randomization, option sampling, piping, memory, and survey imports.
 tags: [edsl, surveys]
 ---
 
 # Create or edit a questionnaire
+
+For pretesting, cognitive interviews, burden estimates and scale reliability see `edsl:edsl-survey-pretesting`.
 
 For a measurement audit of a text or Markdown draft, run `ep surveys review-draft DRAFT`. Read its review guide alongside the questionnaire and the researcher's brief. Keep sound items verbatim. To make a revised copy, save a JSON list of `{"original": "exact passage", "replacement": "revised passage"}` edits and run `ep surveys review-draft DRAFT --edits edits.json -o revised.md`. Include item IDs in excerpts when wording repeats.
 
