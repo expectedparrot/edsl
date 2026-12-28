@@ -11,6 +11,7 @@ import shlex
 
 import click
 
+from edsl.base import git_catch_up
 from edsl.base.coop_accessor import UNSET
 from edsl.cli_shared import (
     cli_object_type,
@@ -433,7 +434,11 @@ objects that have no package format, such as prompts. Other regular files
                     exit_code=EXIT_USAGE,
                 )
 
-            obj = load_git_object(source_path)
+            obj = load_git_object(source_path, sync_coop=False)
+            if hasattr(obj, "git") and not git_catch_up.is_covered(obj.git):
+                obj.git._coop_pull_if_remote_updated(
+                    message=f"Coop sync {obj.git._spec.object_type}"
+                )
             if type(obj).__name__ in LOCAL_ONLY_GIT_OBJECTS:
                 error(
                     "UNSUPPORTED_OBJECT",
@@ -469,6 +474,24 @@ objects that have no package format, such as prompts. Other regular files
                     exit_code=EXIT_REMOTE,
                     details=[jsonable(exc.result)],
                 )
+            except git_catch_up.CoopStepError as exc:
+                options = {"--description": description, "--alias": alias, "--visibility": visibility}
+                command = ["ep", "push", str(source_path)]
+                for option, value in options.items():
+                    command += [] if value is None else [option, value]
+                for share in shares:
+                    command += ["--share", share]
+                command += ["--org-role", org_role] if org_role else []
+                command += ["--force"] if force else []
+                error(
+                    "COOP_PUSH_ERROR",
+                    str(exc),
+                    suggestion=f"Run it again: {shlex.join(command)}",
+                    exit_code=EXIT_REMOTE,
+                    details=[jsonable(exc.result)],
+                )
+            except git_catch_up.CatchUpError as exc:
+                error("PUSH_STOPPED", str(exc), exit_code=EXIT_REMOTE)
 
             output(
                 {
@@ -634,7 +657,8 @@ objects that have no package format, such as prompts. Other regular files
         """Update a git-backed package from its git repo, then from Coop.
 
         Fast-forwards from origin if the package has one, then fetches the
-        Coop object if Coop has a newer version than the package records.
+        Coop object if Coop has a newer version than the package records. A
+        survey with a git repo gets Coop's newer version through that repo.
         """
         source_path = Path(object_path)
         try:
@@ -664,6 +688,10 @@ objects that have no package format, such as prompts. Other regular files
             if type(obj).__name__ == "FileTree" and binding:
                 info = obj.git.coop_pull()
                 changed = obj.git.commit != before
+            elif git_catch_up.is_covered(obj.git) and (pulled := _pull_covered(obj)):
+                git_info = info = pulled
+                binding = obj.git._read_coop_info()
+                changed = obj.git.commit != before
             else:
                 git_info = obj.git.pull(remote=gitpkg.REMOTE_NAME) if has_origin else None
                 if _object_has_coop_info(obj):
@@ -688,6 +716,8 @@ objects that have no package format, such as prompts. Other regular files
 
         except SystemExit:
             raise
+        except git_catch_up.CatchUpError as e:
+            error("PULL_ERROR", str(e), exit_code=EXIT_REMOTE)
         except Exception as e:
             error(
                 "PULL_ERROR",
@@ -695,6 +725,14 @@ objects that have no package format, such as prompts. Other regular files
                 suggestion="Check the package path, its remotes, and your Expected Parrot API key.",
                 exit_code=EXIT_REMOTE,
             )
+
+
+    def _pull_covered(obj):
+        """None when origin is not the repo Coop names, for the ordinary pull."""
+        try:
+            return git_catch_up.sync(obj.git, pull=True)
+        except git_catch_up.NotCovered:
+            return None
 
 
     def _object_has_coop_info(obj) -> bool:

@@ -8,10 +8,12 @@ import os
 import shutil
 import tempfile
 import weakref
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Type
 
+from edsl.base import git_catch_up
 from edsl.base import git_package as gitpkg
 
 
@@ -152,8 +154,8 @@ class GitBackedClassAccessor:
 
     def load(self, path, ref: str = "HEAD", sync_coop: bool = True):
         """Load a package at ``ref``. At HEAD with ``sync_coop``, a newer Coop
-        version is fetched and committed; git pull and clone must load without
-        that commit, or the local history would no longer fast-forward."""
+        version is brought in: through the shared git repo for a survey that
+        has one (see ``git_catch_up``), otherwise by committing it here."""
         path = self._spec.normalize_path(path, for_load=True)
         gitpkg.ensure_git_available()
         worktree = self._open_worktree(path)
@@ -169,6 +171,7 @@ class GitBackedClassAccessor:
         )
         if hasattr(obj.git, "_after_load"):
             obj.git._after_load(obj)
+        obj.git._remember()
         if sync_coop and ref == "HEAD":
             obj.git._coop_pull_if_remote_updated(
                 message=f"Coop sync {self._spec.object_type}"
@@ -249,6 +252,8 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         self._worktree: Optional[_TemporaryWorktree] = None
         self.commit: Optional[str] = None
         self.current_branch: Optional[str] = None
+        # The checkout's HEAD and this object's content when they last agreed.
+        self._seen: Optional[tuple[str, str]] = None
 
     @property
     def worktree_path(self) -> Optional[Path]:
@@ -256,21 +261,36 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         return self._worktree.path if self._worktree is not None else None
 
     def save(self, path=None, message: str = "", *, sync_coop: bool = True, **kwargs) -> dict:
-        """Commit locally, checking for newer Coop content first when sync_coop is enabled."""
+        """Commit the object locally. With ``sync_coop``, newer Coop content is
+        brought in first, except for a survey with a shared git repo, whose save
+        makes no request (see ``git_catch_up``)."""
         if path is None:
             path = self.path or self._spec.default_path()
         path = self._spec.normalize_path(path)
         gitpkg.ensure_git_available()
         if self.worktree_path is None or self.path != path:
             self._worktree = self._open_worktree(path, create=True)
+            self._seen = None
         worktree_path = self._bound_worktree_path()
         if (worktree_path / ".git").exists():
             gitpkg.ensure_clean(worktree_path, "save", error_cls=self._spec.error_cls)
             self.path = path
+            if git_catch_up.is_covered(self):
+                self._refresh_if_stale()
+                with git_catch_up.all_or_nothing(self):
+                    info = self._save_instance(path, message, **kwargs)
+                self._remember()
+                return info
             if sync_coop:
                 self._coop_pull_if_remote_updated(
                     message=f"Coop sync {self._spec.object_type}"
                 )
+        info = self._save_instance(path, message, **kwargs)
+        self._remember()
+        return info
+
+    def _save_instance(self, path: Path, message: str, **kwargs) -> dict:
+        worktree_path = self._bound_worktree_path()
         gitpkg.init_package(worktree_path, error_cls=self._spec.error_cls)
 
         extra_info = self._spec.write(worktree_path, self._instance, **kwargs)
@@ -338,6 +358,58 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
     def _after_load(self, obj) -> None:
         pass
 
+    def _content(self) -> str:
+        """SHA-256 of the whole serialized object; ``==`` ignores a name."""
+        content = self._instance.to_dict(add_edsl_version=False)
+        return hashlib.sha256(
+            json.dumps(content, sort_keys=True, default=str).encode()
+        ).hexdigest()
+
+    def _head(self) -> str:
+        return gitpkg.head_commit(
+            self._bound_worktree_path(), error_cls=self._spec.error_cls
+        )
+
+    def _remember(self) -> None:
+        """Note that this object goes with the checkout's HEAD. Only surveys
+        need it: they alone are saved without asking Coop."""
+        if self._spec.object_type == "Survey":
+            self._seen = (self._head(), self._content())
+
+    def _edited(self) -> bool:
+        """Whether the object in memory has changes that were not saved."""
+        return self._seen is not None and self._content() != self._seen[1]
+
+    def _is_stale(self) -> bool:
+        """Whether another object that shares the checkout moved its HEAD."""
+        return self._seen is not None and self._head() != self._seen[0]
+
+    @contextmanager
+    def _own_action(self):
+        """A commit of this object's own that leaves its content alone."""
+        stale = self._seen is None or self._is_stale()
+        yield
+        if not stale:
+            self._seen = (self._head(), self._seen[1])
+
+    def _refresh_if_stale(self) -> None:
+        """Saving a stale object would undo what moved the checkout."""
+        if not self._is_stale():
+            return
+        if self._edited():
+            raise ValueError(
+                f"{self.path} has moved on since this {self._spec.object_type} was "
+                "loaded: another object that shares it saved or pulled. Saving would "
+                "undo that change, so nothing was saved. Keep this version with "
+                ".git.save('<another name>.ep'), load the package again and make your "
+                "change there."
+            )
+        loaded = self._load_from_worktree()
+        self._spec.refresh(self._instance, loaded)
+        self._copy_loaded_accessor_state(loaded)
+        self.commit = loaded.git.commit
+        self.current_branch = loaded.git.current_branch
+
     def log(self) -> list[dict]:
         return self._bound_package().log()
 
@@ -355,7 +427,8 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         self._pack_archive()
 
     def checkout(self, ref: str) -> None:
-        self._bound_package().checkout(ref)
+        with self._own_action():
+            self._bound_package().checkout(ref)
         self.current_branch = gitpkg.current_branch(
             self._bound_worktree_path(), error_cls=self._spec.error_cls
         )
@@ -502,7 +575,8 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         object first (see ``coop_push``)."""
         if self.path is None:
             self.save(path or self._spec.default_path())
-        info = self._bound_package().push(remote=remote, branch=branch, token=token)
+        with self._own_action():
+            info = self._bound_package().push(remote=remote, branch=branch, token=token)
         self.commit = info["commit"]
         self.current_branch = info["branch"]
         self._pack_archive()
@@ -522,6 +596,8 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         message: str = "",
     ) -> dict:
         """Push to Coop, then the package's history to its ``obj-<uuid>`` repo.
+        A survey that already has that repo goes the other way round: git first,
+        then Coop, with no commit after the save (``git_catch_up.push``).
 
         The push or patch says the object is an ``.ep`` package (``git_repo``),
         so Coop returns the repo's ``git_remote_url``, creating the repo the
@@ -532,9 +608,20 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         ``GitPushError`` if Coop took the object but the git push failed.
         """
         if self.path is None:
-            self.save(path or self._spec.default_path())
+            saved = self.save(path or self._spec.default_path())
         else:
-            self.save(message=message or self._spec.default_commit_message)
+            saved = self.save(message=message or self._spec.default_commit_message)
+        try:
+            return git_catch_up.push(
+                self,
+                saved,
+                {"description": description, "alias": alias, "visibility": visibility},
+                expected_parrot_url=expected_parrot_url,
+            )
+        except git_catch_up.OtherAddress:
+            self._coop_pull_if_remote_updated(expected_parrot_url=expected_parrot_url)
+        except git_catch_up.NotCovered:
+            pass
         worktree_path = self._bound_worktree_path()
 
         coop_info = self._read_coop_info()
@@ -602,6 +689,12 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         expected_parrot_url: Optional[str] = None,
         message: str = "",
     ) -> dict:
+        try:
+            return git_catch_up.sync(
+                self, pull=True, expected_parrot_url=expected_parrot_url
+            )
+        except git_catch_up.NotCovered:
+            pass
         coop_info = self._read_coop_info()
         if coop_info is None:
             raise ValueError(
@@ -738,7 +831,13 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         nothing (a git pull brought the edit), no commit is made: a commit
         holding only the new time would make the next git pull diverge. The
         time goes in ``COOP_SYNC_FILE`` instead, one record per package.
+
+        A survey with a shared git repo gets no such commit at all.
         """
+        try:
+            return git_catch_up.sync(self, expected_parrot_url=expected_parrot_url)
+        except git_catch_up.NotCovered:
+            pass
         coop_info = self._read_coop_info()
         if coop_info is None:
             return None
@@ -749,14 +848,7 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         remote_updated = remote_info.get("last_updated_ts")
         if remote_updated is None:
             return None
-        # One last-synced time, as on main: a record that counts replaces the
-        # tracked time, which is then the time of an older sync.
-        last_synced = None
-        if self._spec.object_type in _TYPES_WHOLE_IN_PACKAGE:
-            last_synced = self._read_coop_sync_time()
-        if last_synced is None:
-            last_synced = coop_info.get("last_updated_ts")
-        if remote_updated == last_synced:
+        if remote_updated == self._last_synced_time(coop_info):
             return None
         local_info = dict(coop_info)
         coop_info.update(remote_info)
@@ -781,6 +873,7 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             # As on main, the object in memory becomes Coop's; only the
             # commit is left out.
             self._spec.refresh(self._instance, loaded)
+            self._remember()
             worktree_path = self._bound_worktree_path()
             return {
                 "status": "unchanged",
@@ -799,6 +892,16 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             message=message or f"Coop sync {self._spec.object_type}",
             coop_info=coop_info,
         )
+
+    def _last_synced_time(self, coop_info: Mapping[str, Any]) -> Any:
+        """One last-synced time: a record that counts replaces the tracked time,
+        which is then the time of an older sync."""
+        last_synced = None
+        if self._spec.object_type in _TYPES_WHOLE_IN_PACKAGE:
+            last_synced = self._read_coop_sync_time()
+        if last_synced is None:
+            last_synced = coop_info.get("last_updated_ts")
+        return last_synced
 
     def _read_coop_sync_time(self) -> str | None:
         """The recorded time, or None. The file is data from a package that may
@@ -850,10 +953,10 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             return False
         return True
 
-    def _coop_object_changes_nothing(self, coop_object) -> bool:
+    def _coop_object_changes_nothing(self, coop_object, ref: str = "HEAD") -> bool:
         """Whether main's sync commit would hold nothing but the new time.
 
-        The files committed at HEAD are put in a scratch folder, Coop's
+        The files committed at ``ref`` are put in a scratch folder, Coop's
         object is written over them as the sync writes into the checkout, and
         git says what staging that would change. Git runs with its work tree,
         index and new objects all in the scratch folder, so the package's
@@ -886,22 +989,22 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
                     return gitpkg.git(package, *args, capture=True, env=env)
 
                 # A committed symlink or submodule entry is never written out.
-                for entry in git("ls-tree", "-r", "-z", "--full-tree", "HEAD").split(
+                for entry in git("ls-tree", "-r", "-z", "--full-tree", ref).split(
                     "\0"
                 ):
                     if entry and entry.split(" ", 1)[0] not in ("100644", "100755"):
                         return False
-                git("read-tree", "HEAD")
+                git("read-tree", ref)
                 git("checkout-index", "-a")
                 self._spec.write(package, coop_object)
                 gitpkg.record_object_uuid(package)
                 git("add", "-A", "-f", "--", ".")
-                changed = git("diff-index", "--cached", "--name-only", "-z", "HEAD")
+                changed = git("diff-index", "--cached", "--name-only", "-z", ref)
                 for name in filter(None, changed.split("\0")):
                     if name == "README.md":
                         continue
                     if name == "manifest.json":
-                        before = json.loads(git("cat-file", "blob", f"HEAD:{name}"))
+                        before = json.loads(git("cat-file", "blob", f"{ref}:{name}"))
                         after = json.loads((package / name).read_text(encoding="utf-8"))
                         before.pop("edsl_version", None)
                         after.pop("edsl_version", None)
@@ -932,6 +1035,7 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         gitpkg.ensure_git_available()
         if self.worktree_path is None or self.path != path:
             self._worktree = self._open_worktree(path, create=True)
+            self._seen = None
         worktree_path = self._bound_worktree_path()
         gitpkg.init_package(worktree_path, error_cls=self._spec.error_cls)
         extra_info = self._spec.write(worktree_path, self._instance)
@@ -948,9 +1052,16 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         for key, value in extra_info.items():
             if key.isidentifier():
                 setattr(self, key, value)
-        return {**self._commit_package_changes(message), **extra_info}
+        info = {**self._commit_package_changes(message), **extra_info}
+        self._remember()
+        return info
 
     def _commit_package_changes(self, message: str) -> dict:
+        """Commit what was written to the checkout; the object is not."""
+        with self._own_action():
+            return self._commit_checkout(message)
+
+    def _commit_checkout(self, message: str) -> dict:
         if self.path is None:
             raise ValueError(
                 f"This {self._spec.object_type} is not bound to a git package path."
@@ -1010,6 +1121,7 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             }:
                 continue
             setattr(self, key, value)
+        self._remember()
 
 
 def _plain_dict(value: Any) -> dict:

@@ -8,6 +8,7 @@ import subprocess
 import uuid
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -65,6 +66,16 @@ def coop(monkeypatch, tmp_path):
         def patch(self, url_or_uuid, **kwargs):
             assert kwargs["git_repo"] is True
             return {"uuid": str(url_or_uuid), **remote(url_or_uuid)}
+
+        def _send_server_request(self, uri, method, **kwargs):
+            assert uri == "api/v0/git-repos"
+            return SimpleNamespace(json=lambda: {"server_url": f"file://{host}"})
+
+        def _resolve_server_response(self, response):
+            pass
+
+        def _validate_alias(self, alias):
+            pass
 
     import edsl.coop as coop_module
 

@@ -41,6 +41,21 @@ def _repo(git_host: Path, object_uuid: str) -> Path:
     return git_host / "tester" / f"obj-{object_uuid}.git"
 
 
+def _catch_up(repo: Path, survey: Survey) -> dict:
+    """What the catch-up route does: from its own fresh clone, put Coop's survey
+    on top of the repo unless it is there already."""
+    if not gitpkg.has_commits(repo):
+        return {"status": "no_commits", "head_sha": None}
+    with tempfile.TemporaryDirectory() as folder:
+        clone = Survey.git.clone(f"file://{repo}", Path(folder) / "clone.ep")
+        if clone.git._coop_object_changes_nothing(survey):
+            return {"status": "in_sync", "head_sha": clone.git.commit}
+        clone.git._spec.refresh(clone, survey)
+        clone.git.save(message="Coop's version", sync_coop=False)
+        clone.git.push(remote=gitpkg.REMOTE_NAME)
+        return {"status": "committed", "head_sha": clone.git.commit}
+
+
 @pytest.fixture
 def coop(monkeypatch, git_host):
     """Coop as the CLI sees it. It picks a new uuid per object, whose repo
@@ -48,7 +63,7 @@ def coop(monkeypatch, git_host):
     once set; ``calls`` records what it was asked."""
     calls = {
         "push": [], "requests": [], "deleted": [], "make_repo": True,
-        "last_updated_ts": None, "metadata": {}, "patched": [],
+        "last_updated_ts": None, "metadata": {}, "patched": [], "caught_up": [],
     }
     repos = []
 
@@ -90,10 +105,21 @@ def coop(monkeypatch, git_host):
         def _send_server_request(self, uri, method, **kwargs):
             calls["requests"].append((method, uri))
             if method == "GET":
-                return FakeResponse(body={"objects": repos})
+                return FakeResponse(
+                    body={"objects": repos, "server_url": f"file://{git_host}"}
+                )
+            if uri.endswith("/catch-up"):
+                object_uuid = uri.split("/")[-2]
+                calls["caught_up"].append(object_uuid)
+                return FakeResponse(
+                    body=_catch_up(_repo(git_host, object_uuid), Survey.pull(object_uuid))
+                )
             return FakeResponse(body={"deleted": True})
 
         def _resolve_server_response(self, response):
+            pass
+
+        def _validate_alias(self, alias):
             pass
 
     import edsl.coop as coop_module
@@ -122,6 +148,13 @@ def _pushed_package(tmp_path: Path, coop, git_host: Path):
     assert code == 0, out
     object_uuid = coop["push"][-1]
     return package_path, object_uuid, _repo(git_host, object_uuid)
+
+
+def _without_a_git_repo(package_path: Path) -> None:
+    """Drop origin. Without a shared git repo, Coop's newer version is still
+    committed locally; with one, see test_cli_package_catch_up.py."""
+    survey = Survey.git.load(package_path, sync_coop=False)
+    survey.git.remote_remove(gitpkg.REMOTE_NAME)
 
 
 def _head(repo: Path) -> str:
@@ -399,6 +432,7 @@ def test_pull_copies_in_and_commits_a_coop_change_with_no_git_commit(
     tmp_path, coop, git_host, monkeypatch
 ):
     package_path, _, repo = _pushed_package(tmp_path, coop, git_host)
+    _without_a_git_repo(package_path)
     builder_edit = Survey.example()
     builder_edit.name = "edited in the old Builder"
     time = "2026-12-05T10:00:00+00:00"
@@ -476,6 +510,7 @@ def test_save_decides_on_what_is_committed_and_takes_coops_object_as_main(
     tmp_path, coop, git_host, monkeypatch
 ):
     package_path, _, _ = _pushed_package(tmp_path, coop, git_host)
+    _without_a_git_repo(package_path)
     head = _package_head(package_path)
     survey = Survey.git.load(package_path)
     survey.name = "not saved yet"
@@ -547,6 +582,7 @@ def test_a_global_gitignore_cannot_hide_a_real_difference(
     tmp_path, coop, git_host, monkeypatch
 ):
     package_path, _, _ = _pushed_package(tmp_path, coop, git_host)
+    _without_a_git_repo(package_path)
     head = _package_head(package_path)
     changed = Survey.example()
     changed.questions[0].question_text = "A different question?"
@@ -592,6 +628,7 @@ def test_metadata_a_person_sets_is_committed_with_the_same_content(
     tmp_path, coop, git_host, monkeypatch, key
 ):
     package_path, _, _ = _pushed_package(tmp_path, coop, git_host)
+    _without_a_git_repo(package_path)
     head = _package_head(package_path)
     coop["metadata"] = {key: "set by a person"}
     _coop_serves(monkeypatch, coop, Survey, Survey.example(), "2026-12-05T10:00:00+00:00")
@@ -709,6 +746,7 @@ def test_a_sync_time_that_cannot_be_recorded_falls_back_to_a_commit(
     tmp_path, coop, git_host, monkeypatch
 ):
     package_path, _, _ = _pushed_package(tmp_path, coop, git_host)
+    _without_a_git_repo(package_path)
     head = _package_head(package_path)
     # A file where the folder should be: the record cannot be written.
     _repack_with(package_path, lambda worktree: (worktree / ".git" / "edsl").write_text(""))
@@ -729,6 +767,7 @@ def test_a_failed_comparison_falls_back_to_a_commit(
     from edsl.base import git_accessor
 
     package_path, _, _ = _pushed_package(tmp_path, coop, git_host)
+    _without_a_git_repo(package_path)
     head = _package_head(package_path)
     _coop_serves(monkeypatch, coop, Survey, Survey.example(), "2026-12-05T10:00:00+00:00")
 
@@ -1096,6 +1135,7 @@ def test_a_top_level_manifest_differing_only_in_edsl_version_makes_no_commit(
     tmp_path, coop, git_host, monkeypatch
 ):
     package_path, _, _ = _pushed_package(tmp_path, coop, git_host)
+    _without_a_git_repo(package_path)
 
     def another_edsl_wrote_it(worktree):
         manifest = json.loads((worktree / "manifest.json").read_text())
@@ -1162,7 +1202,7 @@ def test_a_dirty_checkout_takes_the_committing_sync_and_is_left_clean(
 # --- One last-synced time: a record that counts replaces the tracked time ----
 
 
-def test_a_record_replaces_the_tracked_time_and_a_sync_commit_removes_it(
+def test_a_record_replaces_the_tracked_time(
     tmp_path, coop, git_host, monkeypatch
 ):
     t0, t1 = "2026-12-01T10:00:00+00:00", "2026-12-02T10:00:00+00:00"
@@ -1203,19 +1243,24 @@ def test_a_record_replaces_the_tracked_time_and_a_sync_commit_removes_it(
 
     code, out = _ep("push", package_path)
 
+    # So the push asks for A to be put in the repo, and stops before it covers A.
+    assert out["error"]["code"] == "PUSH_STOPPED"
+    assert len(coop["patched"]) == patched
+    assert _package_head(package_path) == head
+
+    code, out = _ep("pull", package_path)
+
     assert code == 0, out
-    assert len(downloads) == 1
-    worktree = _unpacked(package_path)
-    assert gitpkg.git(worktree, "rev-parse", "HEAD~1", capture=True).strip() == head
-    assert Survey.git.load(package_path, sync_coop=False).name is None
-    assert len(coop["patched"]) == patched + 1
-    assert coop["patched"][-1].name is None  # A, not B, reaches staging
-    assert not (worktree / SYNC_FILE).exists()
+    assert _package_head(package_path) == _head(repo) != head
+    assert Survey.git.load(package_path, sync_coop=False).name is None  # A
+    assert _sync_record(package_path) == {"last_updated_ts": t0}
 
     # Back on production at t1: the replaced record no longer skips.
-    downloads = _coop_serves(monkeypatch, coop, Survey, b, t1)
+    caught_up = len(coop["caught_up"])
+    _coop_serves(monkeypatch, coop, Survey, b, t1)
     Survey.git.load(package_path)
-    assert len(downloads) == 1
+    assert len(coop["caught_up"]) == caught_up + 1
+    assert _sync_record(package_path) == {"last_updated_ts": t1}
 
 
 # --- The record counts only for the coop_info.json it was recorded against ---
@@ -1225,6 +1270,7 @@ def test_a_record_does_not_outlive_a_coop_pull_from_another_server(
     tmp_path, coop, git_host, monkeypatch
 ):
     package_path, _, _ = _pushed_package(tmp_path, coop, git_host)
+    _without_a_git_repo(package_path)
     production_time = "2026-12-05T10:00:00+00:00"
     _coop_serves(monkeypatch, coop, Survey, Survey.example(), production_time)
     _ep("pull", package_path)
@@ -1260,6 +1306,7 @@ def test_a_record_does_not_outlive_a_coop_info_json_that_git_replaced(
     tmp_path, coop, git_host, monkeypatch
 ):
     package_path, _, _ = _pushed_package(tmp_path, coop, git_host)
+    _without_a_git_repo(package_path)
     time = "2026-12-05T10:00:00+00:00"
     downloads = _coop_serves(monkeypatch, coop, Survey, Survey.example(), time)
     _ep("pull", package_path)

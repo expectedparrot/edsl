@@ -85,6 +85,25 @@ def noninteractive_requests():
         _interactive_prompts.reset(token)
 
 
+_requests_end_at = ContextVar("coop_requests_end_at", default=None)
+
+
+@contextmanager
+def request_deadline(seconds: float):
+    """Give all Coop requests in the block one time limit together."""
+    token = _requests_end_at.set(time.monotonic() + seconds)
+    try:
+        yield
+    finally:
+        _requests_end_at.reset(token)
+
+
+def _time_left() -> Optional[float]:
+    """Seconds until the ``request_deadline``, never 0; None without one."""
+    end = _requests_end_at.get()
+    return None if end is None else max(end - time.monotonic(), 0.001)
+
+
 class JobRunExpense(TypedDict):
     service: str
     model: str
@@ -309,6 +328,8 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
             timeout = max(
                 60, 2 * (len(payload.get("json_string", "")) // (1024 * 1024))
             )
+        if _time_left() is not None:
+            timeout = _time_left()
 
         # Log the outgoing request
         self._logger.info(f"Sending {method} request to {url}")
@@ -7765,7 +7786,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
             return self.get(url_or_uuid, expected_object_type)
 
         try:
-            response = requests.get(signed_url)
+            response = requests.get(signed_url, timeout=_time_left())
 
             self._resolve_gcs_response(response)
 

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import warnings
@@ -840,8 +842,11 @@ def git(
     capture: bool = False,
     error_cls: Type[Exception] = GitPackageError,
     env: Optional[dict[str, str]] = None,
+    timeout: Optional[float] = None,
 ) -> str:
-    completed = run_git(["git", "-C", str(path), *args], error_cls=error_cls, env=env)
+    completed = run_git(
+        ["git", "-C", str(path), *args], error_cls=error_cls, env=env, timeout=timeout
+    )
     if capture:
         return completed.stdout
     return ""
@@ -852,6 +857,7 @@ def run_git(
     *,
     error_cls: Type[Exception] = GitPackageError,
     env: Optional[dict[str, str]] = None,
+    timeout: Optional[float] = None,
 ) -> subprocess.CompletedProcess:
     auth_config_path = env.get("EDSL_GIT_AUTH_CONFIG") if env else None
     # Defense in depth on every git invocation, so even a config/hook that
@@ -889,13 +895,19 @@ def run_git(
             *command[1:],
         ]
     try:
-        return subprocess.run(
+        run = subprocess.run if timeout is None else _run_with_time_limit
+        return run(
             exec_command,
             check=True,
             text=True,
             capture_output=True,
             env={**os.environ, **env} if env else None,
+            **({} if timeout is None else {"timeout": timeout}),
         )
+    except subprocess.TimeoutExpired as exc:
+        raise error_cls(
+            command=command, stderr=f"Stopped after {timeout:.0f} seconds."
+        ) from exc
     except subprocess.CalledProcessError as exc:
         raise error_cls(
             command=command, stderr=exc.stderr or "", stdout=exc.stdout or ""
@@ -906,6 +918,31 @@ def run_git(
                 Path(auth_config_path).unlink()
             except FileNotFoundError:
                 pass
+
+
+def _run_with_time_limit(command, *, timeout, check, capture_output, **kwargs):
+    """``subprocess.run`` whose time limit also ends the command's children.
+    Git talks to a server through a child, which would keep the output open. In
+    a session of its own it has no terminal to ask for a password either."""
+    with subprocess.Popen(
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+        **kwargs,
+    ) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except BaseException:
+            process.kill()
+            if hasattr(os, "killpg"):
+                with contextlib.suppress(OSError):  # its children have ended too
+                    os.killpg(process.pid, signal.SIGKILL)
+            raise
+    completed = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+    completed.check_returncode()
+    return completed
 
 
 def _display_git_command(command: list[str]) -> str:
@@ -931,7 +968,6 @@ def git_url_host(url: str) -> str:
 def coop_git_host() -> Optional[str]:
     """``scheme://host[:port]`` of Expected Parrot's git host, as Coop reports it;
     None when Coop can't be asked or reports none."""
-    import contextlib
     import sys
 
     from edsl.coop import Coop
@@ -960,10 +996,15 @@ def http_auth_git_env(url: str, token: Optional[str] = None) -> dict[str, str]:
         raise ValueError(
             "HTTP git remote requires EXPECTED_PARROT_API_KEY for bearer auth."
         )
+    return bearer_git_env(token)
+
+
+def bearer_git_env(token: str, url: Optional[str] = None) -> dict[str, str]:
+    """Make git send ``token`` as a Bearer header, only to ``url`` if given."""
     fd, path = tempfile.mkstemp(prefix="edsl-git-auth-", suffix=".gitconfig")
     os.chmod(path, 0o600)
     with os.fdopen(fd, "w") as config:
-        config.write("[http]\n")
+        config.write(f'[http "{url}"]\n' if url else "[http]\n")
         config.write(f"\textraHeader = Authorization: Bearer {token}\n")
     return {
         "GIT_CONFIG_COUNT": "1",

@@ -1,0 +1,846 @@
+"""A survey with a shared git repo gets Coop's changes only through that repo."""
+
+import copy
+import http.server
+import json
+import re
+import shutil
+import subprocess
+import threading
+import time
+import types
+import uuid
+import warnings
+from pathlib import Path
+
+import pytest
+import requests
+
+from edsl import Survey
+from edsl.base import git_package as gitpkg
+from tests.test_cli_package_git import (
+    FakeResponse,
+    _catch_up,
+    _ep,
+    _head,
+    _package_head,
+    _repack_with,
+    _sync_record,
+    _unpacked,
+)
+
+pytestmark = pytest.mark.skipif(
+    shutil.which("git") is None, reason="package tests require git"
+)
+
+REFUSALS = [404, 422, 503, "timeout"]
+
+
+def _named(name) -> Survey:
+    survey = Survey.example()
+    survey.name = name
+    return survey
+
+
+class CoopState:
+    """One survey on Coop, with its shared repo. ``asked`` records requests."""
+
+    def __init__(self, tmp_path):
+        self.host = tmp_path / "host"
+        self.server_url = f"file://{self.host}"
+        self.survey, self.time, self.details = None, 0, {}
+        self.uuid = str(uuid.uuid4())
+        self.repo = self.host / "tester" / f"obj-{self.uuid}.git"
+        self.route = None  # a status code or "timeout" instead of doing it
+        self.asked, self.urls = [], set()
+        self.fail_patches = 0
+        self.before_patch = self.after_patch = lambda value: None
+        self.down = False
+        self.api_key = None
+
+    def make_repo(self):
+        self.repo.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "init", "-q", "--bare", str(self.repo)], check=True)
+
+    def saves(self, survey):
+        """A save that reaches Coop's database only, as in the old Builder."""
+        self.survey = copy.deepcopy(survey.to_dict())
+        self.time += 1
+
+    def editor_saves(self, name):
+        """The editor puts its save in Coop's database and in the repo."""
+        self.saves(_named(name))
+        assert self.catch_up()["status"] == "committed"
+
+    def catch_up(self):
+        return _catch_up(self.repo, Survey.from_dict(self.survey))
+
+    def metadata(self):
+        return {
+            "uuid": self.uuid, "owner_username": "tester", **self.details,
+            "last_updated_ts": f"2026-12-01T10:00:{self.time:02}+00:00",
+        }
+
+
+@pytest.fixture
+def coop(monkeypatch, tmp_path):
+    state = CoopState(tmp_path)
+
+    class FakeCoop:
+        def __init__(self, url=None):
+            state.urls.add(url)
+            self.api_key = state.api_key
+
+        def get_metadata(self, url_or_uuid):
+            if state.down:
+                raise requests.ConnectionError("no network")
+            state.asked.append("metadata")
+            return state.metadata()
+
+        def patch(self, url_or_uuid, value=None, git_repo=False, **details):
+            details = {k: v for k, v in details.items() if v is not None}
+            state.before_patch(value)
+            if state.fail_patches:
+                state.fail_patches -= 1
+                raise RuntimeError("the upload failed")
+            state.asked.append("content" if value is not None else "details")
+            if value is not None:
+                state.saves(value)
+            state.details.update(details)
+            state.after_patch(value)
+            return {"uuid": state.uuid, "git_remote_url": f"file://{state.repo}"}
+
+        def _validate_alias(self, alias):
+            pass
+
+        def _resolve_server_response(self, response):
+            pass
+
+        def _send_server_request(self, uri, method, **kwargs):
+            if method == "GET":
+                state.asked.append("server")
+                return FakeResponse(body={"objects": [], "server_url": state.server_url})
+            assert uri == f"api/v0/git-repos/{state.uuid}/catch-up" and not kwargs
+            state.asked.append("route")
+            if state.route == "timeout":
+                raise requests.Timeout("too slow")
+            if state.route:
+                return FakeResponse(state.route, {"detail": "the reason"})
+            return FakeResponse(body=state.catch_up())
+
+    def first_push(self, **kwargs):
+        state.saves(self)
+        return {
+            "uuid": state.uuid, "owner_username": "tester",
+            "git_remote_url": f"file://{state.repo}",
+        }
+
+    def download(cls, url_or_uuid, expected_parrot_url=None):
+        state.asked.append("download")
+        state.urls.add(expected_parrot_url)
+        return Survey.from_dict(copy.deepcopy(state.survey))
+
+    import edsl.coop as coop_module
+
+    monkeypatch.setattr(Survey, "push", first_push)
+    monkeypatch.setattr(Survey, "pull", classmethod(download))
+    monkeypatch.setattr(coop_module, "Coop", FakeCoop)
+    return state
+
+
+@pytest.fixture
+def package(tmp_path, coop):
+    """A pushed survey, in step with Coop and its repo."""
+    path = tmp_path / "survey.ep"
+    coop.make_repo()
+    _named("first").git.save(path)
+    code, out = _ep("push", path)
+    assert code == 0, out
+    coop.asked.clear()
+    return path
+
+
+def _clone(coop, path):
+    code, out = _ep("clone", f"file://{coop.repo}", "--path", path)
+    assert code == 0, out
+    coop.asked.clear()
+    return path
+
+
+def _read(path) -> Survey:
+    return Survey.git.load(path, sync_coop=False)
+
+
+def _name(path):
+    return _read(path).name
+
+
+def _repo_name(coop):
+    return gitpkg.read_json_at_ref(coop.repo, "metadata/name.json", "main")
+
+
+def _commit_edit(path, name):
+    survey = _read(path)
+    survey.name = name
+    survey.git.save(message=name, sync_coop=False)
+
+
+def _pulls_to_the_repos_head(coop, path, name):
+    code, out = _ep("pull", path)
+    assert code == 0, out
+    assert _package_head(path) == _head(coop.repo)
+    assert _name(path) == name
+
+
+# --- Fails before this change: pulls that could no longer fast-forward -------
+
+
+def test_opening_an_older_copy_leaves_it_able_to_pull(package, coop):
+    coop.editor_saves("edit 1")
+
+    assert Survey.git.load(package).name == "edit 1"
+    assert _package_head(package) == _head(coop.repo)
+
+    coop.editor_saves("edit 2")
+    _pulls_to_the_repos_head(coop, package, "edit 2")
+
+
+def test_a_builder_edit_then_an_editor_save_can_both_be_pulled(package, coop):
+    coop.saves(_named("builder"))
+    _pulls_to_the_repos_head(coop, package, "builder")
+    coop.editor_saves("editor")
+    _pulls_to_the_repos_head(coop, package, "editor")
+
+
+def test_a_repo_the_editor_made_can_be_pulled_after_every_save(package, coop, tmp_path):
+    maker = _read(_clone(coop, tmp_path / "maker.ep"))
+    info = maker.git._read_coop_info()
+    maker.git._write_coop_info_and_commit(
+        {key: info[key] for key in ("uuid", "git_remote_url")}, message="minimal"
+    )
+    maker.git.push(remote="origin")
+    coop.details = {"alias": "tea", "description": "d", "visibility": "private"}
+    copy_path = _clone(coop, tmp_path / "copy.ep")
+
+    for name in ("edit 1", "edit 2"):
+        coop.editor_saves(name)
+        _pulls_to_the_repos_head(coop, copy_path, name)
+
+
+def test_the_route_between_the_two_steps_of_a_push_loses_nothing(package, coop, tmp_path):
+    other = _clone(coop, tmp_path / "other.ep")
+    _commit_edit(package, "mine")
+    git_first = []
+
+    def before(value):
+        if _repo_name(coop) == "mine":
+            git_first.append(coop.catch_up()["status"])
+
+    def after(value):
+        if not git_first:
+            coop.catch_up()
+
+    coop.before_patch, coop.after_patch = before, after
+    code, out = _ep("push", package)
+
+    assert code == 0, out
+    assert git_first == ["committed"] and _repo_name(coop) == "first"
+    _pulls_to_the_repos_head(coop, package, "mine")
+    _pulls_to_the_repos_head(coop, other, "mine")
+    assert _repo_name(coop) == "mine"
+
+
+def test_save_commits_the_edit_in_memory_when_coop_moved(package, coop):
+    survey = _read(package)
+    survey.name = "my edit"
+    coop.saves(_named("builder"))
+
+    survey.git.save(message="mine")
+
+    assert survey.name == _name(package) == "my edit"
+    assert coop.asked == []  # no network
+
+
+def test_a_push_stops_when_coop_moved_and_brings_its_version_to_the_repo(package, coop):
+    _commit_edit(package, "mine")
+    head = _package_head(package)
+    coop.saves(_named("builder"))
+
+    code, out = _ep("push", package)
+
+    assert code != 0 and out["error"]["code"] == "PUSH_STOPPED"
+    assert "work on both sides" in out["error"]["message"]
+    assert "content" not in coop.asked and coop.survey["name"] == "builder"
+    assert _name(package) == "mine" and _package_head(package) == head
+    assert _repo_name(coop) == "builder"
+
+
+# --- Pushing -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("options", [[], ["--description", "it's new"]])
+def test_a_push_whose_coop_step_failed_can_be_run_again(package, coop, options):
+    _commit_edit(package, "mine")
+    coop.fail_patches = 1
+
+    code, out = _ep("push", package, *options)
+
+    assert code != 0 and out["error"]["code"] == "COOP_PUSH_ERROR"
+    assert "the survey itself" in out["error"]["message"]
+    assert ("--description" in out["error"]["suggestion"]) == bool(options)
+    assert _repo_name(coop) == "mine" and coop.survey["name"] == "first"
+    assert coop.details == {}
+
+    code, out = _ep("push", package, *options)
+
+    assert code == 0, out
+    assert coop.survey["name"] == "mine" and "route" not in coop.asked
+    assert coop.details == ({"description": "it's new"} if options else {})
+    assert out["data"]["coop_info"]["last_updated_ts"] == coop.metadata()["last_updated_ts"]
+    assert out["data"]["commit"] == _package_head(package) == _head(coop.repo)
+
+
+def test_a_push_whose_details_failed_names_them_and_can_be_run_again(package, coop):
+    def fail_the_details(value):
+        coop.fail_patches = 1
+
+    coop.after_patch = fail_the_details
+    code, out = _ep("push", package, "--alias", "tea")
+    assert code != 0
+    assert "Still to do on Coop: alias." in out["error"]["message"]
+
+    coop.after_patch, coop.fail_patches = lambda value: None, 0
+    code, out = _ep("push", package, "--alias", "tea")
+    assert code == 0, out
+    assert coop.details == {"alias": "tea"} and out["data"]["coop_info"]["alias"] == "tea"
+
+
+@pytest.mark.parametrize("refusal", REFUSALS)
+def test_a_push_sends_nothing_unless_git_surely_has_coops_version(package, coop, refusal):
+    _commit_edit(package, "mine")
+    head = _head(coop.repo)
+    coop.saves(_named("builder"))
+    coop.route = refusal
+
+    code, out = _ep("push", package)
+
+    assert code != 0 and out["error"]["code"] == "PUSH_STOPPED"
+    assert "nothing was sent" in out["error"]["message"]
+    if refusal == 422:
+        assert "the reason" in out["error"]["message"]
+    assert _head(coop.repo) == head
+    assert "content" not in coop.asked and coop.survey["name"] == "builder"
+    assert _name(package) == "mine"
+
+
+def test_a_survey_the_route_refuses_can_be_pushed_again_and_again(package, coop):
+    coop.route = 422
+    for name in ("one", "two"):
+        _commit_edit(package, name)
+        code, out = _ep("push", package)
+        assert code == 0, out
+        assert coop.survey["name"] == _repo_name(coop) == name
+    assert "route" in coop.asked
+
+
+def test_a_push_adds_no_commit_and_the_next_open_records_the_time(package, coop):
+    _commit_edit(package, "mine")
+    head = _package_head(package)
+
+    code, out = _ep("push", package, "--description", "new")
+
+    assert code == 0, out
+    assert _package_head(package) == head == _head(coop.repo)
+    assert out["data"]["remote_url"] == f"file://{coop.repo}"
+    assert _sync_record(package) is None  # the time may be of somebody else's save
+    Survey.git.load(package)
+    assert _sync_record(package) == {"last_updated_ts": coop.metadata()["last_updated_ts"]}
+    assert _package_head(package) == head
+
+
+def test_a_push_tells_a_copy_without_own_work_to_pull(package, coop):
+    coop.editor_saves("edit")
+
+    code, out = _ep("push", package)
+
+    assert code != 0 and "ep pull" in out["error"]["message"]
+    assert "content" not in coop.asked and _name(package) == "first"
+    _pulls_to_the_repos_head(coop, package, "edit")
+    assert _ep("push", package)[0] == 0
+
+
+def test_a_push_git_refuses_leaves_coop_alone(package, coop, tmp_path):
+    other = _read(_clone(coop, tmp_path / "other.ep"))
+    other.name = "theirs"
+    other.git.save(sync_coop=False)
+    other.git.push(remote="origin")  # Coop's time has not moved
+    _commit_edit(package, "mine")
+
+    code, out = _ep("push", package)
+
+    assert code != 0 and "work on both sides" in out["error"]["message"]
+    assert "content" not in coop.asked and _name(package) == "mine"
+    assert _repo_name(coop) == "theirs"
+
+
+def test_a_push_uses_one_coop_server_throughout(package, coop):
+    survey = _read(package)
+    survey.name = "mine"
+    coop.saves(_named("first"))
+    coop.route = 422  # so the comparison downloads too
+    coop.urls.clear()
+
+    survey.git.coop_push(expected_parrot_url="https://staging.example.invalid")
+
+    assert "download" in coop.asked
+    assert coop.urls == {"https://staging.example.invalid"}
+
+
+# --- An empty repo: the first push reached Coop, its git step failed ---------
+
+
+@pytest.fixture
+def half_pushed(tmp_path, coop):
+    path = tmp_path / "survey.ep"
+    _named("first").git.save(path)
+    assert _ep("push", path)[1]["error"]["code"] == "GIT_PUSH_ERROR"
+    coop.make_repo()
+    coop.asked.clear()
+    return path
+
+
+def test_an_empty_repo_gets_the_push_when_coop_has_not_moved(half_pushed, coop):
+    code, out = _ep("push", half_pushed)
+    assert code == 0, out
+    assert _head(coop.repo) == _package_head(half_pushed)
+    assert "route" not in coop.asked and "content" in coop.asked
+
+
+def test_an_empty_repo_when_coop_moved_but_holds_the_same(half_pushed, coop):
+    coop.saves(_named("first"))
+    code, out = _ep("push", half_pushed)
+    assert code == 0, out
+    assert _head(coop.repo) == _package_head(half_pushed)
+    assert coop.asked.count("route") == 2 and "content" in coop.asked
+
+
+def test_an_empty_repo_when_coop_has_another_version(half_pushed, coop):
+    coop.saves(_named("builder"))
+
+    code, out = _ep("push", half_pushed)
+
+    assert code != 0 and "ep pull" in out["error"]["message"]
+    assert "content" not in coop.asked and _name(half_pushed) == "first"
+    assert _repo_name(coop) == "builder"
+    _pulls_to_the_repos_head(coop, half_pushed, "builder")
+    assert _ep("push", half_pushed)[0] == 0
+
+
+def test_a_repo_that_cannot_be_reached_is_not_an_empty_one(package, coop):
+    _commit_edit(package, "mine")
+    coop.saves(_named("builder"))
+    coop.repo.rename(coop.repo.with_suffix(".away"))
+
+    coop.route = 503
+    code, out = _ep("push", package)
+
+    assert code != 0 and "could not be read" in out["error"]["message"]
+    assert "content" not in coop.asked
+
+
+# --- Opening and pulling -----------------------------------------------------
+
+
+def _open_or_pull(action, path):
+    if action == "open":
+        Survey.git.load(path)
+    else:
+        code, out = _ep("pull", path)
+        assert code == 0, out
+
+
+@pytest.mark.parametrize("action", ["open", "pull"])
+@pytest.mark.parametrize("refusal", REFUSALS)
+def test_without_the_route_a_copy_gets_what_git_has_and_a_warning(
+    package, coop, action, refusal
+):
+    coop.editor_saves("in git")
+    coop.saves(_named("only on Coop"))
+    coop.route = refusal
+
+    with pytest.warns(UserWarning, match="Coop may have a newer version"):
+        _open_or_pull(action, package)
+
+    assert _name(package) == "in git"
+    assert _package_head(package) == _head(coop.repo)
+    assert _sync_record(package) is None
+
+
+@pytest.mark.parametrize("action", ["open", "pull"])
+def test_no_warning_when_git_has_coops_survey_without_the_route(package, coop, action):
+    coop.editor_saves("in git")
+    coop.route = 404
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _open_or_pull(action, package)
+        _open_or_pull(action, package)
+    assert coop.asked.count("route") == 1
+    assert _package_head(package) == _head(coop.repo)
+    assert _sync_record(package) == {"last_updated_ts": coop.metadata()["last_updated_ts"]}
+
+
+@pytest.mark.parametrize("action", ["open", "pull"])
+def test_a_copy_with_own_work_is_left_alone(package, coop, action):
+    _commit_edit(package, "mine")
+    head = _package_head(package)
+    coop.saves(_named("builder"))
+
+    with pytest.warns(UserWarning, match="work on both sides"):
+        _open_or_pull(action, package)
+
+    assert "route" not in coop.asked and "download" not in coop.asked
+    assert _package_head(package) == head
+
+
+def test_a_pull_fails_when_both_sides_have_commits(package, coop):
+    _commit_edit(package, "mine")
+    coop.editor_saves("theirs")
+    code, out = _ep("pull", package)
+    assert code != 0 and "work on both sides" in out["error"]["message"]
+    assert "route" not in coop.asked and _name(package) == "mine"
+
+
+def test_an_unsaved_edit_is_own_work_for_coop_pull(package, coop):
+    survey = _read(package)
+    survey.name = "not saved"
+    coop.saves(_named("builder"))
+    with pytest.warns(UserWarning, match="work on both sides"):
+        survey.git.coop_pull()
+    assert survey.name == "not saved"
+
+
+def test_coop_pull_goes_through_the_repo(package, coop):
+    survey = _read(package)
+    coop.saves(_named("builder"))
+    survey.git.coop_pull()
+    assert survey.name == "builder" and survey.git.commit == _head(coop.repo)
+    assert "download" not in coop.asked
+
+
+def _follow(message):
+    """Run the commands the message gives, in order; return what merge printed."""
+    commands = re.findall(r"`([^`]+)`", message)
+    printed = []
+    for command in commands:
+        if command.startswith("cp "):
+            subprocess.run(command, shell=True, check=True)
+        elif command.startswith("from edsl"):
+            exec(command, {"print": printed.append})
+        elif command.startswith("ep clone") and printed != ["conflict"]:
+            continue
+        else:
+            _ep(*command.split()[1:])
+            if command.startswith("ep clone"):
+                break
+    return printed[0]
+
+
+def test_the_messages_steps_combine_work_on_both_sides(package, coop):
+    survey = _read(package)
+    survey.questions[0].question_text = "My wording?"
+    survey.git.save(sync_coop=False)
+    coop.saves(_named("builder"))
+    with pytest.warns(UserWarning) as caught:
+        _ep("pull", package)
+
+    assert _follow(str(caught[0].message)) == "ok"
+
+    assert coop.survey["name"] == "builder"
+    assert coop.survey["questions"][0]["question_text"] == "My wording?"
+    _pulls_to_the_repos_head(coop, package, "builder")
+
+
+def test_the_messages_steps_after_a_conflict(package, coop):
+    _commit_edit(package, "mine")
+    coop.editor_saves("theirs")
+    message = _ep("push", package)[1]["error"]["message"]
+
+    assert _follow(message) == "conflict"
+
+    assert _name(package) == _name(package.with_suffix(".backup.ep")) == "mine"
+    fresh = package.with_suffix(".fresh.ep")
+    _commit_edit(fresh, "mine again")
+    code, out = _ep("push", fresh)
+    assert code == 0, out
+    assert coop.survey["name"] == _repo_name(coop) == "mine again"
+
+
+def test_opening_asks_only_for_the_time_when_nothing_changed(package, coop):
+    Survey.git.load(package)
+    assert coop.asked == ["metadata"]
+
+
+def test_no_network(package, coop):
+    coop.down = True
+    head = _package_head(package)
+    for action in ("open", "pull"):
+        with pytest.warns(UserWarning, match="could not be asked"):
+            _open_or_pull(action, package)
+    code, out = _ep("push", package)
+    assert code != 0 and out["error"]["code"] == "PUSH_STOPPED"
+    assert _package_head(package) == head
+
+    survey = Survey.git.load(package, sync_coop=False)
+    survey.name = "offline"
+    survey.git.save()
+    assert _name(package) == "offline"
+
+
+def test_a_commit_without_coop_info_is_not_moved_to(package, coop, tmp_path):
+    other = _read(_clone(coop, tmp_path / "other.ep"))
+    (other.git.worktree_path / "coop_info.json").unlink()
+    other.git._commit_package_changes("no info")
+    gitpkg.git(other.git.worktree_path, "push", "origin", "main")
+    head = _package_head(package)
+
+    code, out = _ep("pull", package)
+
+    assert code != 0 and "no Coop info" in out["error"]["message"]
+    assert _package_head(package) == head
+
+
+# --- Where git goes, and with which key --------------------------------------
+
+
+@pytest.fixture
+def servers():
+    """Two web servers: Coop's git host and another. ``seen`` has their requests."""
+    seen = {"coop": [], "other": []}
+    started, redirect = [], {}
+
+    def start(name):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen[name].append(self.headers.get("Authorization"))
+                target = redirect.get(name)
+                self.send_response(302 if target else 404)
+                if target:
+                    self.send_header("Location", target + self.path)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        started.append(server)
+        return f"http://127.0.0.1:{server.server_port}"
+
+    yield types.SimpleNamespace(
+        coop=start("coop"), other=start("other"), seen=seen, redirect=redirect
+    )
+    for server in started:
+        server.shutdown()
+        server.server_close()
+
+
+def _set_origin(package, url, upstream=None):
+    def change(worktree):
+        gitpkg.git(worktree, "remote", "set-url", "origin", url)
+        if upstream:
+            gitpkg.git(worktree, "remote", "add", "second", upstream)
+            gitpkg.git(worktree, "config", "branch.main.remote", "second")
+            gitpkg.git(worktree, "config", "remote.origin.fetch", "+refs/heads/x:refs/heads/x")
+
+    _repack_with(package, change)
+
+
+@pytest.mark.parametrize("redirect", [False, True])
+def test_the_key_goes_to_the_checked_address_only(package, coop, servers, redirect):
+    coop.api_key, coop.server_url = "the-key", servers.coop
+    name = f"tester/obj-{coop.uuid}.git"
+    _set_origin(package, f"{servers.coop}/{name}", upstream=f"{servers.other}/{name}")
+    if redirect:
+        servers.redirect["coop"] = servers.other
+    coop.saves(_named("builder"))
+
+    coop.route = 503
+    with pytest.warns(UserWarning, match="could not be read"):
+        Survey.git.load(package)
+    with pytest.warns(UserWarning, match="could not be read"):
+        _ep("pull", package)
+    _commit_edit(package, "mine")
+    assert _ep("push", package)[0] != 0
+
+    assert servers.seen["other"] == []
+    assert set(servers.seen["coop"]) == {"Bearer the-key"}
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "{other}/tester/obj-{uuid}.git",
+        "{coop}/a/b/obj-{uuid}.git",
+        "{coop}/../obj-{uuid}.git",
+        "{coop}.evil.test/tester/obj-{uuid}.git",
+    ],
+)
+def test_opening_and_saving_never_contact_an_address_the_file_chose(
+    package, coop, servers, origin
+):
+    coop.api_key, coop.server_url = "the-key", servers.coop
+    _set_origin(
+        package, origin.format(other=servers.other, coop=servers.coop, uuid=coop.uuid)
+    )
+    coop.saves(_named("builder"))
+
+    survey = Survey.git.load(package)
+    survey.name = "mine"
+    survey.git.save()
+
+    assert servers.seen == {"coop": [], "other": []}
+    assert "route" not in coop.asked
+
+
+def test_a_push_repoints_an_origin_that_is_not_coops(package, coop, tmp_path):
+    _set_origin(package, f"file://{tmp_path}/old/obj-{coop.uuid}.git")
+    _commit_edit(package, "mine")
+
+    code, out = _ep("push", package)
+
+    assert code == 0, out
+    assert out["data"]["remote_url"] == f"file://{coop.repo}"
+    assert coop.survey["name"] == _repo_name(coop) == "mine"
+
+
+# --- Objects that share a checkout -------------------------------------------
+
+
+def _stale(package, coop):
+    stale = _read(package)
+    other = copy.deepcopy(stale)
+    coop.editor_saves("theirs")
+    other.git.pull(remote="origin")
+    return stale
+
+
+@pytest.mark.parametrize("comment", [False, True])
+def test_a_stale_object_without_edits_is_refreshed_by_save(package, coop, comment):
+    stale = _stale(package, coop)
+    if comment:
+        stale.git.comments.add(body="Reviewed")  # moves git.commit, not the content
+    stale.git.save()
+    assert stale.name == _name(package) == "theirs"
+
+
+def test_a_stale_object_with_edits_is_not_saved(package, coop):
+    stale = _stale(package, coop)
+    head = _package_head(package)
+    stale.name = "mine"  # ``==`` does not see a name
+
+    with pytest.raises(ValueError, match="moved on"):
+        stale.git.save()
+
+    assert stale.name == "mine" and _name(package) == "theirs"
+    assert _package_head(package) == head
+    stale.git.save(package.with_name("mine.ep"))  # as the message says
+    assert _name(package.with_name("mine.ep")) == "mine"
+
+
+def test_own_comments_old_versions_and_new_surveys_can_be_saved(package, coop):
+    survey = _read(package)
+    first = survey.git.commit
+    survey.git.comments.add(body="Reviewed")
+    survey.name = "second"
+    survey.git.save()
+    assert _name(package) == "second"
+
+    old = Survey.git.load(package, ref=first, sync_coop=False)
+    old.git.save()
+    assert _name(package) == "first"
+
+    survey = _read(package)
+    survey.git.restore("HEAD~1")
+    survey.git.save()
+    assert _name(package) == "second"
+
+    _named("built").git.save(package)
+    assert _name(package) == "built"
+
+
+# --- All or nothing, time limits, transfers ----------------------------------
+
+
+@pytest.mark.parametrize("action", ["pull", "save"])
+def test_a_step_that_fails_leaves_everything_as_it_was(package, coop, monkeypatch, action):
+    survey = _read(package)
+    before, content = survey.git.commit, package.read_bytes()
+    if action == "pull":
+        coop.editor_saves("builder")
+    else:
+        survey.name = "mine"
+
+    def disk_full(*args, **kwargs):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(gitpkg, "pack_package_archive", disk_full)
+        with pytest.raises(OSError):
+            survey.git.coop_pull() if action == "pull" else survey.git.save()
+
+    assert package.read_bytes() == content
+    assert survey.git.commit == before == gitpkg.head_commit(survey.git.worktree_path)
+    assert gitpkg.status_lines(survey.git.worktree_path) == []
+    assert survey.name == ("first" if action == "pull" else "mine")
+    survey.git.coop_pull() if action == "pull" else survey.git.save()
+    assert survey.name == _name(package) == ("builder" if action == "pull" else "mine")
+
+
+def test_a_time_that_cannot_be_recorded_stops_a_push(package, coop):
+    _repack_with(package, lambda worktree: (worktree / ".git" / "edsl").write_text(""))
+    coop.saves(_named("first"))
+    head = _head(coop.repo)
+    _commit_edit(package, "mine")
+    code, out = _ep("push", package)
+    assert code != 0 and out["error"]["code"] == "PUSH_STOPPED"
+    assert _head(coop.repo) == head and "content" not in coop.asked
+
+
+def test_git_and_its_children_end_at_the_time_limit(tmp_path):
+    command = ["git", "-c", "alias.wait=!sleep 30", "wait"]
+    start = time.monotonic()
+    with pytest.raises(gitpkg.GitPackageError, match="Stopped after"):
+        gitpkg.run_git(command, timeout=0.5)
+    assert time.monotonic() - start < 10
+
+
+def test_requests_share_one_time_limit(monkeypatch):
+    from edsl.coop import coop as coop_module
+
+    limits = []
+
+    def request(*args, timeout, **kwargs):
+        limits.append(timeout)
+        time.sleep(0.05)
+        return types.SimpleNamespace(status_code=200)
+
+    monkeypatch.setattr(coop_module.requests, "request", request)
+    client = coop_module.Coop(api_key="k", url="http://coop.test")
+    with coop_module.request_deadline(5):
+        client._send_server_request("a", "GET")
+        client._send_server_request("b", "POST")
+    client._send_server_request("c", "GET")
+    assert 5 >= limits[0] > limits[1] > 4 and limits[2] == 40
+
+
+def test_a_transfer_adds_no_commit(package, coop, monkeypatch):
+    from edsl.base import coop_accessor
+
+    monkeypatch.setattr(
+        coop_accessor.BoundCoopAccessor, "transfer_owner",
+        lambda self, *args, **kwargs: {"status": "transferred"},
+    )
+    survey = _read(package)
+    survey.coop.transfer_owner("carol@x.com")
+    assert _package_head(package) == _head(coop.repo)
+    assert gitpkg.status_lines(survey.git.worktree_path) == []
