@@ -379,7 +379,10 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         if git_catch_up.covered_uuid(self):
             from edsl.surveys.survey_git import _own_files
 
-            gitpkg.git(worktree_path, "add", "-f", "--", *_own_files(worktree_path))
+            names = _own_files(worktree_path)
+            for start in range(0, len(names), 100):  # Windows limits a command's length
+                batch = names[start : start + 100]
+                gitpkg.git(worktree_path, "add", "-f", "--", *batch)
 
     def _after_load(self, obj) -> None:
         pass

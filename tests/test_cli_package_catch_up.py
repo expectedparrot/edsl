@@ -7,6 +7,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import types
@@ -1337,18 +1338,96 @@ def test_the_old_downloads_have_the_time_limit(monkeypatch):
     assert 4 < limits[0] <= 5 and limits[1] is None
 
 
+def _rewrite_addresses(monkeypatch, tmp_path, rule, address):
+    config = tmp_path / "gitconfig"
+    config.write_text(f'[url "file://{tmp_path}/mirror"]\n\t{rule} = {address}\n')
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+
+
 @pytest.mark.parametrize("rule", ["insteadOf", "pushInsteadOf"])
-def test_the_key_goes_nowhere_when_git_config_rewrites_the_address(
+def test_git_goes_to_coops_address_whatever_the_machine_rewrites(
     package, coop, tmp_path, monkeypatch, rule
 ):
-    (tmp_path / "gitconfig").write_text(
-        f'[url "file://{tmp_path}/mirror"]\n\t{rule} = file://{coop.host}\n'
-    )
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
-    survey = _read(package)
+    coop.editor_saves("builder")
+    _rewrite_addresses(monkeypatch, tmp_path, rule, f"file://{coop.host}")
+    _pulls_to_the_repos_head(coop, package, "builder")
+    _commit_edit(package, "mine")
+    code, out = _ep("push", package)
+    assert code == 0, out
+    assert _head(coop.repo) == _package_head(package)
 
+
+@pytest.mark.parametrize("rule", ["insteadOf", "pushInsteadOf"])
+def test_the_key_goes_nowhere_when_the_whole_address_is_rewritten(
+    package, coop, tmp_path, monkeypatch, rule
+):
+    _rewrite_addresses(monkeypatch, tmp_path, rule, f"file://{coop.repo}")
+    survey = _read(package)
     with pytest.raises(git_catch_up.OtherAddress):
         git_catch_up._SharedRepo(survey.git, None)
+
+
+def test_every_open_of_an_older_copy_tells(package, coop):
+    coop.editor_saves("builder")
+    code = (
+        "import warnings\n"
+        "from edsl.base import git_catch_up\n"
+        "for _ in range(2):\n"
+        "    git_catch_up._warn('Coop may have a newer version')\n"
+    )
+    ran = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert ran.stderr.count("UserWarning: Coop may have a newer version") == 2, ran.stderr
+
+
+def test_coop_requests_leave_stdout_to_the_program(capsys):
+    from edsl.coop.coop import Coop, CoopServerResponseError
+
+    stdout = sys.stdout
+    refused = FakeResponse(401, {"detail": "Authorization header is missing"})
+    refused.headers, refused.text = {}, "refused"
+    with git_catch_up._coop_requests(5):
+        assert sys.stdout is stdout
+        with pytest.raises(CoopServerResponseError):
+            Coop(api_key="k", url="http://coop.test")._resolve_server_response(refused)
+    assert capsys.readouterr().out == ""
+
+
+def test_a_large_survey_is_staged_in_short_commands(package, coop, monkeypatch):
+    run_git, longest = gitpkg.run_git, []
+
+    def run(command, *args, **kwargs):
+        longest.append(sum(len(str(part)) + 1 for part in command))
+        return run_git(command, *args, **kwargs)
+
+    survey = _read(package)
+    names = [f"a_question_with_quite_a_long_name_{n:04}" for n in range(500)]
+    monkeypatch.setattr(
+        survey_git, "_own_files", lambda path: [f"questions/{n}.json" for n in names]
+    )
+    worktree = survey.git.worktree_path
+    for name in names:
+        (worktree / "questions" / f"{name}.json").write_text("{}")
+    monkeypatch.setattr(gitpkg, "run_git", run)
+    survey.git._stage(worktree)
+    assert max(longest) < 8000
+    staged = _plumbing(worktree, "diff", "--cached", "--name-only").split()
+    assert len(staged) == 500
+
+
+def test_a_receipt_never_mixes_new_and_old_details(package, coop, monkeypatch):
+    survey = _read(package)
+    metadata, patched = coop.metadata, []
+    coop.after_patch = lambda value: patched.append(value)
+
+    def fails_after_the_patches(*args, **kwargs):
+        if patched:
+            raise RuntimeError("no connection")
+        return {**metadata(*args, **kwargs), "alias_url": "http://coop.test/old"}
+
+    monkeypatch.setattr(coop, "metadata", fails_after_the_patches)
+    info = survey.git.coop_push(alias="new-name")["coop_info"]
+    assert info["alias"] == "new-name"
+    assert "alias_url" not in info and "last_updated_ts" not in info
 
 
 def test_ignored_comments_stay_out_of_the_repo(package, coop):

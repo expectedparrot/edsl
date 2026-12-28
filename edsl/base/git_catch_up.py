@@ -18,7 +18,6 @@ import json
 import re
 import shlex
 import subprocess
-import sys
 import warnings
 from typing import Any, Mapping, Optional
 from uuid import UUID
@@ -78,12 +77,11 @@ def covered_uuid(git) -> Optional[str]:
 
 @contextlib.contextmanager
 def _coop_requests(seconds: Optional[float] = None):
-    """Coop requests that ask nothing and keep stdout free for JSON. The limit
-    is for them and for git together."""
+    """Coop requests that ask nothing. The limit is for them and for git together."""
     from edsl.coop.coop import noninteractive_requests, request_deadline
 
     limit = contextlib.nullcontext() if seconds is None else request_deadline(seconds)
-    with noninteractive_requests(), contextlib.redirect_stdout(sys.stderr), limit:
+    with noninteractive_requests(), limit:
         yield
 
 
@@ -101,7 +99,8 @@ def _stored_form(survey: Mapping[str, Any]) -> str:
 
 
 def _warn(message: str) -> None:
-    warnings.warn(message, stacklevel=2)
+    # Not warnings.warn(): Python shows the same text only once per process.
+    warnings.warn_explicit(message, UserWarning, __file__, 1)
 
 
 class _SharedRepo:
@@ -138,13 +137,20 @@ class _SharedRepo:
             + r"/(?!\.+/)[^/?#@%\\\s\"']+/"
             + re.escape(f"obj-{self.uuid}.git")
         )
-        # The machine's or the package's git config can send git somewhere else.
-        used = {
-            self._ask_git("remote", "get-url", *push, gitpkg.REMOTE_NAME)
-            for push in ([], ["--push"])
-        }
-        if not re.fullmatch(expected, self.address) or used != {self.address}:
+        if not re.fullmatch(expected, self.address):
             raise OtherAddress
+        # Git takes the longest rewrite rule that fits, so these two keep the
+        # address as it is, unless a rule for the whole address came first.
+        self.as_it_is = (
+            "-c", f"url.{self.address}.insteadOf={self.address}",
+            "-c", f"url.{self.address}.pushInsteadOf={self.address}",
+        )
+        for push in ([], ["--push"]):
+            used = self._ask_git(
+                *self.as_it_is, "remote", "get-url", *push, gitpkg.REMOTE_NAME
+            )
+            if used != self.address:
+                raise OtherAddress
         if self._ask_git("symbolic-ref", "--quiet", TRACKING_REF):
             # A fetch or push would write to the branch it stands for.
             gitpkg.git(self.path, "symbolic-ref", "--delete", TRACKING_REF)
@@ -162,6 +168,7 @@ class _SharedRepo:
             self.path,
             "-c", "credential.helper=",
             "-c", "http.followRedirects=false",
+            *self.as_it_is,
             *args,
             env={"GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "", **env},
             timeout=time_left(),
@@ -453,6 +460,8 @@ def push(
                 repo.coop.patch(url_or_uuid=repo.uuid, **details)
         except Exception as exc:
             raise CoopStepError(result, left, exc) from exc
+    for changed in ("alias_url", "last_updated_ts"):
+        result["coop_info"].pop(changed, None)
     result["coop_info"].update(details)
     # The push is done. Coop's new time may belong to somebody else's save, so it
     # is recorded only if git's newest commit is this one and has Coop's version.

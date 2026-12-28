@@ -5,6 +5,7 @@ from contextvars import ContextVar
 import json
 import os
 import requests
+import sys
 import time
 from datetime import datetime
 
@@ -620,7 +621,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
 
             elif "Authorization" in message:
                 self._logger.error(f"Authorization error: {message}")
-                print(message)
+                print(message, file=None if _interactive_prompts.get() else sys.stderr)
                 message = "Please provide an Expected Parrot API key."
 
             self._logger.error(f"Server response error: {message}")
