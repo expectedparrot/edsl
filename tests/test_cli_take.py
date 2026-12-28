@@ -82,6 +82,38 @@ def test_partial_and_skipped(survey):
         assert row["data"]["data"][0]["answer.why"] is None
 
 
+@pytest.mark.parametrize(
+    "kind, options, raw, expected",
+    [
+        (
+            "budget",
+            {"question_options": ["Food", "Rent"], "budget_sum": 100},
+            [40, 60],
+            [{"Food": 40}, {"Rent": 60}],
+        ),
+        (
+            "demand",
+            {"prices": [1, 2]},
+            [10, 8],
+            [{"$1.00": 10}, {"$2.00": 8}],
+        ),
+    ],
+)
+def test_take_decodes_allocations(tmp_path, monkeypatch, kind, options, raw, expected):
+    monkeypatch.chdir(tmp_path)
+    form = Survey(
+        [Question(kind, question_name="amounts", question_text="How much?", **options)]
+    )
+    form.git.save("form.ep", sync_coop=False)
+    args = ("surveys", "take", "form.ep", "--draft", "work.json")
+    assert invoke(*args)["data"]["next"]["name"] == "amounts"
+    reply = json.dumps({"amounts": raw})
+    assert invoke(*args, "--answers", "-", stdin=reply)["data"]["next"] is None
+    invoke(*args, "-o", "response.ep")
+    rows = invoke("results", "select", "response.ep", "--column", "answer.amounts")
+    assert rows["data"]["data"] == [{"answer.amounts": expected}]
+
+
 def test_resume_between_questions(survey, tmp_path):
     args = ("surveys", "take", "form.ep", "--draft", "work.json")
     start = invoke(*args, "--respondent", "coding-agent")["data"]

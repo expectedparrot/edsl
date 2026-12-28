@@ -162,7 +162,9 @@ def _validate(interview, answers, partial, drafting):
         try:
             validated = q.response_model.model_validate({"answer": answers[name]})
             raw = validated.model_dump(mode="json")["answer"]
-            decoded[name] = q._translate_answer_code_to_answer(raw)
+            decoded[name] = q._translate_answer_code_to_answer(
+                raw, interview.replacements()
+            )
         except (ValueError, TypeError, QuestionErrors) as exc:
             _reject(interview, q, exc)
         entry["answer"] = decoded[name]
