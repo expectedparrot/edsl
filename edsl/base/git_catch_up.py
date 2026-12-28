@@ -121,8 +121,8 @@ def _coop_requests(seconds: Optional[float] = None):
         yield
 
 
-def _unused_name(path: Path) -> Path:
-    names = (path.with_suffix(f".backup{n}.ep") for n in itertools.chain([""], itertools.count(2)))
+def _unused_name(path: Path, word: str) -> Path:
+    names = (path.with_suffix(f".{word}{n}.ep") for n in itertools.chain([""], itertools.count(2)))
     return next(name for name in names if not name.exists())
 
 
@@ -212,6 +212,9 @@ class _SharedRepo:
 
     def fetch(self) -> None:
         refspec = f"+refs/heads/{BRANCH}:{TRACKING_REF}"
+        if self._ask_git("symbolic-ref", "--quiet", TRACKING_REF):
+            # The fetch would write to the branch it stands for.
+            gitpkg.git(self.path, "symbolic-ref", "--delete", TRACKING_REF)
         try:
             self._remote_git("fetch", "--no-tags", self.address, refspec)
         except gitpkg.GitPackageError:
@@ -231,7 +234,7 @@ class _SharedRepo:
                 f"The git push failed, so Coop was not changed either. Your version is "
                 f"saved in {self.git.path}; push again.\n{exc}"
             ) from exc
-        gitpkg.git(self.path, "update-ref", TRACKING_REF, ref)
+        gitpkg.git(self.path, "update-ref", "--no-deref", TRACKING_REF, ref)
         gitpkg.update_local_bare_remote_head(self.address, BRANCH)
         self.git._pack_archive()
 
@@ -364,13 +367,41 @@ class _SharedRepo:
         try:
             on_coop = self.coop.pull(self.uuid, "survey", raw=True)
             in_git = _read_survey_dict_at_ref(self.path, TRACKING_REF)
+            if time.monotonic() >= self.ends_at:
+                return False
             return _stored_form(on_coop) == _stored_form(in_git)
         except Exception:
             return False
 
+    def stop_if_commit_is_incomplete(self) -> None:
+        """What goes to git must be the survey that then goes to Coop."""
+        from edsl.surveys.survey_git import _read_survey_dict_at_ref
+
+        problem: Any = "It differs from the survey in memory."
+        try:
+            in_memory = self.git._instance.to_dict(add_edsl_version=False)
+            in_memory = json.loads(json.dumps(in_memory))  # JSON has text keys
+            in_git = _read_survey_dict_at_ref(self.path, "HEAD")
+            if _stored_form(in_git) == _stored_form(in_memory):
+                return
+        except Exception as exc:
+            problem = exc
+        raise CatchUpError(
+            f"The last commit in {self.git.path} does not hold the whole survey, so "
+            f"nothing was sent. {problem}"
+        )
+
     def work_on_both_sides(self, only_on_coop: bool = False) -> str:
         file = shlex.quote(str(self.git.path))
-        backup = shlex.quote(str(_unused_name(Path(self.git.path))))
+        backup = shlex.quote(str(_unused_name(Path(self.git.path), "backup")))
+        done, first = "you are done", []
+        if self.git._edited():
+            unsaved = str(_unused_name(Path(self.git.path), "unsaved"))
+            done = f"only the change in {unsaved} is left to make and push"
+            first = [
+                "This survey has a change that is not saved, so it will not be in the "
+                f"backup. Save it to another file: `.git.save({unsaved!r})`."
+            ]
         steps = [
             f"Move your copy aside: `mv {file} {backup}`.",
             f"Get a fresh one: `ep clone {shlex.quote(self.address)} --path {file}`.",
@@ -383,14 +414,15 @@ class _SharedRepo:
         if only_on_coop:
             steps.insert(
                 0,
-                f"Run `ep push {file}`. If it goes through, you are done. If it says "
-                "again that there is work on both sides, go on with the next step.",
+                f"Run `ep push {file}`. If it goes through, {done}. If it says "
+                "to pull, or again that there is work on both sides, go on with the next "
+                "step.",
             )
         return (
             f"There is work on both sides: {self.git.path} has changes the survey's git "
             "repo lacks, and there is a newer version on Coop or in that repo. Your "
             "copy was left as it is. To combine them:\n"
-            + "\n".join(f"{n}. {step}" for n, step in enumerate(steps, 1))
+            + "\n".join(f"{n}. {step}" for n, step in enumerate(first + steps, 1))
         )
 
 
@@ -481,6 +513,7 @@ def push(
                 f"version is saved in {git.path}. First run `ep update-metadata "
                 f"{repo.uuid} --visibility {shlex.quote(visibility)}`, then push again."
             )
+        repo.stop_if_commit_is_incomplete()
         if repo.moved:
             _make_sure_git_has_coops_version(repo)
         repo.stop_if_repo_is_ahead()
@@ -507,6 +540,9 @@ def push(
                 repo.coop.patch(url_or_uuid=repo.uuid, **details)
         except Exception as exc:
             raise CoopStepError(result, left, exc) from exc
+        result["coop_info"].update(details)
+        if "alias" in details:
+            result["coop_info"].pop("alias_url", None)  # it has the old alias
         with contextlib.suppress(Exception):  # the push is done; this only reports
             result["coop_info"].update(repo.coop.get_metadata(repo.uuid))
     return result

@@ -861,10 +861,14 @@ def _package_git_env() -> dict[str, str]:
     return {**os.environ, "GIT_NO_REPLACE_OBJECTS": "1"}
 
 
+# Unpacking an ``.ep`` drops the executable bit, which is not a change.
+_IGNORE_MODES = ("-c", "core.fileMode=false")
+
+
 def ask_git(path: Path, *args: str) -> subprocess.CompletedProcess:
     """A local git question whose exit code is the answer."""
     return subprocess.run(
-        ["git", "-C", str(path), *args],
+        ["git", *_IGNORE_MODES, "-C", str(path), *args],
         text=True,
         capture_output=True,
         env=_package_git_env(),
@@ -929,6 +933,7 @@ def run_git(
             "maintenance.autoDetach=false",
             "-c",
             "gc.autoDetach=false",
+            *_IGNORE_MODES,
             *_filters_off(*(command[1:3] if command[1] == "-C" else ())),
             *command[1:],
         ]

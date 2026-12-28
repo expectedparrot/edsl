@@ -256,6 +256,19 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         self._seen: Optional[tuple[str, str]] = None
 
     @property
+    def path(self) -> Optional[Path]:
+        """The object's file as it was given, or in full once that name leads to
+        another file, after a change of folder."""
+        if self._path is None or _full_path(self._path) == self._file:
+            return self._path
+        return self._file
+
+    @path.setter
+    def path(self, path: Optional[Path]) -> None:
+        self._path = path
+        self._file = None if path is None else _full_path(path)
+
+    @property
     def worktree_path(self) -> Optional[Path]:
         """The checkout remains available while its owning object is alive."""
         return self._worktree.path if self._worktree is not None else None
@@ -272,7 +285,6 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         worktree_path = self._bound_worktree_path()
         if (worktree_path / ".git").exists():
             gitpkg.ensure_clean(worktree_path, "save", error_cls=self._spec.error_cls)
-            self.path = path
             if git_catch_up.is_covered(self):
                 self._refresh_if_stale()
                 with git_catch_up.all_or_nothing(self):
@@ -290,13 +302,10 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
     def _bind(self, path: Path) -> None:
         """Use the checkout of ``path``: the one this object has if it is the same
         file, however its path is spelled."""
-        if (
-            self.worktree_path is None
-            or self.path is None
-            or self.path.resolve() != path.resolve()
-        ):
+        if self.worktree_path is None or self._file != _full_path(path):
             self._worktree = self._open_worktree(path, create=True)
             self._seen = None
+        self.path = path
 
     def _save_instance(self, path: Path, message: str, **kwargs) -> dict:
         worktree_path = self._bound_worktree_path()
@@ -306,12 +315,9 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         for key, value in extra_info.items():
             if key.isidentifier():
                 setattr(self, key, value)
-        gitpkg.git(
-            worktree_path, "add", "-A", "--", ".", error_cls=self._spec.error_cls
-        )
+        self._stage(worktree_path)
         if not gitpkg.has_staged_changes(worktree_path):
             commit = gitpkg.head_commit(worktree_path, error_cls=self._spec.error_cls)
-            self.path = path
             self.commit = commit
             self.current_branch = gitpkg.current_branch(
                 worktree_path, error_cls=self._spec.error_cls
@@ -344,7 +350,6 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             error_cls=self._spec.error_cls,
         )
         commit = gitpkg.head_commit(worktree_path, error_cls=self._spec.error_cls)
-        self.path = path
         self.commit = commit
         self.current_branch = gitpkg.current_branch(
             worktree_path, error_cls=self._spec.error_cls
@@ -363,6 +368,17 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             "message": commit_message,
             **extra_info,
         }
+
+    def _stage(self, worktree_path: Path) -> None:
+        """Stage the checkout. No ignore rule may leave out a file of a survey
+        with a shared git repo; files kept beside those stay ignored."""
+        gitpkg.git(
+            worktree_path, "add", "-A", "--", ".", error_cls=self._spec.error_cls
+        )
+        if git_catch_up.is_covered(self):
+            from edsl.surveys.survey_git import _own_files
+
+            gitpkg.git(worktree_path, "add", "-f", "--", *_own_files(worktree_path))
 
     def _after_load(self, obj) -> None:
         pass
@@ -1043,7 +1059,6 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         worktree_path = self._bound_worktree_path()
         gitpkg.init_package(worktree_path, error_cls=self._spec.error_cls)
         extra_info = self._spec.write(worktree_path, self._instance)
-        self.path = path
         if coop_info is not None:
             self._write_coop_info(coop_info)
             # This commit carries Coop's time, so it replaces the record even
@@ -1071,9 +1086,7 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
                 f"This {self._spec.object_type} is not bound to a git package path."
             )
         worktree_path = self._bound_worktree_path()
-        gitpkg.git(
-            worktree_path, "add", "-A", "--", ".", error_cls=self._spec.error_cls
-        )
+        self._stage(worktree_path)
         if not gitpkg.has_staged_changes(worktree_path):
             commit = gitpkg.head_commit(worktree_path, error_cls=self._spec.error_cls)
             self.commit = commit
@@ -1127,6 +1140,11 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
                 continue
             setattr(self, key, value)
         self._remember()
+
+
+def _full_path(path: Path) -> Path:
+    """A link to a package is a file of its own: saving replaces the link."""
+    return path.parent.resolve() / path.name
 
 
 def _plain_dict(value: Any) -> dict:

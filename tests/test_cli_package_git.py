@@ -975,10 +975,6 @@ def test_a_committed_symlink_or_submodule_is_never_written_out(
     assert outside.read_text() == "mine"
 
 
-def _exec_bit(worktree):
-    (worktree / "questions" / "000001.json").chmod(0o755)
-
-
 def _binary_and_odd_names(worktree):
     for name in ("donn\u00e9es \t \u00fcn\u00ef.bin", "-rf.bin", '"quoted".bin', "sub dir/\u65e5\u672c.dat"):
         (worktree / name).parent.mkdir(exist_ok=True)
@@ -1181,14 +1177,8 @@ def test_a_dirty_checkout_takes_the_committing_sync_and_is_left_clean(
     tmp_path, coop, monkeypatch
 ):
     package_path = _linked_package(tmp_path, Survey.example(), "survey.ep")
-    _commit_into(package_path, _exec_bit)
-    worktree = _unpacked(package_path)
-    tree = gitpkg.git(worktree, "ls-tree", "-r", "HEAD", capture=True)
-    assert "100755" in tree
-    # Unzipping the .ep drops the executable bit, so the checkout is dirty for
-    # a reason of its own. Where git ignores modes it is clean: nothing to test.
-    if gitpkg.status_lines(worktree) == []:
-        pytest.skip("this checkout does not see file modes")
+    _repack_with(package_path, lambda worktree: (worktree / "notes.txt").write_text("x"))
+    assert gitpkg.status_lines(_unpacked(package_path)) == ["?? notes.txt"]
 
     loaded = _load_commits(monkeypatch, coop, package_path, Survey.example())
 

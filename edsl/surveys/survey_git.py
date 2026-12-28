@@ -413,6 +413,19 @@ def _write_metadata(path: Path, survey_dict: dict) -> None:
         target.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
 
 
+def _own_files(path: Path) -> list[str]:
+    """The files edsl itself writes in a survey package."""
+    metadata = (
+        "memory_plan", "rule_collection", "question_groups", "state_steps", "name",
+        "questions_to_randomize", "options_to_pin", "scale_direction_randomization",
+        "question_sampling", "question_order", "comments",
+    )
+    names = ["manifest.json", "coop_info.json"]
+    names += [f"questions/{question_id}.json" for question_id in _load_existing_order(path)]
+    names += [f"metadata/{name}.json" for name in metadata]
+    return [name for name in names if (path / name).is_file()]
+
+
 def _refresh_instance_from_loaded(instance: "Survey", loaded: "Survey") -> None:
     accessor = instance.__dict__.get("_survey_git_accessor")
     for key in [key for key in instance.__dict__ if key.startswith("_cached_")]:

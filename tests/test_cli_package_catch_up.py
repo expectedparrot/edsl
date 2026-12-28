@@ -1190,3 +1190,207 @@ def test_a_transfer_adds_no_commit(package, coop, monkeypatch):
     survey.coop.transfer_owner("carol@x.com")
     assert _package_head(package) == _head(coop.repo)
     assert gitpkg.status_lines(survey.git.worktree_path) == []
+
+
+# --- One file, one checkout; what goes into a commit -------------------------
+
+
+@pytest.fixture
+def two_folders(tmp_path, monkeypatch):
+    """A survey loaded by its relative name, then a change to a folder that has
+    another package with that name."""
+    for name in ("one", "two"):
+        _named(name).git.save(tmp_path / name / "survey.ep")
+    monkeypatch.chdir(tmp_path / "one")
+    survey = Survey.git.load("survey.ep")
+    monkeypatch.chdir(tmp_path / "two")
+    return survey, tmp_path / "one" / "survey.ep", tmp_path / "two" / "survey.ep"
+
+
+def test_a_file_with_the_same_name_elsewhere_keeps_its_history(two_folders):
+    survey, _, two = two_folders
+    head = _package_head(two)
+
+    survey.git.save(two)
+
+    assert _name(two) == "one"
+    assert head in [entry["commit"] for entry in _read(two).git.log()]
+
+
+def test_after_a_change_of_folder_an_object_stays_with_its_file(two_folders):
+    survey, one, two = two_folders
+    content = two.read_bytes()
+
+    survey.git.tag("mark")
+    assert _read(one).git.tags() == ["mark"]
+    survey.name = "edited"
+    assert survey.git.save()["path"] == str(one)
+
+    assert _name(one) == "edited" and two.read_bytes() == content
+
+
+@pytest.mark.parametrize("branch", ["main", "other"])
+@pytest.mark.parametrize("action", ["pull", "push"])
+def test_a_symbolic_origin_main_moves_no_branch(package, coop, action, branch):
+    _repack_with(package, lambda worktree: gitpkg.git(worktree, "branch", "other"))
+    _commit_edit(package, "mine")
+    _repack_with(
+        package,
+        lambda worktree: gitpkg.git(
+            worktree, "symbolic-ref", git_catch_up.TRACKING_REF, f"refs/heads/{branch}"
+        ),
+    )
+    refs = ("refs/heads/main", "refs/heads/other")
+    before = [gitpkg.resolve_commit(_unpacked(package), ref) for ref in refs]
+    if action == "pull":
+        coop.editor_saves("theirs")
+
+    code, out = _ep(action, package)
+
+    assert (code == 0) == (action == "push"), out
+    worktree = _unpacked(package)
+    assert [gitpkg.resolve_commit(worktree, ref) for ref in refs] == before
+    if action == "push":
+        assert gitpkg.ask_git(worktree, "symbolic-ref", git_catch_up.TRACKING_REF).returncode
+        assert gitpkg.resolve_commit(worktree, git_catch_up.TRACKING_REF) == before[0]
+
+
+@pytest.mark.parametrize("where", ["package", "machine"])
+def test_an_ignore_rule_cannot_leave_a_question_out(
+    package, coop, monkeypatch, tmp_path, where
+):
+    rules = "*.json\nsecret.txt\n"
+
+    def keep_files_beside_it(worktree):
+        if where == "package":
+            (worktree / ".gitignore").write_text(rules)
+            gitpkg.commit_paths(worktree, ".gitignore", message="rules")
+        (worktree / "secret.txt").write_text("mine")
+        (worktree / "metadata" / "notes.json").write_text("{}")
+
+    if where == "machine":
+        (tmp_path / "ignore").write_text(rules)
+        (tmp_path / "gitconfig").write_text(f"[core]\n\texcludesFile = {tmp_path}/ignore\n")
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
+    _repack_with(package, keep_files_beside_it)
+    survey = _read(package)
+    survey.add_question(QuestionFreeText("extra", "Anything else?"))
+    survey.git.save()
+    survey.git.comments.add(body="Reviewed")
+
+    code, out = _ep("push", package)
+
+    assert code == 0, out
+    assert "extra" in _read(package).question_names
+    files = _plumbing(coop.repo, "ls-tree", "-r", "--name-only", "main").split()
+    assert "metadata/comments.json" in files
+    assert "secret.txt" not in files and "metadata/notes.json" not in files
+
+
+def test_a_commit_that_lacks_part_of_the_survey_is_not_pushed(package, coop):
+    _repack_with(  # git does not look at this file again
+        package,
+        lambda worktree: gitpkg.git(
+            worktree, "update-index", "--assume-unchanged", "metadata/name.json"
+        ),
+    )
+    head = _head(coop.repo)
+    survey = _read(package)
+    survey.name = "mine"
+
+    with pytest.raises(git_catch_up.CatchUpError, match="nothing was sent"):
+        survey.git.coop_push()
+
+    assert _head(coop.repo) == head
+    assert "content" not in coop.asked and coop.survey["name"] == "first"
+
+
+def test_an_executable_file_in_the_repo_is_not_a_change(package, coop, tmp_path):
+    other = _read(_clone(coop, tmp_path / "other.ep"))
+    worktree = other.git.worktree_path
+    gitpkg.git(worktree, "update-index", "--chmod=+x", "manifest.json")
+    gitpkg.git(
+        worktree, "-c", "user.name=T", "-c", "user.email=t@example.invalid",
+        "commit", "-m", "executable",
+    )
+    gitpkg.git(worktree, "push", "origin", "main")
+    _pulls_to_the_repos_head(coop, package, "first")
+
+    assert gitpkg.status_lines(_unpacked(package)) == []
+    assert gitpkg.ask_git(_unpacked(package), "diff", "--quiet").returncode == 0
+    _commit_edit(package, "mine")
+    assert _name(package) == "mine"
+
+
+@pytest.mark.parametrize("in_repo", [False, True])
+def test_the_messages_steps_keep_an_unsaved_edit(package, coop, in_repo):
+    survey = _read(package)
+    survey.name = "saved"
+    survey.git.save()
+    survey.name = "not saved"
+    if in_repo:
+        coop.editor_saves("theirs")
+        with pytest.raises(git_catch_up.CatchUpError) as caught:
+            survey.git.coop_pull()
+        message = str(caught.value)
+    else:
+        coop.saves(_named("theirs"))
+        with pytest.warns(UserWarning) as caught:
+            survey.git.coop_pull()
+        message = str(caught[0].message)
+
+    first, others = message.split("\n2. ")
+    eval("survey" + _commands(first)[0])
+    _follow(others, lambda path: _commit_edit(path, "not saved"))
+
+    assert _name(package.with_suffix(".unsaved.ep")) == "not saved"
+    assert _name(package.with_suffix(".backup.ep")) == "saved"
+    assert coop.survey["name"] == _repo_name(coop) == "not saved"
+
+
+def test_the_old_downloads_have_the_time_limit(monkeypatch):
+    from edsl.coop import coop as coop_module
+
+    survey, limits = Survey.example().to_dict(), []
+    client = coop_module.Coop(api_key="k", url="http://coop.test")
+    body = {"json_string": "load_from:http://files.test/x", "object_type": "survey"}
+    monkeypatch.setattr(
+        client, "_send_server_request", lambda **kwargs: FakeResponse(body=body)
+    )
+    monkeypatch.setattr(client, "_resolve_server_response", lambda response: None)
+
+    def download(url, timeout="none given"):
+        limits.append(timeout)
+        return types.SimpleNamespace(status_code=200, text=json.dumps(survey))
+
+    monkeypatch.setattr(coop_module.requests, "get", download)
+    with coop_module.request_deadline(5):
+        client.get(str(uuid.uuid4()), "survey", raw=True)
+    client.get(str(uuid.uuid4()), "survey", raw=True)
+
+    assert 4 < limits[0] <= 5 and limits[1] is None
+
+
+@pytest.mark.parametrize("seconds, confirmed", [(30, True), (0, False)])
+def test_a_comparison_after_the_time_limit_confirms_nothing(
+    package, coop, seconds, confirmed
+):
+    with git_catch_up._coop_requests():
+        repo = git_catch_up._SharedRepo(_read(package).git, None, 30)
+    repo.ends_at = time.monotonic() + seconds
+    assert repo.confirmed({}) == confirmed
+
+
+def test_a_push_reports_what_it_sent_when_coop_cannot_be_asked_afterwards(package, coop):
+    coop.details = {"alias": "old", "alias_url": "https://coop.test/old", "description": "d"}
+
+    def go_down(value):
+        coop.down = True
+
+    coop.after_patch = go_down
+    code, out = _ep("push", package, "--alias", "tea", "--description", "new")
+
+    assert code == 0, out
+    info = out["data"]["coop_info"]
+    assert (info["alias"], info["description"]) == ("tea", "new")
+    assert "alias_url" not in info
