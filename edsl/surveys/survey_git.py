@@ -423,7 +423,7 @@ def _own_files(path: Path) -> list[str]:
     metadata = (
         "memory_plan", "rule_collection", "question_groups", "state_steps", "name",
         "questions_to_randomize", "options_to_pin", "scale_direction_randomization",
-        "question_sampling", "question_order", "comments",
+        "question_sampling", "question_order",
     )
     names = ["manifest.json", "coop_info.json"]
     names += [f"questions/{question_id}.json" for question_id in _load_existing_order(path)]

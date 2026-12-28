@@ -18,7 +18,13 @@ import pytest
 import requests
 from pydantic import create_model
 
-from edsl import QuestionFreeText, QuestionLinearScale, QuestionPydantic, Survey
+from edsl import (
+    QuestionFreeText,
+    QuestionLinearScale,
+    QuestionNumerical,
+    QuestionPydantic,
+    Survey,
+)
 from edsl.base import git_catch_up
 from edsl.base import git_package as gitpkg
 from edsl.instructions import ChangeInstruction, Instruction
@@ -67,7 +73,9 @@ class CoopState:
 
     def make_repo(self):
         self.repo.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["git", "init", "-q", "--bare", str(self.repo)], check=True)
+        subprocess.run(
+            ["git", "init", "-q", "--bare", "-b", "main", str(self.repo)], check=True
+        )
 
     def saves(self, survey):
         """A save that reaches Coop's database only, as in the old Builder."""
@@ -1090,13 +1098,16 @@ def test_own_comments_old_versions_and_new_surveys_can_be_saved(package, coop):
 
 
 @pytest.mark.parametrize("action", ["pull", "save"])
-def test_a_step_that_fails_leaves_everything_as_it_was(package, coop, monkeypatch, action):
+def test_a_file_that_cannot_be_written_can_be_tried_again(
+    package, coop, monkeypatch, action
+):
     survey = _read(package)
-    before, content = survey.git.commit, package.read_bytes()
+    content = package.read_bytes()
     if action == "pull":
         coop.editor_saves("builder")
     else:
         survey.name = "mine"
+    run = survey.git.coop_pull if action == "pull" else survey.git.save
 
     def disk_full(*args, **kwargs):
         raise OSError("disk full")
@@ -1104,14 +1115,25 @@ def test_a_step_that_fails_leaves_everything_as_it_was(package, coop, monkeypatc
     with monkeypatch.context() as patch:
         patch.setattr(gitpkg, "pack_package_archive", disk_full)
         with pytest.raises(OSError):
-            survey.git.coop_pull() if action == "pull" else survey.git.save()
+            run()
 
     assert package.read_bytes() == content
-    assert survey.git.commit == before == gitpkg.head_commit(survey.git.worktree_path)
-    assert gitpkg.status_lines(survey.git.worktree_path) == []
     assert survey.name == ("first" if action == "pull" else "mine")
-    survey.git.coop_pull() if action == "pull" else survey.git.save()
+    run()
     assert survey.name == _name(package) == ("builder" if action == "pull" else "mine")
+
+
+def test_a_save_that_fails_keeps_files_git_was_told_not_to_show(package, coop):
+    survey = _read(package)
+    worktree = survey.git.worktree_path
+    gitpkg.git(worktree, "config", "status.showUntrackedFiles", "no")
+    (worktree / "notes.txt").write_text("mine")
+    survey.name = object()  # cannot be written
+
+    with pytest.raises(TypeError):
+        survey.git.save()
+
+    assert (worktree / "notes.txt").read_text() == "mine"
 
 
 def test_a_time_that_cannot_be_recorded_stops_a_push(package, coop):
@@ -1254,8 +1276,8 @@ def test_an_ignore_rule_cannot_leave_a_question_out(
     assert code == 0, out
     assert "extra" in _read(package).question_names
     files = _plumbing(coop.repo, "ls-tree", "-r", "--name-only", "main").split()
-    assert "metadata/comments.json" in files
-    assert "secret.txt" not in files and "metadata/notes.json" not in files
+    ignored = {"secret.txt", "metadata/notes.json", "metadata/comments.json"}
+    assert not ignored & set(files)
 
 
 def test_a_commit_that_lacks_part_of_the_survey_is_not_pushed(package, coop):
@@ -1315,3 +1337,72 @@ def test_the_old_downloads_have_the_time_limit(monkeypatch):
     assert 4 < limits[0] <= 5 and limits[1] is None
 
 
+@pytest.mark.parametrize("rule", ["insteadOf", "pushInsteadOf"])
+def test_the_key_goes_nowhere_when_git_config_rewrites_the_address(
+    package, coop, tmp_path, monkeypatch, rule
+):
+    (tmp_path / "gitconfig").write_text(
+        f'[url "file://{tmp_path}/mirror"]\n\t{rule} = file://{coop.host}\n'
+    )
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
+    survey = _read(package)
+
+    with pytest.raises(git_catch_up.OtherAddress):
+        git_catch_up._SharedRepo(survey.git, None)
+
+
+def test_ignored_comments_stay_out_of_the_repo(package, coop):
+    def ignore_comments(worktree):
+        (worktree / ".gitignore").write_text("metadata/comments.json\n")
+        gitpkg.commit_paths(worktree, ".gitignore", message="rules")
+        (worktree / "metadata" / "comments.json").write_text("[]")
+
+    _repack_with(package, ignore_comments)
+    _commit_edit(package, "mine")
+    code, out = _ep("push", package)
+
+    assert code == 0, out
+    files = _plumbing(coop.repo, "ls-tree", "-r", "--name-only", "main").split()
+    assert "metadata/name.json" in files and "metadata/comments.json" not in files
+
+
+def test_a_pull_after_a_checkout_brings_the_object_along(package, coop):
+    survey = _read(package)
+    survey.git.branch("trial")
+    survey.git.switch("trial")
+    survey.name = "trial"
+    survey.git.save()
+    survey.git.checkout("main")
+
+    survey.git.coop_pull()
+
+    assert survey.name == "first"
+
+
+def test_a_survey_coop_cannot_store_does_not_reach_git(package, coop):
+    head = _head(coop.repo)
+    survey = _read(package)
+    survey.add_question(
+        QuestionNumerical("many", "How many?", min_value=0, max_value=float("inf"))
+    )
+
+    with pytest.raises(git_catch_up.CatchUpError, match="nothing was sent"):
+        survey.git.coop_push()
+
+    assert _head(coop.repo) == head
+
+
+def test_the_receipt_names_the_commit_that_was_pushed(package, coop, monkeypatch):
+    survey = _read(package)
+    survey.name = "mine"
+    push = git_catch_up._SharedRepo.push
+
+    def save_again_then_push(repo, commit):
+        survey.name = "later"
+        survey.git.save()
+        push(repo, commit)
+
+    monkeypatch.setattr(git_catch_up._SharedRepo, "push", save_again_then_push)
+    receipt = survey.git.coop_push()
+
+    assert receipt["git"]["commit"] == receipt["commit"] == _head(coop.repo)

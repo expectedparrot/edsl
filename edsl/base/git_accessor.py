@@ -9,7 +9,6 @@ import os
 import shutil
 import tempfile
 import weakref
-from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Type
@@ -292,19 +291,16 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
             self._worktree = self._open_worktree(path, create=True)
             self._seen_head = None
         worktree_path = self._bound_worktree_path()
-        guard = nullcontext()
         if (worktree_path / ".git").exists():
             gitpkg.ensure_clean(worktree_path, "save", error_cls=self._spec.error_cls)
             self.path = path
             if git_catch_up.covered_uuid(self):
                 self._refresh_if_stale()
-                guard = git_catch_up.all_or_nothing(self)
             elif sync_coop:
                 self._coop_pull_if_remote_updated(
                     message=f"Coop sync {self._spec.object_type}"
                 )
-        with guard:
-            info = self._save_instance(path, message, **kwargs)
+        info = self._save_instance(path, message, **kwargs)
         self._remember()
         return info
 
@@ -354,6 +350,8 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         commit = gitpkg.head_commit(worktree_path, error_cls=self._spec.error_cls)
         self.path = path
         self.commit = commit
+        if self._seen_head is not None:
+            self._seen_head = commit  # if the file can't be written, save() can run again
         self.current_branch = gitpkg.current_branch(
             worktree_path, error_cls=self._spec.error_cls
         )

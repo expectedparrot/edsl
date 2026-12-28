@@ -77,21 +77,6 @@ def covered_uuid(git) -> Optional[str]:
 
 
 @contextlib.contextmanager
-def all_or_nothing(git):
-    """If the block fails, take the checkout, which must be clean, and
-    ``git.commit`` back to where they were."""
-    path, commit = git._bound_worktree_path(), git.commit
-    head = gitpkg.head_commit(path)
-    try:
-        yield
-    except BaseException:
-        git.commit = commit
-        gitpkg.git(path, "reset", "-q", "--hard", head)
-        gitpkg.git(path, "clean", "-fdq")
-        raise
-
-
-@contextlib.contextmanager
 def _coop_requests(seconds: Optional[float] = None):
     """Coop requests that ask nothing and keep stdout free for JSON. The limit
     is for them and for git together."""
@@ -153,7 +138,12 @@ class _SharedRepo:
             + r"/(?!\.+/)[^/?#@%\\\s\"']+/"
             + re.escape(f"obj-{self.uuid}.git")
         )
-        if not re.fullmatch(expected, self.address):
+        # The machine's or the package's git config can send git somewhere else.
+        used = {
+            self._ask_git("remote", "get-url", *push, gitpkg.REMOTE_NAME)
+            for push in ([], ["--push"])
+        }
+        if not re.fullmatch(expected, self.address) or used != {self.address}:
             raise OtherAddress
         if self._ask_git("symbolic-ref", "--quiet", TRACKING_REF):
             # A fetch or push would write to the branch it stands for.
@@ -242,24 +232,24 @@ class _SharedRepo:
                     "this survey, or holds something that is not a plain file, so "
                     f"{git.path} was left as it is."
                 )
-        loaded = None
-        if git.commit != target or git._is_stale():
-            loaded = git._load_from_worktree(target)
+        loaded = git._load_from_worktree(target)
         if target == head:
             git._pack_archive()
         else:
-            with all_or_nothing(git):
-                gitpkg.git(
-                    self.path, "merge", "-q", "--ff-only", "--no-overwrite-ignore", target
-                )
+            gitpkg.git(
+                self.path, "merge", "-q", "--ff-only", "--no-overwrite-ignore", target
+            )
+            try:
                 git._pack_archive()
-        if loaded is not None:
-            git._spec.refresh(git._instance, loaded)
-            git._copy_loaded_accessor_state(loaded)
-            git.commit = target
+            except BaseException:
+                gitpkg.git(self.path, "reset", "-q", "--hard", head)
+                raise
+        git._spec.refresh(git._instance, loaded)
+        git._copy_loaded_accessor_state(loaded)
+        git.commit = target
         if target == head:
-            return self.report("unchanged", "no changes")
-        return self.report("ok", f"pulled {BRANCH} from {gitpkg.REMOTE_NAME}")
+            return self.report("unchanged", "no changes", target)
+        return self.report("ok", f"pulled {BRANCH} from {gitpkg.REMOTE_NAME}", target)
 
     def _is_a_copy_of_this_survey(self, commit: str) -> bool:
         try:
@@ -269,11 +259,11 @@ class _SharedRepo:
             return False
         return named and gitpkg.holds_only_plain_files(self.path, commit)
 
-    def report(self, status: str, message: str) -> dict:
+    def report(self, status: str, message: str, commit: str) -> dict:
         return {
             "status": status,
             "path": str(self.git.path),
-            "commit": self.git.commit,
+            "commit": commit,
             "branch": BRANCH,
             "remote": gitpkg.REMOTE_NAME,
             "message": message,
@@ -393,7 +383,8 @@ def pull(git, expected_parrot_url: Optional[str] = None) -> Optional[dict]:
         except gitpkg.GitPackageError as exc:
             # What the copy has of the repo came inside the package: it proves nothing.
             repo.problem = f"The git repo could not be read: {exc}"
-            confirmed, info = False, repo.report("unchanged", "no changes")
+            confirmed = False
+            info = repo.report("unchanged", "no changes", gitpkg.head_commit(repo.path))
         else:
             confirmed, info = repo.confirmed(answer), repo.forward()
         if confirmed:
@@ -450,7 +441,7 @@ def push(
     result = {
         **saved,
         "coop_info": {**git._read_coop_info(), **repo.metadata},
-        "git": repo.report("ok", f"pushed {BRANCH} to {gitpkg.REMOTE_NAME}"),
+        "git": repo.report("ok", f"pushed {BRANCH} to {gitpkg.REMOTE_NAME}", commit),
     }
     with _coop_requests():
         try:
@@ -478,8 +469,15 @@ def _stop_if_commit_is_incomplete(repo: _SharedRepo, commit: str, survey) -> Non
     """What goes to git must be the survey that then goes to Coop."""
     from edsl.surveys.survey_git import _read_survey_dict_at_ref
 
-    # Through JSON, which has text keys.
-    going_to_coop = json.loads(json.dumps(survey.to_dict(add_edsl_version=False)))
+    try:
+        # Through JSON, which has text keys. Coop takes no infinite numbers.
+        going_to_coop = json.loads(
+            json.dumps(survey.to_dict(add_edsl_version=False), allow_nan=False)
+        )
+    except ValueError as exc:
+        raise CatchUpError(
+            f"Coop cannot store this survey, so nothing was sent: {exc}"
+        ) from exc
     in_git = _read_survey_dict_at_ref(repo.path, commit)
     if _stored_form(in_git) != _stored_form(going_to_coop):
         raise CatchUpError(
