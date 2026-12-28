@@ -408,6 +408,86 @@ def artifact_header(
   </header>"""
 
 
+_COPY_CSS = """
+.copy-dialog {
+  width: min(460px, 100% - 24px); max-height: calc(100% - 24px);
+  border: 1px solid var(--line); border-radius: 10px; padding: 16px;
+  background: var(--panel); color: var(--ink); font: inherit;
+}
+.copy-dialog::backdrop { background: rgb(0 0 0 / .35); }
+.copy-dialog h2 { font-size: 16px; margin: 0; }
+.copy-dialog p { font-size: 13px; margin: 6px 0 12px; color: var(--muted); }
+.copy-dialog textarea {
+  display: block; width: 100%; height: clamp(72px, 30vh, 200px); resize: vertical;
+  border: 1px solid var(--line); border-radius: 6px; padding: 8px;
+  background: var(--bg); color: var(--ink); font: 13px/1.5 var(--font-mono);
+}
+.copy-dialog footer { display: flex; gap: 8px; justify-content: end; margin-top: 12px; }
+"""
+
+
+_COPY_DIALOG = """
+<dialog class="copy-dialog" id="copy-dialog" aria-labelledby="copy-title">
+  <h2 id="copy-title">Copy manually</h2>
+  <p id="copy-hint">Use your device’s Copy command on the selected text.</p>
+  <textarea readonly autofocus aria-label="Text to copy" aria-describedby="copy-hint"></textarea>
+  <footer>
+    <button class="btn" type="button" id="copy-select">Select all</button>
+    <button class="btn" type="button" id="copy-done">Done</button>
+  </footer>
+</dialog>
+"""
+
+
+_COPY_SCRIPT = """
+const copyDialog = document.getElementById("copy-dialog");
+const copyField = copyDialog.querySelector("textarea");
+
+function selectCopyText() {
+  copyField.focus();
+  copyField.select();
+}
+
+document.getElementById("copy-select").addEventListener("click", selectCopyText);
+document.getElementById("copy-done").addEventListener("click", () => copyDialog.close());
+copyDialog.addEventListener("close", () => {
+  if (!copyDialog.open) copyField.value = "";
+});
+
+// The preview host can also add metadata buttons after the document loads.
+document.addEventListener("click", event => {
+  const button = event.target.closest("button[data-copy]");
+  if (button) copyText(button.dataset.copy);
+});
+
+async function copyText(value, success = "Copied") {
+  try {
+    if (navigator.clipboard?.writeText && document.featurePolicy?.allowsFeature("clipboard-write") !== false) {
+      await navigator.clipboard.writeText(value);
+      showToast(success);
+      return;
+    }
+  } catch {
+    // The browser can deny clipboard writes even when the API is present.
+  }
+
+  // A user-initiated selection copy can still work in a sandboxed frame.
+  // Leave the exact same text selected for manual copy if both methods fail.
+  copyField.value = value;
+  copyDialog.showModal();
+  selectCopyText();
+  try {
+    if (document.execCommand?.("copy")) {
+      copyDialog.close();
+      showToast(success);
+    }
+  } catch {
+    // The selection is ready for the browser's Copy command.
+  }
+}
+"""
+
+
 def render_standalone_html(
     *,
     title: str,
@@ -431,17 +511,20 @@ def render_standalone_html(
 <style>
 {base_css}
 {extra_css}
+{_COPY_CSS}
 </style>
 {embedded_assets() if embedded else ""}
 </head>
 <body>
 {body}
+{_COPY_DIALOG}
 <script>
 const {data_variable} = {json_for_html(data)};
 function factLabel(value, label) {{
   if (!{data_variable}.embedded || String(value) !== "1") return label;
   return label.replace(/ies$/, "y").replace(/s$/, "");
 }}
+{_COPY_SCRIPT}
 {script}
 </script>
 </body>

@@ -532,10 +532,7 @@ function bindEvents() {
     renderTable();
   });
   document.getElementById("copy-csv").addEventListener("click", () => {
-    navigator.clipboard?.writeText(shownCsv()).then(
-      () => showToast("Shown CSV copied"),
-      () => showToast("Clipboard blocked by browser")
-    );
+    copyText(shownCsv(), DATA.embedded ? "Table copied" : "Shown CSV copied");
   });
   document.getElementById("table-tab").addEventListener("click", () => activateView("table"));
   document.getElementById("transcript-tab").addEventListener("click", () => activateView("transcript"));
@@ -545,21 +542,10 @@ function bindEvents() {
     navigateDimension(button.dataset.dimension, Number(button.dataset.direction));
   });
   document.getElementById("download-json").addEventListener("click", downloadJson);
-  document.getElementById("remote-summary").addEventListener("click", event => {
-    const button = event.target.closest("[data-copy]");
-    if (!button) return;
-    navigator.clipboard?.writeText(button.dataset.copy).then(
-      () => showToast("Copied"),
-      () => showToast("Clipboard blocked by browser")
-    );
-  });
 }
 
 function copyJson() {
-  navigator.clipboard?.writeText(JSON.stringify(DATA.raw, null, 2)).then(
-    () => showToast("JSON copied"),
-    () => showToast("Clipboard blocked by browser")
-  );
+  copyText(JSON.stringify(DATA.raw, null, 2), "JSON copied");
 }
 
 function downloadJson() {

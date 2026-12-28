@@ -1265,7 +1265,10 @@ function remoteMetaHtml(rows) {
 function filteredQuestions() {
   const q = state.query.trim().toLowerCase();
   let rows = DATA.questions;
-  if (q) rows = rows.filter(row => JSON.stringify(row).toLowerCase().includes(q));
+  if (q) rows = rows.filter(row =>
+    (DATA.embedded && questionType(row.type || "").toLowerCase().includes(q)) ||
+    JSON.stringify(row).toLowerCase().includes(q)
+  );
   return [...rows].sort((a, b) => {
     const av = sortValue(a, state.sortKey);
     const bv = sortValue(b, state.sortKey);
@@ -1582,14 +1585,6 @@ function bindEvents() {
   document.getElementById("drawer-backdrop").addEventListener("click", closeDrawer);
   document.getElementById("copy-json").addEventListener("click", copyJson);
   document.getElementById("download-json").addEventListener("click", downloadJson);
-  document.getElementById("remote-summary").addEventListener("click", event => {
-    const button = event.target.closest("[data-copy]");
-    if (!button) return;
-    navigator.clipboard?.writeText(button.dataset.copy).then(
-      () => showToast("Copied"),
-      () => showToast("Clipboard blocked by browser")
-    );
-  });
   document.addEventListener("keydown", event => {
     if (event.key === "Escape") closeDrawer();
   });
@@ -1695,11 +1690,7 @@ function commentCountLabel(comments) {
 }
 
 function copyJson() {
-  const json = JSON.stringify(DATA, null, 2);
-  navigator.clipboard?.writeText(json).then(
-    () => showToast("JSON copied"),
-    () => showToast("Clipboard blocked by browser")
-  );
+  copyText(JSON.stringify(DATA, null, 2), "JSON copied");
 }
 
 function downloadJson() {

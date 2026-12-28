@@ -2,22 +2,27 @@
 
 import json
 import os
+from contextlib import contextmanager
 
 import pytest
 from click.testing import CliRunner
 
 from edsl import (
+    Agent,
     AgentList,
     Jobs,
+    Model,
     ModelList,
     QuestionFreeText,
     QuestionMultipleChoice,
     ResearchAgentSession,
     Results,
+    Scenario,
     ScenarioList,
     Survey,
 )
 from edsl.__main__ import app
+from edsl.base.collection_html_renderer import render_collection_html
 from edsl.collections import Collection
 
 
@@ -84,11 +89,27 @@ def test_embedded_survey_keeps_the_selected_revision(tmp_path):
     assert [row["text"] for row in data["questions"]] == ["First version"]
 
 
-def test_embedded_survey_in_opaque_frame(tmp_path):
+@contextmanager
+def _preview(html):
     channel = os.environ.get("EDSL_OFFLINE_BROWSER")
     if not channel:
         pytest.skip("Set EDSL_OFFLINE_BROWSER=chrome to run the installed browser.")
     playwright = pytest.importorskip("playwright.sync_api")
+    with playwright.sync_playwright() as p, p.chromium.launch(
+        channel=channel
+    ) as browser:
+        page = browser.new_page()
+        page.route(
+            "https://preview.test/",
+            lambda r: r.fulfill(content_type="text/html", body=html),
+        )
+        page.set_content(
+            '<iframe width="320" height="710" sandbox="allow-scripts" src="https://preview.test/"></iframe>'
+        )
+        yield page, page.frames[1], playwright.expect
+
+
+def test_embedded_survey_in_opaque_frame(tmp_path):
     package = tmp_path / "survey.ep"
     survey = Survey(
         [
@@ -105,19 +126,7 @@ def test_embedded_survey_in_opaque_frame(tmp_path):
     survey.add_stop_rule("travel", "travel == 'Walk'")
     survey.git.save(package)
     html = _open(package, tmp_path, "--embedded")
-    with playwright.sync_playwright() as p, p.chromium.launch(
-        channel=channel
-    ) as browser:
-        page = browser.new_page()
-        page.route(
-            "https://preview.test/",
-            lambda r: r.fulfill(content_type="text/html", body=html),
-        )
-        page.set_content(
-            '<iframe width="320" height="710" sandbox="allow-scripts" src="https://preview.test/"></iframe>'
-        )
-        frame = page.frame_locator("iframe")
-        expect = playwright.expect
+    with _preview(html) as (page, frame, expect):
         expect(frame.get_by_role("heading")).to_have_text("Survey")
         expect(frame.locator("html")).to_have_js_property("scrollWidth", 320)
         expect(frame.get_by_text("Multiple choice", exact=True)).to_be_visible()
@@ -127,6 +136,17 @@ def test_embedded_survey_in_opaque_frame(tmp_path):
         expect(frame.locator("tr[data-index]").first).to_have_attribute(
             "data-index", "1"
         )
+        for query, index in [
+            ("Multiple choice", "0"),
+            ("multiple_choice", "0"),
+            ("Free text", "1"),
+            ("free_text", "1"),
+        ]:
+            frame.get_by_role("searchbox").fill(query)
+            expect(frame.locator("tr[data-index]")).to_have_count(1)
+            expect(frame.locator("tr[data-index]")).to_have_attribute(
+                "data-index", index
+            )
         frame.get_by_role("searchbox").fill("Walk")
         expect(frame.locator("tr[data-index]")).to_have_count(1)
         frame.locator(".open-question").press("Enter")
@@ -145,3 +165,116 @@ def test_embedded_survey_in_opaque_frame(tmp_path):
         expect(frame.get_by_role("searchbox")).to_have_value("Walk")
         expect(frame.locator("th[data-sort=options]")).to_be_visible()
         expect(frame.get_by_role("combobox")).to_be_hidden()
+
+
+def test_embedded_jobs_only_formats_survey_types(tmp_path):
+    package = tmp_path / "setup.ep"
+    job = Jobs(
+        survey=Survey(
+            [QuestionFreeText(question_name="q", question_text="What is {{ type }}?")]
+        ),
+        agents=AgentList([Agent(traits={"type": "trial_A"})]),
+        scenarios=ScenarioList(
+            [Scenario({"type": "control_group"}), Scenario({"type": "Control group"})]
+        ),
+        models=ModelList([Model("test")]),
+    )
+    job.git.save(package)
+    with _preview(_open(package, tmp_path, "--embedded")) as (_, frame, expect):
+        expect(frame.locator("#view-survey .jobs-pill")).to_have_text("Free text")
+        frame.locator('[data-view-tab="agents"]').click()
+        expect(frame.locator("#view-agents tbody td:last-child")).to_have_text(
+            "trial_A"
+        )
+        frame.locator('[data-view-tab="scenarios"]').click()
+        expect(frame.locator("#view-scenarios tbody td:last-child")).to_have_text(
+            ["control_group", "Control group"]
+        )
+
+
+def test_embedded_manual_copy_preserves_visible_csv_and_original_data():
+    rows = [
+        {"name": "a", "group": "keep", "answer": 'Yes, "please"'},
+        {"name": "b", "group": "keep", "answer": "No"},
+        {"name": "c", "group": "hide", "answer": "</textarea>"},
+    ]
+    html = render_collection_html(
+        embedded=True,
+        title="Survey results",
+        subtitle="",
+        facts=[],
+        columns=["name", "group", "answer"],
+        rows=rows,
+        raw=rows,
+        remote_context={"display_rows": [{"label": "UUID", "value": "id_42"}]},
+    )
+    with _preview(html) as (_, frame, expect):
+        # A denied write and an unavailable API must both offer a manual copy.
+        frame.evaluate(
+            """() => {
+            Object.defineProperty(document, 'featurePolicy', {value: undefined});
+            Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {
+                writeText: () => Promise.reject(new Error('denied'))
+            }});
+            document.execCommand = () => false;
+        }"""
+        )
+        frame.get_by_role("searchbox").fill("keep")
+        frame.get_by_role("button", name="Columns").click()
+        frame.locator('[data-column="group"]').uncheck()
+        frame.get_by_role("button", name="Columns").click()
+        frame.locator('th[data-sort="name"]').click()
+        frame.get_by_role("button", name="Copy table").click()
+        field = frame.get_by_role("textbox", name="Text to copy")
+        expect(field).to_have_value('"name","answer"\n"b","No"\n"a","Yes, ""please"""')
+        expect(field).to_be_focused()
+        assert field.evaluate(
+            "el => el.selectionStart === 0 && el.selectionEnd === el.value.length"
+        )
+        expect(frame.locator("html")).to_have_js_property("scrollWidth", 320)
+        frame.get_by_role("button", name="Done").click()
+        expect(frame.get_by_role("searchbox")).to_have_value("keep")
+
+        frame.evaluate(
+            """() => {
+            Object.defineProperty(navigator, 'clipboard', {value: undefined});
+            document.execCommand = () => { throw new Error('unavailable'); };
+        }"""
+        )
+        frame.get_by_text("File details", exact=True).click()
+        frame.get_by_role("button", name="Copy JSON").click()
+        assert json.loads(field.input_value()) == rows
+        field.press("Escape")
+        frame.locator("#remote-summary button[data-copy]").click()
+        expect(field).to_have_value("id_42")
+
+
+def test_embedded_copy_uses_automatic_methods_when_available(tmp_path):
+    package = tmp_path / "survey.ep"
+    Survey.example().git.save(package)
+    with _preview(_open(package, tmp_path, "--embedded")) as (_, frame, expect):
+        frame.get_by_text("File details", exact=True).click()
+        frame.evaluate(
+            """() => {
+            Object.defineProperty(document, 'featurePolicy', {value: undefined});
+            Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {
+                writeText: async value => { window.copied = value; }
+            }});
+        }"""
+        )
+        button = frame.get_by_role("button", name="Copy JSON")
+        button.click()
+        expect(frame.locator("#toast")).to_have_text("JSON copied")
+        assert frame.evaluate("window.copied === JSON.stringify(DATA, null, 2)")
+        frame.evaluate(
+            """() => {
+            Object.defineProperty(navigator, 'clipboard', {value: undefined});
+            document.execCommand = action => {
+                window.selectionCopy = document.activeElement.value;
+                return action === 'copy';
+            };
+        }"""
+        )
+        button.click()
+        assert frame.evaluate("window.selectionCopy === window.copied")
+        expect(frame.get_by_role("dialog")).to_be_hidden()

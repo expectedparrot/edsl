@@ -258,7 +258,6 @@ function init() {
   renderComponent("models", DATA.models);
   renderMetadata();
   bindTabs();
-  bindRemoteCopy();
 }
 
 function renderRemoteSummary() {
@@ -348,19 +347,21 @@ function table(component) {
       <table class="jobs-table">
         <thead><tr>${component.columns.map(column => `<th>${escapeHtml(column)}</th>`).join("")}</tr></thead>
         <tbody>
-          ${component.rows.map(row => `<tr>${component.columns.map(column => cell(row[column], column)).join("")}</tr>`).join("")}
+          ${component.rows.map(row => `<tr>${component.columns.map(column => cell(row[column], column, component)).join("")}</tr>`).join("")}
         </tbody>
       </table>
     </div>
   `;
 }
 
-function cell(value, column) {
+function cell(value, column, component) {
   if (value === null || value === undefined || value === "") return "<td><span class='missing'>NA</span></td>";
-  if (DATA.embedded && column === "type") {
-    value = String(value).replaceAll("_", " ").replace(/^./, c => c.toUpperCase());
+  if (component === DATA.survey && column === "type") {
+    const label = DATA.embedded
+      ? String(value).replaceAll("_", " ").replace(/^./, c => c.toUpperCase())
+      : value;
+    return `<td><span class="jobs-pill">${escapeHtml(label)}</span></td>`;
   }
-  if (column === "type") return `<td><span class="jobs-pill">${escapeHtml(value)}</span></td>`;
   if (typeof value === "object") return `<td><div class="jobs-value">${escapeHtml(JSON.stringify(value))}</div></td>`;
   return `<td><div class="jobs-value">${escapeHtml(value)}</div></td>`;
 }
@@ -400,17 +401,6 @@ function packageRowsHtml(rows) {
 function bindTabs() {
   document.querySelectorAll("[data-view-tab]").forEach(button => {
     button.addEventListener("click", () => setView(button.dataset.viewTab));
-  });
-}
-
-function bindRemoteCopy() {
-  document.getElementById("remote-summary").addEventListener("click", event => {
-    const button = event.target.closest("[data-copy]");
-    if (!button) return;
-    navigator.clipboard?.writeText(button.dataset.copy).then(
-      () => showToast("Copied"),
-      () => showToast("Clipboard blocked by browser")
-    );
   });
 }
 

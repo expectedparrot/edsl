@@ -2178,14 +2178,6 @@ function bindEvents() {
   document.getElementById("drawer-backdrop").addEventListener("click", closeDrawer);
   document.getElementById("copy-json").addEventListener("click", copyJson);
   document.getElementById("download-json").addEventListener("click", downloadJson);
-  document.getElementById("remote-summary").addEventListener("click", event => {
-    const button = event.target.closest("[data-copy]");
-    if (!button) return;
-    navigator.clipboard?.writeText(button.dataset.copy).then(
-      () => showToast("Copied"),
-      () => showToast("Clipboard blocked by browser")
-    );
-  });
   document.addEventListener("keydown", event => {
     if (event.key === "Escape") closeDrawer();
   });
@@ -2242,11 +2234,7 @@ function renderDrawerContent() {
 }
 
 function copyJson() {
-  const json = JSON.stringify(DATA, null, 2);
-  navigator.clipboard?.writeText(json).then(
-    () => showToast("JSON copied"),
-    () => showToast("Clipboard blocked by browser")
-  );
+  copyText(JSON.stringify(DATA, null, 2), "JSON copied");
 }
 
 function downloadJson() {
