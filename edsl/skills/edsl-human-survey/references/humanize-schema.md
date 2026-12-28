@@ -16,6 +16,7 @@ For printed responses, use `ep skills show edsl-human-survey-paper --reference r
 - [Exclusive options (checkbox)](#exclusive-options-checkbox)
 - [Distribution questions](#distribution-questions)
 - [Submitting indicator](#submitting-indicator)
+- [Human verification](#human-verification)
 - [Full schema support matrix](#full-schema-support-matrix)
 - [Reading a deployed schema](#reading-a-deployed-schema)
 - [Initial checkbox selections](#initial-checkbox-selections)
@@ -365,6 +366,16 @@ schema = {
 Set it on the question the respondent submits, not the background question that runs afterward. `type` must be `"callout"`. `title` is optional (1–200 characters); omit it to get the default, "Processing your response...". The callout always carries the subtitle "We'll continue automatically when it's ready."
 
 See the support matrix below for exceptions.
+
+### Human verification
+
+To check that respondents are human, set `human_verification` on a named `SurveyMessage`. It shows a Cloudflare Turnstile check, which respondents must pass to continue past that page:
+
+```python
+schema = {"questions": {"verify": {"human_verification": "turnstile"}}}
+```
+
+Only `survey_message` accepts it. In a survey paged by group, the check covers the page that contains the message. AI agents can't complete a survey that uses it, so don't combine it with an agent link. Running the survey with a model skips the check, and `ep humanize serve-local` doesn't show it.
 
 ### Full schema support matrix
 

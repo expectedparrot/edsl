@@ -25,3 +25,5 @@ Start with who should see each update. For example, all respondents in a study c
 For respondent-level branching and recovery, see `edsl:edsl-orchestration`. For standalone models driven by a schedule or event clock, see `edsl:edsl-simulations`. For machine compilation, see `edsl:edsl-shared-state-rust`.
 
 For balanced samples, quotas and nested allocations such as Qualtrics “Evenly Present Elements”, see the [balanced allocation and quota recipes](references/qsf-allocation-recipes.md).
+
+For multi-agent conversations or follow-up surveys with private prior answers, use the runnable examples in `edsl:edsl-orchestration` (`ep skills show edsl-orchestration --reference references/rounds.md`).

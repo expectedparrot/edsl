@@ -1286,6 +1286,8 @@ class Survey(Base):
                     f"{step.target!r}: expected a command name"
                 )
             previous = state_definitions.setdefault(step.state_id, step.definition)
+            # Steps usually share one definition object (authored once, or decoded
+            # once per survey load); only distinct objects need comparing.
             if (
                 previous is not step.definition
                 and previous.to_dict() != step.definition.to_dict()

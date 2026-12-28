@@ -17,3 +17,7 @@ ep orchestration check-item rehearsal/ --step decision --participant Eden --expe
 Use `--expect-status skipped` or `--expect-answers` to check the recorded outcome. Use `run` for scripted/LLM execution or replay, and `start`, `sync`, `status` for Humanize delivery. Resume with the same definition, instance ID, output directory and replay file.
 
 [CLI lifecycle](references/cli-lifecycle.md) · [Authoring and durable execution](references/authoring-and-execution.md) · [Worked examples](references/examples.md). Shared machine state uses `edsl:edsl-shared-state`. Project sign-offs use `edsl:edsl-workflow-gates`.
+
+## Multi-agent conversations and private follow-up surveys
+
+Use the [rounds example builder](scripts/rounds.py) for two offline rehearsals. The negotiation pauses after the first speaker. The panel survey returns each person’s prior answer alongside reviewed group feedback. [Replay and privacy checks](references/rounds.md) cover stable identifiers, private renders and resumption.

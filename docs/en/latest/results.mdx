@@ -168,6 +168,85 @@ The JSON response identifies the models assigned to `left_value` and `right_valu
 
 With exactly two stored model names, the CLI uses their lexical order. To specify the order or compare two of several models, add `--levels FIRST_MODEL SECOND_MODEL`. Use `--across scenario.condition` to compare two text conditions instead. Include subgroup fields among the keys if you want to group the matched results by them.
 
+## Grade saved answers
+
+Keep the answer key in a separate file. Each keyed question contributes to the possible points on every row. Blank, null and absent answers earn zero, including routed skips. Score different forms separately when their denominators differ.
+
+```python
+key = {
+    "capital": "Lima",
+    "spelling": ["colour", "color"],
+    "primes": {"checkbox": [2, 3, 5], "points": 3, "partial_credit": True},
+    "clarity": {"rubric": {"poor": 0, "fair": 1, "good": 2}},
+    "reviewer_points": {"out_of": 4},
+}
+report = results.score(key)
+print(report["mean_earned"], report["item_counts"])
+graded, report = results.with_scores(key, id_field="agent.name")
+graded.select("agent.name", "metadata.score", "metadata.score_fraction")
+```
+
+A list of alternatives accepts one exact answer. A checkbox rule compares sets in any order. With partial credit enabled, subtract extra selections from correct selections, floor at zero and multiply by points per required selection. A rubric maps recorded labels to points. Its highest value is the maximum. Use `out_of` for a numeric score already awarded.
+
+```bash
+ep results score responses.ep --key key.json --id-field agent.name -o items.csv
+ep results score responses.ep --key key.json -o graded.ep
+```
+
+The CSV includes each item’s status and points. The new Results file retains the original answers and adds `metadata.score`, `metadata.score_possible`, `metadata.score_fraction` and `metadata.score_items`. Regrade the source file to compare keys without repeating interviews.
+
+## Compare categorical labels
+
+```python
+report = predictions.classification("answer.code", "answer.label",
+                                    against=reviewed, on=["scenario.item_id"])
+print(report["reference_coverage"], report["accuracy"], report["per_class"])
+panel = ratings.agreement(rating="answer.label", rater="model.model",
+                          on=["scenario.item_id", "iteration.iteration"])
+print(panel["pairwise"], panel["fleiss_kappa"])
+```
+
+```bash
+ep results classification predictions.ep --prediction answer.label --against reviewed.ep --reference answer.code --on scenario.item_id
+ep results agreement ratings.ep --rating answer.label --rater model.model --on scenario.item_id --on iteration.iteration
+```
+
+Omit `against` and `on` to compare labels on the same row. For separate sources, matching keys must be unique and present. Reference coverage is the fraction of reference rows with a complete comparison. Accuracy, confusion counts and per-class precision, recall and F1 use those complete pairs. Undefined ratios are null and excluded from the corresponding macro and support-weighted averages. Supply `weight` on the predictions to also compute metrics using sample weights.
+
+For one column per rater use `ratings.agreement(["answer.a", "answer.b"])`. Cohen’s kappa uses available pairs. Fleiss’ kappa uses complete items. Both are undefined when chance agreement is one.
+
+## Calibrate survey weights
+
+Use one row per respondent. Each categorical margin needs positive target shares summing to one. Check the unbounded weights alongside weights capped at a multiple of their mean.
+
+```python
+targets = [
+    {"variable": "agent.region", "category": "North", "target_share": 0.4},
+    {"variable": "agent.region", "category": "South", "target_share": 0.6},
+]
+weighted, fit = results.rake(targets, id_field="agent.name", cap=4)
+print(fit["warnings"], fit["bounded"], fit["margins"])
+print(weighted.weight_summary("metadata.bounded_weight", column="answer.amount"))
+```
+
+```bash
+ep results rake responses.ep --targets targets.csv --holdout checks.csv --id-field agent.name --cap 4 -o weighted.ep
+ep results weights weighted.ep --weight metadata.bounded_weight --column answer.amount
+ep results rate weighted.ep --weight metadata.bounded_weight --column answer.approved --value Yes
+```
+
+Use `variable,category,target_share` headers in both CSV files. The optional holdout file checks additional variables after fitting. Both `metadata.unbounded_weight` and `metadata.bounded_weight` have mean one. When the cap prevents convergence, the report flags trimming and shows residual errors in percentage points. Compare Kish effective sample size with target fit. The numeric mean excludes missing outcomes and reports its own denominator.
+
+Python targets use the original category values. Numeric `1` and `1.0` match each other. Text `"1"` and boolean `True` each form a separate group. For saved Results, the CLI reads target and holdout CSV categories using the observed type of each variable. For a mixed variable, add a `category_type` column and specify `text`, `number` or `boolean` (true/false) on each of its rows. For example, these two targets allocate different shares to numeric and text answers.
+
+```csv
+variable,category,target_share,category_type
+answer.code,1,0.25,number
+answer.code,1,0.75,text
+```
+
+With CSV respondents, category matching is always textual, so `01` and `1` stay distinct.
+
 ## Human responses and saved work
 
 Human responses can be retrieved through [Humanize](/en/latest/humanize). Keep collection source and study identifiers when comparing human and simulated data. Save full Results objects as well as analysis tables when you need prompts, settings, and cache information later; see [Saving objects](/en/latest/guides/saving_objects).

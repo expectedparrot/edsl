@@ -11,7 +11,7 @@ import urllib.request
 import pytest
 from click.testing import CliRunner
 
-from edsl import QuestionCompute, QuestionFreeText, QuestionMatrix, QuestionMultipleChoice, QuestionNumerical, Survey
+from edsl import QuestionCompute, QuestionFreeText, QuestionMatrix, QuestionMultipleChoice, QuestionNumerical, Survey, SurveyMessage
 from edsl.humanize_local.session import MAX_PAYLOAD_CHARS, LocalHumanizeRun, LocalRunError
 from edsl.sharedstate import (
     Command,
@@ -546,6 +546,17 @@ def test_says_which_settings_the_page_cannot_show(tmp_path):
     assert page["not_shown"] == notes[:1]
     run.reload_schema({})
     assert "bipolar" not in run.page(page["response_uuid"])["not_shown"][0]
+
+
+def test_says_it_cannot_show_human_verification(tmp_path):
+    survey = Survey([
+        SurveyMessage(question_name="hello", question_text="Hello."),
+        SurveyMessage(question_name="verify", question_text="Please verify."),
+    ])
+    schema = {"questions": {"verify": {"human_verification": "turnstile"}}}
+    notes = LocalHumanizeRun(survey, schema, output_dir=tmp_path).not_shown()
+    assert len(notes) == 1
+    assert notes[0].startswith("verify: serve-local can't show the human verification check.")
 
 
 def test_cli_warns_about_settings_the_page_cannot_show(tmp_path, monkeypatch):

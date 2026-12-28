@@ -872,7 +872,7 @@ Ensure your humanize schema matches the parameters above for each question type 
 
 ### Check numerical slider answers
 
-Run `ep humanize schema validate --survey survey.ep --schema web.json` and read the JSON `warnings`. A slider can be configured correctly yet offer values outside the saved numerical question’s answer bounds. Each warning names the question and a selectable value to check. For example, a slider from 0 to 52 by fives offers 50, which a question capped at 45 rejects. A narrower slider can be intentional. The check uses fixed answer bounds and also runs during local schema creation.
+Run `ep humanize schema validate --survey survey.ep --schema web.json` and read the JSON `warnings`. A slider can be configured correctly yet offer values outside the saved numerical question’s answer bounds. Each warning names the question and a selectable value to check. For example, a slider from 0 to 52 by fives offers 50, which a question capped at 45 rejects. A narrower slider can be intentional. The check covers thermometers and gauges too. It uses fixed answer bounds and also runs during local schema creation.
 
 ### Select regions of an image
 
@@ -932,5 +932,9 @@ schema = {"questions": {"verify": {"human_verification": "turnstile"}}}
 survey.humanize(humanize_schema=schema)
 ```
 
-The Coopr deployment supplies its widget credentials. The token is used only
-for the page submission. A model interview produces no human-verification result.
+Coopr supplies the widget credentials and uses the token only for the page submission.
+Participants can't continue past the page until they pass the check. If it fails
+or expires, they can try again. The result isn't added to their answers.
+
+Only survey messages accept `human_verification`. AI agents can't complete a survey
+that uses it, and running the survey with a model skips the check.

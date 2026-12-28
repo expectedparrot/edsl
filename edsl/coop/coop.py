@@ -1508,6 +1508,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         created_before: Optional[str] = None,
         updated_since: Optional[str] = None,
         updated_before: Optional[str] = None,
+        include_chats: bool = False,
     ) -> "CoopRegularObjects":
         """
         Retrieve objects either owned by the user or shared with them.
@@ -1521,6 +1522,8 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         - starred_by_me filters by the authenticated user's stars. Count minimums are inclusive.
         - If community is False, then only objects owned by the user or shared with the user are returned.
         - If community is True, then only public objects not owned by the user are returned.
+        - With object_type "research_agent_session", include_chats adds your own Research Agent
+          chats. Those rows have is_chat set and open at their url. They can't be pulled.
         """
         from ..scenarios import Scenario
 
@@ -1568,6 +1571,8 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
             params["search_query"] = search_query
         if community:
             params["community"] = True
+        if include_chats:
+            params["include_chats"] = True
 
         response = self._send_server_request(
             uri="api/v0/object/list",
@@ -1601,9 +1606,12 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
                     "created_ts": o.get("created_ts"),
                 }
             )
+            if o.get("is_chat"):
+                object["url"] = f"{self.url}/research-agent/sessions/{o.get('uuid')}"
+                object["alias_url"] = None
             if community:
                 object["view_count"] = o.get("view_count")
-            for field in ("star_count", "download_count", "match_rank"):
+            for field in ("star_count", "download_count", "match_rank", "is_chat"):
                 if field in o:
                     object[field] = o[field]
             objects.append(object)
@@ -1613,13 +1621,17 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         page_size = content.get("page_size")
         total_count = content.get("total_count")
 
-        return CoopRegularObjects(
+        found = CoopRegularObjects(
             objects,
             current_page=current_page,
             total_pages=total_pages,
             page_size=page_size,
             total_count=total_count,
         )
+        if content.get("includes_chats"):
+            # A merged list has no total, only whether another page follows.
+            found.has_next = content.get("has_next")
+        return found
 
     def get_metadata(self, url_or_uuid: Union[str, UUID]) -> dict:
         """

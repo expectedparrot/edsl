@@ -145,7 +145,7 @@ def test_login_keeps_a_replaced_env_key_out_of_git(tmp_path, tracked):
     for name in ("codex", "curl", "uv"):
         _executable(binaries / name, "#!/bin/sh\nexit 0\n")
     environment = below / ".edsl-venv/bin"
-    _executable(environment / "python", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    _executable(environment / "python", f'#!/bin/sh\ncase "$*" in *playwright*) exit 0 ;; esac\nexec "{sys.executable}" "$@"\n')
     status = json.dumps({"status": "ok", "data": {
         "authenticated": False, "key_status": "rejected", "api_key_path": str(repo / ".env"),
     }}, indent=2)
@@ -255,3 +255,46 @@ def test_install_does_not_claim_an_unconfirmed_sign_in(tmp_path):
         "status": "ok", "data": {"authenticated": True, "username": None, "key_status": "unchecked"}})
     assert "Signed in as" not in result.stdout
     assert "could not be confirmed" in result.stdout
+
+
+@pytest.mark.parametrize("setup", [[], ["--setup", "full"]], ids=["default", "full"])
+def test_codex_installed_skills(tmp_path, setup):
+    """Exercise the real installer and skill CLI in a disposable home without network access."""
+    root = Path(__file__).resolve().parents[1]
+    binaries = tmp_path / ".local/share/edsl/harness-venv/bin"
+    binaries.mkdir(parents=True)
+    python = binaries / "python"
+    python.write_text('#!/bin/sh\ncase "$*" in *playwright*) exit 0 ;; esac\nexec "$TEST_PYTHON" "$@"\n')
+    python.chmod(0o755)
+    for name in ("codex", "curl", "uv"):
+        stub = binaries / name
+        stub.write_text("#!/bin/sh\nexit 0\n")
+        stub.chmod(0o755)
+    cli = binaries / "ep"
+    cli.write_text(
+        '#!/bin/sh\n'
+        'if [ "$1" = auth ]; then\n'
+        '    echo \'{"status":"ok","data":{"authenticated":true}}\'\n'
+        'else\n'
+        '    exec python -m edsl "$@"\n'
+        'fi\n'
+    )
+    cli.chmod(0o755)
+    result = subprocess.run(
+        ["/bin/bash", str(root / "harnesses/install.sh"), "codex", *setup],
+        cwd=tmp_path,
+        env={
+            "HOME": str(tmp_path),
+            "PATH": f"{binaries}:/usr/bin:/bin",
+            "PYTHONPATH": str(root),
+            "TEST_PYTHON": sys.executable,
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    installed = tmp_path / ".agents/skills"
+    bundled = {p.parent.name for p in (root / "edsl/skills").glob("*/SKILL.md")}
+    assert {p.parent.name for p in installed.glob("*/SKILL.md")} == (
+        bundled if setup else {"expectedparrot"}
+    )
