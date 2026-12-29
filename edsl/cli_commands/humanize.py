@@ -88,7 +88,7 @@ def _validate_humanize_schema(survey, schema: dict, survey_path: str, *, warning
         entries = schema.get("questions") if isinstance(schema, dict) else None
         for q in survey.questions:
             entry = entries.get(q.question_name) if isinstance(entries, dict) else None
-            interview_keys = {"interview_mode", "text_interview_config", "voice_interview_config"}
+            interview_keys = {"interview_mode", "interview_role", "text_interview_config", "voice_interview_config"}
             if q.question_type != "interview" and isinstance(entry, dict) and interview_keys.intersection(entry):
                 command = join(["ep", "surveys", "add-question", survey_path, "--replace",
                                 "--question-name", q.question_name, "--question-type", "interview",
@@ -218,10 +218,12 @@ def _check_expected_pages(layout, page_count, page_specs):
 
 
 def register(humanize: click.Group) -> None:
+    from .conversation import conversation
     from .humanize_contacts import check_contacts
     from .paper import PAGE_SIZE, collection_options, paper, set_print_defaults
 
     humanize.add_command(paper)
+    humanize.add_command(conversation)
 
     humanize.add_command(check_contacts)
 
@@ -410,8 +412,8 @@ def register(humanize: click.Group) -> None:
             output(
                 {
                     "object_type": type(filters).__name__,
-                    "filter_count": len(filters) if hasattr(filters, "__len__") else None,
-                    "filters": jsonable(filters.to_list() if hasattr(filters, "to_list") else filters),
+                    "filter_count": len(filters),
+                    "filters": [jsonable(f.to_dict(add_edsl_version=False)) for f in filters],
                 }
             )
         except SystemExit:
@@ -855,6 +857,199 @@ def register(humanize: click.Group) -> None:
             )
 
 
+    @humanize.command("serve-local")
+    @click.argument("survey_path", type=click.Path(exists=True))
+    @click.option("--schema", "schema_path", type=click.Path(exists=True, dir_okay=False), help="Humanize schema JSON, e.g. from 'ep humanize schema create'.")
+    @click.option("--javascript", "javascript_specs", multiple=True, help="QUESTION:HOOK=FILE, e.g. game:question.ready=game.js. Read again for each new respondent, so edits need no restart. Repeat for more questions.")
+    @click.option("--optional", "optional_questions", multiple=True, metavar="QUESTION", help="Let respondents skip this question. Repeat for more.")
+    @click.option("--output", "output_dir", type=click.Path(file_okay=False), default=None, help="Folder for state, responses.jsonl and events.jsonl. Default: <survey>-local next to the survey.")
+    @click.option("--fresh-state", is_flag=True, help="Delete this survey's local shared state before starting.")
+    @click.option("--port", type=click.IntRange(0, 65535), default=0, help="Local port. Default picks a free port.")
+    @click.option("--no-browser", is_flag=True, help="Print the URL without opening a browser.")
+    @click.option("--state", "state_specs", multiple=True, metavar="PATH[@REF]", help="SharedStateMap .ep package (optionally at a commit, tag or branch) or JSON. Replaces the definition for the survey's steps with the same state_id. Repeat for more.")
+    @click.option("--check", is_flag=True, help="Don't serve interactively: visit every page in headless Chromium, report hook errors, blocked code and ep.log problems, screenshot each page, and exit (non-zero status on problems).")
+    @click.option("--respondents", type=click.IntRange(1, 50), default=1, help="With --check: how many respondents, advancing in turns so they share state.")
+    @click.option("--answers", "answers_path", type=click.Path(exists=True, dir_okay=False), help="With --check or --compare-hosted: JSON {question: value} or {question: [value per respondent]}. Other questions get simulated answers.")
+    @click.option("--compare-hosted", "hosted_url", metavar="URL", help="Don't serve interactively: walk this survey's hosted preview link and the local page with the same answers, and report how each page differs (layout, ep.log events, console errors). Screenshots both. Non-zero status when they differ.")
+    @click.option("--export-results", is_flag=True, help="Don't serve: build results.ep from the output folder's completed responses and exit.")
+    def humanize_serve_local(survey_path, schema_path, javascript_specs, optional_questions, output_dir, fresh_state, port, no_browser, state_specs, check, respondents, answers_path, hosted_url, export_results):
+        """Run a human survey on this computer, with its scripts and shared state.
+
+        Opens the survey in a local browser page that uses Expected Parrot's
+        respondent renderer. question.ready hooks run with ep.log, shared-state
+        reads and writes go to local SQLite files that persist between runs,
+        and responses and events are written as JSON Lines in the same shape
+        'ep humanize events' downloads. A side panel shows events, payload size,
+        shared state and answers as you go. Nothing is sent to Expected Parrot.
+
+        Runway previews don't run scripts; use this to test them before deploying.
+
+        \b
+        Examples:
+          ep humanize serve-local survey.ep --schema humanize.json
+          ep humanize serve-local survey.ep --javascript game:question.ready=game.js --optional comments
+          ep humanize serve-local survey.ep --schema humanize.json --fresh-state --output runs/pilot
+          ep humanize serve-local survey.ep --output runs/pilot --export-results
+          ep humanize serve-local survey.ep --schema humanize.json --state board.ep@v2 --fresh-state
+          ep humanize serve-local survey.ep --schema humanize.json --check --respondents 3
+
+        On Ctrl-C, completed responses are saved as Results in results.ep in the
+        output folder, with agent.response_uuid and the local shared-state
+        history, so 'ep results' commands (state, event-summary, sql) work on them.
+        """
+        import time
+
+        from edsl.humanize_local.session import LocalHumanizeRun, LocalRunError
+
+        survey = _load_survey_object(survey_path, local=True)
+
+        def load_schema():
+            loaded = _read_json_or_gzip(schema_path) if schema_path else {}
+            if not isinstance(loaded, dict):
+                raise ValueError("--schema must contain a JSON object.")
+            for name in optional_questions:
+                loaded.setdefault("questions", {}).setdefault(name, {})["optional"] = True
+            return loaded
+
+        try:
+            schema = load_schema()
+        except ValueError as exc:
+            error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
+        script_files: dict[str, dict[str, str]] = {}
+        for spec in javascript_specs:
+            question, _, rest = spec.partition(":")
+            event, _, file_name = rest.partition("=")
+            if not (question and event and file_name):
+                error("USAGE_ERROR", f"--javascript {spec!r} isn't QUESTION:HOOK=FILE.",
+                      suggestion="For example: --javascript game:question.ready=game.js", exit_code=EXIT_USAGE)
+            if not Path(file_name).is_file():
+                error("FILE_NOT_FOUND", f"No script file {file_name}.", exit_code=EXIT_NOT_FOUND)
+            script_files.setdefault(question, {})[event] = file_name
+        state_maps = []
+        for spec in state_specs:
+            from edsl.sharedstate import SharedStateMap
+
+            path_text, ref = spec, None
+            if "@" in spec and spec.rsplit("@", 1)[0].endswith(".ep"):
+                path_text, ref = spec.rsplit("@", 1)
+            if not Path(path_text).exists():
+                error("FILE_NOT_FOUND", f"No state file {path_text}.", exit_code=EXIT_NOT_FOUND)
+            try:
+                if path_text.endswith(".ep"):
+                    state_maps.append(SharedStateMap.git.load(path_text, ref=ref or "HEAD", sync_coop=False))
+                else:
+                    state_maps.append(SharedStateMap.from_dict(_read_json_or_gzip(path_text)))
+            except Exception as exc:
+                error("VALIDATION_ERROR", f"Could not load a SharedStateMap from {spec}: {exc}",
+                      suggestion="Make one with 'ep state create --machine <machine.json> --state-id <id> --save <path>.ep'.",
+                      exit_code=EXIT_VALIDATION)
+        survey_file = Path(survey_path)
+        folder = Path(output_dir) if output_dir else survey_file.with_name(
+            Path(survey_file.name.removesuffix(".gz")).stem + "-local"
+        )
+        if check and hosted_url:
+            error("USAGE_ERROR", "Choose --check or --compare-hosted, not both.", exit_code=EXIT_USAGE)
+        if (check or hosted_url) and not output_dir:
+            # Checks get their own fresh state, apart from interactive runs.
+            folder, fresh_state = folder / ("check" if check else "compare"), True
+        try:
+            run = LocalHumanizeRun(survey, schema, output_dir=folder, fresh_state=fresh_state,
+                                   script_files=script_files, state_maps=state_maps)
+        except (LocalRunError, ValueError) as exc:
+            error("VALIDATION_ERROR", str(exc), exit_code=EXIT_VALIDATION)
+        # However this command ends, let another run use the folder.
+        click.get_current_context().call_on_close(run.close)
+        if hosted_url:
+            from edsl.humanize_local.check import CheckUnavailable
+            from edsl.humanize_local.compare import compare
+            from edsl.humanize_local.server import serve
+
+            answers = _read_json_or_gzip(answers_path) if answers_path else {}
+            if not isinstance(answers, dict):
+                error("VALIDATION_ERROR", "--answers must contain a JSON object.", exit_code=EXIT_VALIDATION)
+            try:
+                server = serve(run, port=port, open_browser=False)
+            except Exception as exc:
+                error("RENDERER_UNAVAILABLE", f"Could not start the local survey: {exc}", exit_code=EXIT_ERROR)
+            try:
+                report = compare(run.survey, server.url, hosted_url, answers=answers,
+                                 screenshots=folder / "screenshots",
+                                 reads_state=set(run.survey._state_reads), run=run)
+            except CheckUnavailable as exc:
+                error("CHECK_UNAVAILABLE", str(exc), exit_code=EXIT_ERROR)
+            finally:
+                server.shutdown()
+            report["output_dir"] = str(folder)
+            (folder / "compare.json").write_text(json.dumps(report, indent=2))
+            output(report, warnings=run.not_shown() + report.pop("notes"))
+            if not report["same"]:
+                sys.exit(EXIT_VALIDATION)
+            return
+        if check:
+            from edsl.humanize_local.check import CheckUnavailable, run_check
+            from edsl.humanize_local.server import serve
+
+            answers = _read_json_or_gzip(answers_path) if answers_path else {}
+            if not isinstance(answers, dict):
+                error("VALIDATION_ERROR", "--answers must contain a JSON object.", exit_code=EXIT_VALIDATION)
+            try:
+                server = serve(run, port=port, open_browser=False)
+            except Exception as exc:
+                error("RENDERER_UNAVAILABLE", f"Could not start the local survey: {exc}", exit_code=EXIT_ERROR)
+            try:
+                report = run_check(run, server.url, respondents=respondents, answers=answers,
+                                   screenshots=folder / "screenshots")
+            except CheckUnavailable as exc:
+                error("CHECK_UNAVAILABLE", str(exc), exit_code=EXIT_ERROR)
+            finally:
+                server.shutdown()
+            report["output_dir"] = str(folder)
+            output(report, warnings=report.pop("warnings"))
+            if not report["ok"]:
+                sys.exit(EXIT_VALIDATION)
+            return
+        if export_results:
+            try:
+                output({"results": run.save_results()})
+            except LocalRunError as exc:
+                error("NO_RESPONSES", str(exc),
+                      suggestion="Complete a response with 'ep humanize serve-local' first.", exit_code=EXIT_NOT_FOUND)
+            return
+        try:
+            from edsl.humanize_local.server import Watcher, serve
+
+            watcher = Watcher(
+                run, survey=survey_path, schema=schema_path, load_schema=load_schema,
+                scripts=[f for events in script_files.values() for f in events.values()],
+            )
+            server = serve(run, port=port, open_browser=not no_browser, watcher=watcher)
+        except Exception as exc:
+            error("RENDERER_UNAVAILABLE", f"Could not start the local survey: {exc}",
+                  suggestion="The first run downloads Expected Parrot's respondent renderer; connect once, then it's cached.",
+                  exit_code=EXIT_ERROR)
+        output({"url": server.url, **run.describe(),
+                "stop": "Press Ctrl-C to stop; completed responses are then saved to results.ep."},
+               warnings=run.not_shown())
+        sys.stdout.flush()  # the command keeps running; callers read the URL now
+        import signal
+
+        def _stop(signum, frame):
+            raise KeyboardInterrupt
+
+        signal.signal(signal.SIGTERM, _stop)  # stop the same way as Ctrl-C
+        # A script's background job starts with Ctrl-C ignored.
+        signal.signal(signal.SIGINT, _stop)
+        try:
+            while True:
+                time.sleep(3600)
+        except KeyboardInterrupt:
+            server.shutdown()
+            try:
+                saved = run.save_results()
+                click.echo(json.dumps({"status": "ok", "data": {"stopped": True, "results": saved}}, indent=2))
+            except LocalRunError:
+                click.echo(json.dumps({"status": "ok", "data": {"stopped": True, "results": None}}, indent=2))
+
     @humanize.command("preview")
     @click.option("--survey", "survey_path", required=True, type=click.Path(exists=True), help="Survey .ep, JSON, or package directory.")
     @click.option("--schema", "schema_path", default=None, type=click.Path(exists=True), help="Humanize schema JSON.")
@@ -911,11 +1106,12 @@ def register(humanize: click.Group) -> None:
     @click.option("--presentation", type=click.Choice(["question", "group"]), help="Display one question or one question group per page.")
     @click.option("--optional", "optional_questions", multiple=True, help="Question to mark optional. Repeat or use 'all'.")
     @click.option("--required", "required_questions", multiple=True, help="Question to mark required. Repeat or use 'all'.")
-    @click.option("--format", "format_specs", multiple=True, help="QUESTION=radio|dropdown|input. Repeat for multiple questions.")
-    @click.option("--slider", "slider_specs", multiple=True, help="QUESTION:MIN:MAX:STEP numerical slider config.")
+    @click.option("--format", "format_specs", multiple=True, help="QUESTION=radio|dropdown|stars|input|thermometer|gauge. Repeat for multiple questions.")
+    @click.option("--slider", "slider_specs", multiple=True, help="QUESTION:MIN:MAX:STEP numerical slider config. With --format thermometer or gauge, sets that format's bounds.")
     @click.option("--comment", "comment_specs", multiple=True, help="QUESTION=LABEL comment field. Repeat for multiple questions.")
     @click.option("--select-exact-answer", "exact_answer_specs", multiple=True, help="QUESTION=ANSWER multiple-choice attention check.")
     @click.option("--interview-mode", "interview_mode_specs", multiple=True, help="QUESTION=text|voice|both.")
+    @click.option("--interview-role", "interview_role_specs", multiple=True, help="QUESTION=interviewer|interviewee. The AI asks or answers questions.")
     @click.option("--text-language", "text_language_specs", multiple=True, help="QUESTION=LANGUAGE for typed interviews. Use with --voice-language for both modes.")
     @click.option("--voice-language", "voice_language_specs", multiple=True, help="QUESTION=LANGUAGE for voice interviews.")
     @click.option("--interviewer-name", "interviewer_name_specs", multiple=True, help="QUESTION=NAME for text interviews.")
@@ -976,6 +1172,7 @@ def register(humanize: click.Group) -> None:
         comment_specs,
         exact_answer_specs,
         interview_mode_specs,
+        interview_role_specs,
         voice_language_specs,
         text_language_specs,
         interviewer_name_specs,
@@ -1035,6 +1232,7 @@ def register(humanize: click.Group) -> None:
                 comment_specs=comment_specs,
                 exact_answer_specs=exact_answer_specs,
                 interview_mode_specs=interview_mode_specs,
+                interview_role_specs=interview_role_specs,
                 voice_language_specs=voice_language_specs,
                 text_language_specs=text_language_specs,
                 interviewer_name_specs=interviewer_name_specs,
@@ -1187,7 +1385,6 @@ def register(humanize: click.Group) -> None:
             error(
                 "DEPENDENCY_ERROR",
                 str(e),
-                suggestion='Install QR support with pip install "edsl[full]" or pip install "qrcode[pil]".',
                 exit_code=EXIT_ERROR,
             )
         except SystemExit:
@@ -1362,7 +1559,6 @@ def register(humanize: click.Group) -> None:
             error(
                 "DEPENDENCY_ERROR",
                 str(e),
-                suggestion='Install QR support with pip install "edsl[full]" or pip install "qrcode[pil]".',
                 exit_code=EXIT_ERROR,
             )
         except SystemExit:
@@ -2184,7 +2380,10 @@ def register(humanize: click.Group) -> None:
 
     @humanize.command("email-access")
     def humanize_email_access():
-        """Check whether your account may send email from human surveys."""
+        """Check whether your account may email respondents from human surveys.
+
+        Callbacks that only email you, the survey's owner, don't need approval.
+        """
         try:
             from edsl.coop import Coop
             from edsl.coop.coop import noninteractive_requests
@@ -2195,8 +2394,9 @@ def register(humanize: click.Group) -> None:
             data = {"email_allowed": allowed}
             if not allowed:
                 data["next_step"] = (
-                    "Survey email is available on approved accounts only. "
-                    "Email info@expectedparrot.com to request access."
+                    "Emailing respondents is available on approved accounts only. "
+                    "Email info@expectedparrot.com to request access. "
+                    "Callbacks that only email you don't need approval."
                 )
             output(data)
         except SystemExit:
@@ -2256,11 +2456,12 @@ def register(humanize: click.Group) -> None:
     @click.option("--validate/--no-validate", "validate_schema", default=True, help="Validate locally when --survey is provided.")
     @click.option("--optional", "optional_questions", multiple=True, help="Question to mark optional. Repeat or use 'all'.")
     @click.option("--required", "required_questions", multiple=True, help="Question to mark required. Repeat or use 'all'.")
-    @click.option("--format", "format_specs", multiple=True, help="QUESTION=radio|dropdown|input. Repeat for multiple questions.")
-    @click.option("--slider", "slider_specs", multiple=True, help="QUESTION:MIN:MAX:STEP numerical slider config.")
+    @click.option("--format", "format_specs", multiple=True, help="QUESTION=radio|dropdown|stars|input|thermometer|gauge. Repeat for multiple questions.")
+    @click.option("--slider", "slider_specs", multiple=True, help="QUESTION:MIN:MAX:STEP numerical slider config. With --format thermometer or gauge, sets that format's bounds.")
     @click.option("--comment", "comment_specs", multiple=True, help="QUESTION=LABEL comment field. Repeat for multiple questions.")
     @click.option("--select-exact-answer", "exact_answer_specs", multiple=True, help="QUESTION=ANSWER multiple-choice attention check.")
     @click.option("--interview-mode", "interview_mode_specs", multiple=True, help="QUESTION=text|voice|both.")
+    @click.option("--interview-role", "interview_role_specs", multiple=True, help="QUESTION=interviewer|interviewee. The AI asks or answers questions.")
     @click.option("--text-language", "text_language_specs", multiple=True, help="QUESTION=LANGUAGE for typed interviews. Use with --voice-language for both modes.")
     @click.option("--voice-language", "voice_language_specs", multiple=True, help="QUESTION=LANGUAGE for voice interviews.")
     @click.option("--interviewer-name", "interviewer_name_specs", multiple=True, help="QUESTION=NAME for text interviews.")
@@ -2293,6 +2494,7 @@ def register(humanize: click.Group) -> None:
         comment_specs,
         exact_answer_specs,
         interview_mode_specs,
+        interview_role_specs,
         voice_language_specs,
         text_language_specs,
         interviewer_name_specs,
@@ -2332,6 +2534,7 @@ def register(humanize: click.Group) -> None:
             comment_specs,
             exact_answer_specs,
             interview_mode_specs,
+            interview_role_specs,
             voice_language_specs,
             text_language_specs,
             interviewer_name_specs,
@@ -2386,6 +2589,7 @@ def register(humanize: click.Group) -> None:
                 comment_specs=comment_specs,
                 exact_answer_specs=exact_answer_specs,
                 interview_mode_specs=interview_mode_specs,
+                interview_role_specs=interview_role_specs,
                 voice_language_specs=voice_language_specs,
                 text_language_specs=text_language_specs,
                 interviewer_name_specs=interviewer_name_specs,
@@ -2406,6 +2610,11 @@ def register(humanize: click.Group) -> None:
                 back_button=back_button,
                 no_back_past_questions=no_back_past_questions,
             )
+            # The server merges this into the stored settings, so a stored
+            # request_response has to be turned off, not left out.
+            for entry in (schema.get("questions") or {}).values():
+                if isinstance(entry, dict) and entry.get("optional") is False:
+                    entry.setdefault("request_response", False)
             if survey is not None and validate_schema:
                 _validate_humanize_schema(survey, _schema_for_local_validation(schema), survey_path)
 
@@ -3198,7 +3407,8 @@ def register(humanize: click.Group) -> None:
     @click.option("--json-value", is_flag=True, help="Parse the match value as a JSON scalar (e.g. 1 or false).")
     @click.option("--routes", "routes_path", default=None, type=click.Path(exists=True), help="Routes JSON list.")
     @click.option("--max_fires", default=None, type=int, help="Maximum callback fires.")
-    @click.option("--owner-email-template", default=None, type=click.Choice(["owner_response_received", "owner_transcript", "owner_answer_matched"]), help="Create an owner email route with this built-in template.")
+    @click.option("--owner-email-template", default=None, type=click.Choice(["owner_response_received", "owner_transcript", "owner_response_summary", "owner_answer_matched"]), help="Create an owner email route with this built-in template. owner_response_summary needs --summary.")
+    @click.option("--summary", is_flag=True, help="Add an AI summary of the response to the owner email. Uses credits. Only for callbacks that fire on submission.")
     @click.option("--respondent-email-template", default=None, type=click.Choice(["respondent_invitation", "respondent_transcript"]), help="Create a respondent email route with this built-in template.")
     @click.option("--template_file", default=None, type=click.Path(exists=True), help="Inline HTML template file for a respondent email route.")
     @click.option("--respondent_filter", "respondent_filter_path", default=None, type=click.Path(exists=True), help="Respondent filter JSON for respondent email route.")
@@ -3211,6 +3421,7 @@ def register(humanize: click.Group) -> None:
         routes_path,
         max_fires,
         owner_email_template,
+        summary,
         respondent_email_template,
         template_file,
         respondent_filter_path,
@@ -3255,6 +3466,7 @@ def register(humanize: click.Group) -> None:
                 template_file,
                 respondent_filter_path,
                 subject,
+                summary=summary,
             )
             if callback_url:
                 routes = list(routes or [])
@@ -3345,7 +3557,8 @@ def register(humanize: click.Group) -> None:
     @click.argument("callback_uuid")
     @click.option("--callback-url", "--webhook-url", help="Add a webhook destination for this callback.")
     @click.option("--route", "route_path", default=None, type=click.Path(exists=True), help="Route JSON object.")
-    @click.option("--owner-email-template", default=None, type=click.Choice(["owner_response_received", "owner_transcript", "owner_answer_matched"]), help="Create an owner email route with this built-in template.")
+    @click.option("--owner-email-template", default=None, type=click.Choice(["owner_response_received", "owner_transcript", "owner_response_summary", "owner_answer_matched"]), help="Create an owner email route with this built-in template. owner_response_summary needs --summary.")
+    @click.option("--summary", is_flag=True, help="Add an AI summary of the response to the owner email. Uses credits. Only for callbacks that fire on submission.")
     @click.option("--respondent-email-template", default=None, type=click.Choice(["respondent_invitation", "respondent_transcript"]), help="Create a respondent email route with this built-in template.")
     @click.option("--template_file", default=None, type=click.Path(exists=True), help="Inline HTML template file for a respondent email route.")
     @click.option("--respondent_filter", "respondent_filter_path", default=None, type=click.Path(exists=True), help="Respondent filter JSON for respondent email route.")
@@ -3356,6 +3569,7 @@ def register(humanize: click.Group) -> None:
         callback_url,
         route_path,
         owner_email_template,
+        summary,
         respondent_email_template,
         template_file,
         respondent_filter_path,
@@ -3366,12 +3580,13 @@ def register(humanize: click.Group) -> None:
             from edsl.coop import Coop
 
             if callback_url is not None:
-                if any((route_path, owner_email_template, respondent_email_template, template_file, respondent_filter_path, subject)):
+                if any((route_path, owner_email_template, respondent_email_template, template_file, respondent_filter_path, subject, summary)):
                     _humanize_usage_error("Add one destination at a time with route-add.")
                 route = {"channel": "webhook", "subtype": "endpoint", "url": callback_url}
             else:
                 route = _build_route_input(route_path, owner_email_template, respondent_email_template,
-                                           template_file, respondent_filter_path, subject)
+                                           template_file, respondent_filter_path, subject,
+                                           summary=summary)
 
             output(jsonable(Coop().add_human_survey_callback_route(human_survey_uuid, callback_uuid, route)))
         except SystemExit:
@@ -3600,6 +3815,7 @@ def register(humanize: click.Group) -> None:
         comment_specs,
         exact_answer_specs,
         interview_mode_specs,
+        interview_role_specs,
         voice_language_specs,
         text_language_specs,
         interviewer_name_specs,
@@ -3632,6 +3848,7 @@ def register(humanize: click.Group) -> None:
             comment_specs,
             exact_answer_specs,
             interview_mode_specs,
+            interview_role_specs,
             voice_language_specs,
             text_language_specs,
             interviewer_name_specs,
@@ -3658,16 +3875,32 @@ def register(humanize: click.Group) -> None:
         for question_name in _expand_question_names(optional_questions, survey):
             _question_entry(questions, question_name)["optional"] = True
         for question_name in _expand_question_names(required_questions, survey):
-            _question_entry(questions, question_name)["optional"] = False
+            entry = _question_entry(questions, question_name)
+            entry["optional"] = False
+            # Only valid on an optional question
+            entry.pop("request_response", None)
 
+        rating_formats: dict[str, str] = {}
         for question_name, format_type in _parse_key_value_specs(format_specs, "--format"):
-            if format_type not in {"radio", "dropdown", "input"}:
-                _humanize_usage_error("--format values must be radio, dropdown, or input.")
-            _question_entry(questions, question_name)["format"] = {"type": format_type}
+            rating_formats.pop(question_name, None)
+            if format_type not in {"radio", "dropdown", "stars", "input", "thermometer", "gauge"}:
+                _humanize_usage_error(
+                    "--format values must be radio, dropdown, stars, input, thermometer, or gauge."
+                )
+            entry = _question_entry(questions, question_name)
+            new_format = {"type": format_type}
+            if format_type in {"thermometer", "gauge"}:
+                # These share the slider's bounds, so changing the look keeps them.
+                previous = entry.get("format") or {}
+                new_format.update(
+                    {key: previous[key] for key in ("min", "max", "step") if key in previous}
+                )
+                rating_formats[question_name] = format_type
+            entry["format"] = new_format
 
         for question_name, min_value, max_value, step in _parse_slider_specs(slider_specs):
             _question_entry(questions, question_name)["format"] = {
-                "type": "slider",
+                "type": rating_formats.get(question_name, "slider"),
                 "min": min_value,
                 "max": max_value,
                 "step": step,
@@ -3685,6 +3918,11 @@ def register(humanize: click.Group) -> None:
             if mode not in {"text", "voice", "both"}:
                 _humanize_usage_error("--interview-mode values must be text, voice, or both.")
             _question_entry(questions, question_name)["interview_mode"] = mode
+
+        for question_name, role in _parse_key_value_specs(interview_role_specs, "--interview-role"):
+            if role not in ("interviewer", "interviewee"):
+                _humanize_usage_error("--interview-role values must be interviewer or interviewee.")
+            _question_entry(questions, question_name)["interview_role"] = role
 
         for question_name, language in _parse_key_value_specs(voice_language_specs, "--voice-language"):
             entry = _question_entry(questions, question_name)
@@ -3944,6 +4182,7 @@ def register(humanize: click.Group) -> None:
         template_file: Optional[str],
         respondent_filter_path: Optional[str],
         subject: Optional[str],
+        summary: bool = False,
     ):
         return build_routes_input_helper(
             routes_path,
@@ -3954,6 +4193,7 @@ def register(humanize: click.Group) -> None:
             subject,
             read_json=_read_json_or_gzip,
             usage_error=_humanize_usage_error,
+            summary=summary,
         )
 
 
@@ -3965,6 +4205,7 @@ def register(humanize: click.Group) -> None:
         respondent_filter_path: Optional[str],
         subject: Optional[str],
         required: bool = True,
+        summary: bool = False,
     ):
         return build_route_input_helper(
             route_path,
@@ -3976,6 +4217,7 @@ def register(humanize: click.Group) -> None:
             read_json=_read_json_or_gzip,
             usage_error=_humanize_usage_error,
             required=required,
+            summary=summary,
         )
 
 
@@ -4222,14 +4464,19 @@ def register(humanize: click.Group) -> None:
         fragment the server merges into the stored logo. Validating it here
         would reject it for the source and alt that the stored logo already
         supplies, so it is left out of the copy.
+
+        Likewise, request_response without optional relies on the stored question
+        being optional. The copy assumes it is; the server checks the merged result.
         """
-        branding = (schema.get("survey") or {}).get("branding") or {}
+        partial = json.loads(json.dumps(schema))
+        branding = (partial.get("survey") or {}).get("branding") or {}
         logo = branding.get("logo") or {}
         if logo and "source" not in logo:
-            partial = json.loads(json.dumps(schema))
             partial["survey"].pop("branding", None)
-            return partial
-        return schema
+        for entry in (partial.get("questions") or {}).values():
+            if isinstance(entry, dict) and entry.get("request_response"):
+                entry.setdefault("optional", True)
+        return partial
 
 
     def _save_edsl_object(obj, output_path: str) -> dict:

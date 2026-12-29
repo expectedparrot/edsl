@@ -26,14 +26,19 @@ ep jobs --help
 ep results --help
 ep schema list
 ep state --help
+ep causal --help
 ep orchestration --help
 ep skills list
 ```
 
 Use the installed CLI's help to check flags before constructing a command. If a documented command is missing, run `ep info` in the same shell or harness. Check `data.installation.entry_point`, `python_executable`, `python_prefix`, and `package_directory` to see which installation handled the request. With `python -m edsl`, the entry point is the module file. `source_revision` reports the checkout's HEAD or a recorded Git installation commit when available, and is null for a wheel without revision metadata. The commit identifies the base revision and does not describe uncommitted edits. Configuration diagnostics redact credentials. See [Installation](/en/latest/installation) for environment setup.
 
-For shared-state machines, `ep state validate`, `ep state inspect`, and
-`ep state simulate` work with serialized Machine JSON. After a run, use
+For [causal experiments](/en/latest/shared-state/simulation-plans#build-a-causal-study-with-the-cli), use `ep causal` to add treatments, decisions and signed paths, preview each role’s information and generate a simulation plan. Run it with `ep state run-plan` and fit the saved results with `ep causal fit`. For [measurements from an existing simulation](/en/latest/shared-state/simulation-plans#test-one-hypothesis-under-different-market-rules), declare `ep causal outcome` columns and apply the treatment grid with `ep causal bind`.
+
+Use `ep state plan --measure served count completed` to count a recorded collection. For saved runs use `ep state measure runs.json --add served count completed -o measured.json`. [Compare paired experiments](/en/latest/shared-state/simulation-plans#compare-paired-experiments) with `ep causal compare`. Supply `--runs LABEL FILE` for each mechanism, `--treatment` for the axis to change and `--baseline` for the reference level. Use `--patterns` to count changes that occurred together. Save as HTML for interactive inspection or JSON for analysis.
+
+For shared-state machines, `ep state validate`, `ep state inspect`,
+`ep state simulate`, and `ep state check` work with serialized Machine JSON. After a run, use
 `ep results state --file results.ep` to inspect persisted state bindings and
 snapshots. See [Testing and serialization](/en/latest/shared-state/testing-and-serialization#using-the-ep-cli)
 for the input format and examples.
@@ -45,8 +50,10 @@ references, `ep skills search <query>` to find guidance, and `ep skills show
 `ep skills install --target <path>` to copy the bundles into a harness's skill
 directory. Repeat `--skill <name>` to install selected bundles only; without
 it, all bundled skills are installed. For a single routing skill that loads
-other guidance on demand, install `edsl-harness`. The bundled `edsl-shared-state`
-and `edsl-orchestration` skills describe the two features below. See
+other guidance on demand, install `expectedparrot`. Use `edsl-shared-state` for state
+shared across survey respondents and `edsl-orchestration` for respondent
+workflows. For [standalone process simulations](/en/latest/shared-state/simulation-plans#declarative-processes),
+start with `ep skills show edsl-simulations --reference SKILL.md`. See
 [EDSL skills for coding agents](/en/latest/agent_skills) for harness setup and
 package discovery.
 
@@ -61,6 +68,22 @@ For broad discovery, run `ep search "<research decision>"` and follow a result�
 `next_command`. Use `ep search-sources` to see the active collections and playbooks.
 See [search across EDSL resources](/en/latest/agent_skills#search-across-edsl-resources) for
 configuration examples and object-only search.
+
+### Search Coop objects by stars and downloads
+
+```bash
+ep search --starred-by-me --type survey
+ep search --community --type survey --min-stars 5
+ep search --community --type agent_list --sort-by downloads --page 1 --page_size 10
+ep search --ownership mine --visibility private --min-downloads 10
+```
+
+`--starred-by-me` matches your own stars. `--min-stars` and `--min-downloads`
+use inclusive counts across users. Coop applies these filters before pagination.
+Use `--sort-by stars` or `--sort-by downloads` for the highest counts first,
+or add `--sort-ascending` for the lowest first. Search your library and the
+public catalog with separate commands. These options require a Coop server
+with activity search support and apply to catalog objects.
 
 ## Check a signed-off study folder
 
@@ -1013,6 +1036,77 @@ Use `ep inspect survey.ep --markdown` for the same quick, paged look you would g
 any study object. Use `ep surveys show survey.ep --markdown` to read or export the
 whole questionnaire, or to include question names, types, or all dropdown choices.
 
+## Take a survey locally
+
+Use `ep surveys take` when you or a coding agent will supply the answers. You can read the next question, look up evidence, and resume the interview in another shell. The command makes no model calls. The `--respondent` flag records who answered.
+
+Suppose you are reviewing a study whose methods section says “We interviewed 48 commuters at two train stations.” In an empty directory, make a two-question form and start a draft.
+
+```bash
+ep surveys create --question-type multiple_choice --question-name method \
+  --question-text "How did the researchers collect the data?" \
+  --option Interviews --option Observation -o survey.ep
+ep surveys add-question survey.ep --question-type numerical --question-name sample_size \
+  --question-text "How many people participated?"
+ep surveys take survey.ep --draft work.json --respondent coding-agent
+```
+
+Read `data.next`. It includes the question name, rendered wording, instructions and the expected answer format. Submit the raw value under the question name. For this question the value is a choice label.
+
+```bash
+echo '{"method":"Interviews"}' | ep surveys take survey.ep --draft work.json --answers -
+```
+
+The reply lists `method` in `data.validated` and asks for `sample_size`. To pick up where you left off, run the command with the same draft and no answers. After checking the methods section, supply the count as a number.
+
+```bash
+ep surveys take survey.ep --draft work.json
+echo '{"sample_size":48}' | ep surveys take survey.ep --draft work.json --answers -
+```
+
+If a value fails validation, the command exits with code 5 and leaves the draft unchanged. Read `error.details[0].errors` for the reason and `error.details[0].expected` for the question and its constraints. Correct the value and resubmit the update.
+
+When `data.next` is `null`, export the draft and check the saved answers.
+
+```bash
+ep surveys take survey.ep --draft work.json -o response.ep
+ep results select response.ep --column agent.respondent_kind --column answer.method --column answer.sample_size
+```
+
+The single row records `coding-agent`, `Interviews` and `48`. Keep the draft private because it contains the responses.
+
+### Take several interviews in order
+
+For example, record one count per station. Create a ScenarioList with two stations and use the station name in the question.
+
+```bash
+printf 'station\nNorth\nSouth\n' > stations.csv
+ep scenarios create --from-csv stations.csv -o stations.ep
+ep surveys create --question-type numerical --question-name count \
+  --question-text 'How many people participated at {{ scenario.station }}?' -o counts.ep
+ep surveys take counts.ep --scenarios stations.ep --draft counts.json --respondent coding-agent
+```
+
+Suppose the appendix reports 20 people at North and 28 at South. The first reply completes interview 0 and immediately displays interview 1. Check `data.next.question_text` again even if the question name stays the same.
+
+```bash
+echo '{"count":20}' | ep surveys take counts.ep --scenarios stations.ep --draft counts.json --answers -
+echo '{"count":28}' | ep surveys take counts.ep --scenarios stations.ep --draft counts.json --answers -
+ep surveys take counts.ep --scenarios stations.ep --draft counts.json -o counts-results.ep
+ep results select counts-results.ep --column scenario.station --column answer.count
+```
+
+The Results file has two rows in assignment order. Adding `--agents people.ep` would give every agent both stations. For a saved Jobs file, `ep jobs take` follows its existing assignments. By default the draft covers all interviews. To take only the second, keep `--interview-index 1` on each call and use a separate draft.
+
+```bash
+ep jobs build --survey counts.ep --scenarios stations.ep -o jobs.ep
+ep jobs take jobs.ep --interview-index 1 --draft south.json --respondent coding-agent
+echo '{"count":28}' | ep jobs take jobs.ep --interview-index 1 --draft south.json --answers -
+ep jobs take jobs.ep --interview-index 1 --draft south.json -o south.ep
+```
+
+Use fixed question order and options. Direct interviews support deterministic branching and substitutions from agent and scenario fields. Randomized questions, sampled options and templates that use earlier answers are unsupported.
+
 ## Rehearse a saved job with scripted responses
 
 A rehearsal exercises routing, option order, answer decoding and validation using a local test model. Give each question that will be asked a scripted reply. For example, if `station` is a coded multiple-choice question and `reason` is free text, save this as `replies.json`.
@@ -1601,10 +1695,11 @@ GROUP BY choice.value
 ORDER BY ballots DESC
 ```
 
-A matrix answer stores ratings by row label. Suppose respondents selected
+A matrix answer stores ratings by the values in `question_items`, even when
+`item_labels` shows different wording. Suppose respondents selected
 events to attend and then rated some of them. To export every selected event,
 including those without a rating, start with that respondent's selections.
-Match the ratings by event label. This works when an event name contains a comma,
+Match the ratings by event name. This works when an event name contains a comma,
 when respondents rate events in a different order, and when the whole grid is blank.
 
 ```sql

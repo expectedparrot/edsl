@@ -15,6 +15,7 @@ For printed responses, use `ep skills show edsl-human-survey-paper --reference r
 - [Exclusive options (checkbox)](#exclusive-options-checkbox)
 - [Distribution questions](#distribution-questions)
 - [Submitting indicator](#submitting-indicator)
+- [Human verification](#human-verification)
 - [Full schema support matrix](#full-schema-support-matrix)
 - [Reading a deployed schema](#reading-a-deployed-schema)
 - [Checkbox Select all](#checkbox-select-all)
@@ -92,6 +93,16 @@ schema = {
 info = survey.humanize(human_survey_name="Study", humanize_schema=schema)
 ```
 
+To ask respondents before they leave an optional question unanswered, also set
+`request_response: True`. They can go back to it or continue without answering:
+
+```python
+"feedback": {"optional": True, "request_response": True},
+```
+
+It requires `optional: True` and has no effect for `interview` and `rank`. A partly
+completed answer, such as a matrix with rows left blank, counts as unanswered.
+
 ### Format options by question type
 
 Some question types support a `format` field to change the UI widget:
@@ -100,9 +111,9 @@ Some question types support a `format` field to change the UI widget:
 |---|---|---|
 | `multiple_choice` | `"radio"`, `"dropdown"` | `"radio"` |
 | `likert_five` | `"radio"`, `"dropdown"` | `"radio"` |
-| `linear_scale` | `"radio"`, `"dropdown"` | `"radio"` |
+| `linear_scale` | `"radio"`, `"dropdown"`, `"stars"` | `"radio"` |
 | `yes_no` | `"radio"`, `"dropdown"` | `"radio"` |
-| `numerical` | `"input"`, `"slider"` | `"input"` |
+| `numerical` | `"input"`, `"slider"`, `"thermometer"`, `"gauge"` | `"input"` |
 | `numerical_range` | `"input"` | `"input"` |
 
 ```python
@@ -118,10 +129,15 @@ schema = {
 }
 ```
 
-Slider format (numerical only) supports `min`, `max`, and `step` (all floats, validated: min < max, step > 0).
+Slider, thermometer and gauge formats (numerical only) support `min`, `max`, and `step` (all floats, validated: min < max, step > 0).
 
-For a matrix, `format` controls whether respondents see the full grid or one
-row at a time:
+Use `{"type": "stars"}` for a star rating on a `linear_scale`. Its options must
+count up from 0 or 1 to at most 10, such as `[1, 2, 3, 4, 5]`, and be written out
+in the question rather than piped. `option_labels` appear under their stars. The
+question can't be in `randomize_scale_direction()`.
+
+For a matrix, `format` controls whether respondents see the full grid, one row
+at a time, cards to sort, or scales between two opposites:
 
 ```python
 schema = {
@@ -137,9 +153,21 @@ Use `{"type": "table"}` for the whole grid (default). Use carousel for long
 column labels or phone-heavy samples. `advance_on_select` defaults to `True`;
 set it to `False` when respondents are likely to review and revise answers.
 
+Use `{"type": "drag_and_drop"}` for sorting tasks: each row is a card that
+respondents move into a box for its column. Add `"one_by_one": True` for long
+lists, to show only the next card to place. Answers have the same form as the
+table's. It shows `item_labels` and `column_labels`, but a matrix with
+`cell_labels` is refused.
+
+Use `{"type": "bipolar"}` when each row runs between its own two opposites, such
+as slow to fast. Give the ends as `cell_labels` for the first and last column:
+`{"speed": {"1": "Slow", "5": "Fast"}}`. Every row needs both ends and no text in
+between, and the question can't be in `questions_to_randomize`. Row keys are not
+shown, so add `item_labels` if rows need headings.
+
 ### Check numerical slider answers
 
-Run `ep humanize schema validate --survey survey.ep --schema web.json` and read the JSON `warnings`. A slider can be configured correctly yet offer values outside the saved numerical question’s answer bounds. Each warning names the question and a selectable value to check. For example, a slider from 0 to 52 by fives offers 50, which a question capped at 45 rejects. A narrower slider can be intentional. The check uses fixed answer bounds and also runs during local schema creation.
+Run `ep humanize schema validate --survey survey.ep --schema web.json` and read the JSON `warnings`. A slider can be configured correctly yet offer values outside the saved numerical question’s answer bounds. Each warning names the question and a selectable value to check. For example, a slider from 0 to 52 by fives offers 50, which a question capped at 45 rejects. A narrower slider can be intentional. The check covers thermometers and gauges too. It uses fixed answer bounds and also runs during local schema creation.
 
 ### Matrix preselection
 
@@ -313,7 +341,17 @@ schema = {
 
 Set it on the question the respondent submits, not the background question that runs afterward. `type` must be `"callout"`. `title` is optional (1–200 characters); omit it to get the default, "Processing your response...". The callout always carries the subtitle "We'll continue automatically when it's ready."
 
-Supported on every question type except `compute` and `image_generation` (both auto-advance, so they are never submitted), `interview`, and `distribution`. For those, set the indicator on the visible question that precedes them.
+See the support matrix below for exceptions.
+
+### Human verification
+
+To check that respondents are human, set `human_verification` on a named `SurveyMessage`. It shows a Cloudflare Turnstile check, which respondents must pass to continue past that page:
+
+```python
+schema = {"questions": {"verify": {"human_verification": "turnstile"}}}
+```
+
+Only `survey_message` accepts it. In a survey paged by group, the check covers the page that contains the message. AI agents can't complete a survey that uses it, so don't combine it with an agent link. Running the survey with a model skips the check, and `ep humanize serve-local` doesn't show it.
 
 ### Full schema support matrix
 
@@ -336,12 +374,12 @@ Supported on every question type except `compute` and `image_generation` (both a
 | `file_upload` | yes | — | — |
 | `interview` | yes | — | — |
 | `likert_five` | yes | radio/dropdown | — |
-| `linear_scale` | yes | radio/dropdown | — |
+| `linear_scale` | yes | radio/dropdown/stars | — |
 | `list` | yes | — | — |
-| `matrix` | yes | table/carousel | — |
+| `matrix` | yes | table/carousel/drag_and_drop/bipolar | — |
 | `multiple_choice` | yes | radio/dropdown | `select_exact_answer` |
 | `multiple_choice_with_other` | yes | — | — |
-| `numerical` | yes | input/slider | — |
+| `numerical` | yes | input/slider/thermometer/gauge | — |
 | `numerical_range` | yes | input | — |
 | `rank` | yes | — | — |
 | `side_by_side` | no (set `required` on its columns) | — | — |
@@ -351,15 +389,17 @@ Supported on every question type except `compute` and `image_generation` (both a
 
 `time_limit` is accepted by every type in the table except `interview`, `distribution` and `drawing`.
 
-`drawing` shows the plot with its axes, labels and any locked reference lines. Respondents drag to sketch or tap to add connected points, and can type a point's coordinates. With named lines, a button for each line chooses which one to draw and shows whether it's done, required or optional. **Undo**, **Redo** and clear buttons sit below the plot. An optional drawing can be left empty, which leaves the question unanswered.
+`drawing` shows the plot with its axes, labels and any locked reference lines. Respondents drag to sketch or tap to add connected points, and can type a point's coordinates. With named lines, a button for each line chooses which one to draw and shows whether it's done, required or optional. **Undo**, **Redo** and clear buttons sit below the plot. An optional drawing can be left empty, which leaves the question unanswered. `drawing` also supports `drawing_size` (`"small"`, `"medium"` or `"large"`, the default), which caps the plot's width, and `show_background_text` (default `false`), which shows "Draw here" on an empty plot that has no `initial_lines`.
+
+`file_upload` also supports `max_files` (1–10, default 10), `max_file_size_bytes` (up to 1 GB, the default) and `blocked_extensions` (lowercase, without the dot, e.g. `["exe", "zip"]`). Only the filename is checked against `blocked_extensions`, not the file's contents.
 
 `dropdown` uses the question's large option set. Respondents enter search terms in a combo box, choose from up to `top_k` ranked matches (5 by default), and the chosen option fills the input. The stored EDSL answer remains a one-item list holding the option's text. Respondents must choose a listed option.
 
-`javascript` (custom JavaScript hooks) is accepted by every question type except `compute` and `image_generation`, on approved accounts only — see `edsl:edsl-human-survey-javascript`.
+`compute`, `detect_ai`, `image_generation` and `random` run automatically. They accept neither `javascript` nor `submitting_indicator`. Approved accounts can add JavaScript to respondent-facing questions, including survey messages. See `edsl:edsl-human-survey-javascript`.
 
-`submitting_indicator` is accepted by every question type except `interview`, `distribution`, `compute`, and `image_generation` (the last two auto-advance, so they are never submitted) — see "Submitting indicator" above for when to set it.
+`interview`, `distribution` and `survey_message` also exclude `submitting_indicator`.
 
-`interview` also supports `interview_mode`: text (default), voice, or both. It also supports `intro_screen` (custom text shown before the interview starts, both modes), `voice_interview_config` (spoken language and `voice_option` for how the AI interviewer sounds in voice mode), and `text_interview_config` (language, interviewer name, end message, checklist, end policy, composer locking). A text interviewer can also show images inline from an attached scenario. See "Using QuestionInterview with humanize" below.
+`interview` also supports `interview_mode`: text (default), voice, or both. It also supports `intro_screen` (custom text shown before the interview starts, both modes), `voice_interview_config` (spoken language and `voice_option` for how the AI interviewer sounds in voice mode), and `text_interview_config` (language, interviewer name, end message, checklist, end policy, composer locking). A text interviewer can also show images inline from an attached scenario. See [interview questions](question-interview.md).
 
 ### Reading a deployed schema
 

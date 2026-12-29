@@ -310,6 +310,9 @@ edsl models --no-vision
 | Flag | Description |
 |------|-------------|
 | `--api_key` | Provide key directly (skips browser flow) |
+| `--project` | Save to `.env` in the current directory instead of your user account |
+
+The key is saved for your user account and works in every directory. If the project's `.env` already has a key, that key is replaced instead. A key in the project's `.env`, then one in the `EXPECTED_PARROT_API_KEY` environment variable, takes precedence over the saved key.
 
 ```bash
 # Agent-friendly: set key directly, no browser needed
@@ -320,7 +323,7 @@ edsl auth login --api_key edsl_xxx
 ```json
 {
   "status": "ok",
-  "data": {"message": "API key stored successfully"},
+  "data": {"message": "API key stored successfully", "path": "/home/me/.config/edsl/credentials.json"},
   "warnings": []
 }
 ```
@@ -345,13 +348,15 @@ Without `--api_key`, falls back to the browser-based login flow. Emits the login
   "data": {
     "authenticated": true,
     "username": "johnh",
-    "api_key_source": "stored"
+    "api_key_source": "stored",
+    "api_key_path": "/home/me/.config/edsl/credentials.json",
+    "key_status": "valid"
   },
   "warnings": []
 }
 ```
 
-Where `api_key_source` is one of: `"environment"`, `"stored"`, `"none"`.
+Where `api_key_source` is one of: `"environment"` (including a `.env` file), `"stored"` (saved by signing in), `"none"`. `api_key_path` names the file holding the key, if any. `key_status` is one of: `"valid"`, `"rejected"`, `"missing"`, `"unchecked"` (the server could not confirm it).
 
 ---
 
@@ -730,7 +735,7 @@ edsl humanize callbacks list <human_survey_uuid>
 
 `edsl humanize schema create` and `edsl humanize schema set` take `--javascript QUESTION:HOOK=FILE` to attach a JavaScript file to a question's hook, for example `--javascript rating:question.ready=rating.js`; `question.ready` is the only hook today. `edsl humanize schema set` also takes `--clear-javascript QUESTION` to remove a question's JavaScript. Custom JavaScript is available on approved accounts only; check with `edsl humanize custom-js-access`. `edsl humanize events` returns the events a survey's scripts logged, oldest first, one batch at a time (`--limit`, at most 200); `--all` fetches every batch and requires `--output` (`.json` or `.jsonl`), so a whole log is written to a file rather than printed. Every result carries `next_cursor`: pass it as `--after` to get only newer events. Fetching only new events can occasionally miss one that was still being saved, so use it to check a survey while it collects, and download the full log for analysis once fielding has ended, at least an hour after the last response. `--count` returns how many events the survey has without fetching any.
 
-Survey email is available on approved accounts only; check with `edsl humanize email-access`.
+Emailing respondents, and any manual or scheduled send, is available on approved accounts only; check with `edsl humanize email-access`. Callbacks that only email the survey owner don't need approval.
 
 Delivery, schedule, and callback commands accept optional `--routes` JSON files where supported. A route file may be a single route object or a list of route objects. Simple routes can also be created with helper flags such as `--owner-email-template owner_response_received` or `--respondent-email-template respondent_invitation`.
 

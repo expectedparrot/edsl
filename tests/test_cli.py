@@ -1784,6 +1784,9 @@ class TestCliSmokeFlows:
             total_count = 1
 
         class FakeCoop:
+            def __init__(self, url=None, *, interactive=True):
+                self.interactive = interactive
+
             def fetch_working_models(self):
                 return [
                     {
@@ -1811,9 +1814,6 @@ class TestCliSmokeFlows:
             def get_metadata(self, identifier):
                 assert identifier.endswith("/content/alice/survey")
                 return {"uuid": "survey-uuid", "alias": "survey"}
-
-            def __init__(self, url=None):
-                pass
 
             def get_permissions(self, identifier):
                 assert identifier.endswith("/content/alice/survey")
@@ -2943,6 +2943,9 @@ class TestSearch:
             total_count = 19
 
         class FakeCoop:
+            def __init__(self, *, interactive):
+                assert interactive is False
+
             def list(self, **kwargs):
                 assert kwargs == {
                     "page": 2,
@@ -3010,6 +3013,9 @@ class TestSearch:
         import requests
 
         class OfflineCoop:
+            def __init__(self, *, interactive):
+                assert interactive is False
+
             def list(self, **kwargs):
                 raise getattr(requests.exceptions, exc_name)("unreachable")
 
@@ -3038,6 +3044,9 @@ class TestSearch:
         expected = {"community": False, "page": 1, "page_size": 10, **kwargs}
 
         class FakeCoop:
+            def __init__(self, *, interactive):
+                assert interactive is False
+
             def list(self, **params):
                 assert params == expected
                 return []
@@ -3061,6 +3070,45 @@ class TestAuthStatus:
         assert "authenticated" in data
         assert "api_key_source" in data
         assert data["api_key_source"] in ("environment", "stored", "none")
+        assert data["key_status"] in ("valid", "rejected", "missing", "unchecked")
+
+    @pytest.mark.parametrize("status_code, key_status, authenticated", [
+        (200, "valid", True),
+        (401, "rejected", False),
+        (503, "unchecked", True),
+        (None, "unchecked", True),
+    ])
+    def test_auth_status_reports_server_answer(
+        self, monkeypatch, status_code, key_status, authenticated
+    ):
+        import requests
+        from edsl.coop import Coop
+
+        def respond(self, **_kwargs):
+            if status_code is None:
+                raise requests.ConnectionError("offline")
+            response = requests.Response()
+            response.status_code = status_code
+            response._content = json.dumps(
+                {"username": "maya"} if status_code == 200
+                else {"detail": "The API key you provided is invalid."
+                      if status_code == 401 else "Unavailable"}
+            ).encode()
+            return response
+
+        def no_login(*_args, **_kwargs):
+            pytest.fail("auth status must not wait for a browser login")
+
+        monkeypatch.setenv("EXPECTED_PARROT_API_KEY", "ep_test_key")
+        monkeypatch.setattr(Coop, "_send_server_request", respond)
+        monkeypatch.setattr(Coop, "_poll_for_api_key", no_login)
+        result = CliRunner().invoke(cli_module.app, ["auth", "status"])
+
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.output)["data"]
+        assert data["key_status"] == key_status
+        assert data["authenticated"] is authenticated
+        assert data["username"] == ("maya" if status_code == 200 else None)
 
 
 class TestAuthBalance:
@@ -4169,6 +4217,7 @@ class TestHumanizeCli:
             "preview",
             "check-contacts",
             "paper",
+            "conversation",
             "respondents",
             "links",
             "expire-links",
@@ -4485,6 +4534,43 @@ class TestHumanizeCli:
         out = json.loads(result.output)
         assert out["data"]["valid"] is True
 
+    def test_interview_role_create_and_validate(self, tmp_path):
+        from edsl import QuestionInterview, Survey
+
+        question = QuestionInterview(
+            question_name="conversation", question_text="You are the COO.",
+            interview_guide="Answer in character.",
+        )
+        path, schema = tmp_path / "study.ep", tmp_path / "web.json"
+        Survey([question]).git.save(path, sync_coop=False)
+        create = ["humanize", "schema", "create", "--survey", str(path), "--output", str(schema)]
+        run_cli(*create, "--interview-mode", "conversation=both",
+                "--interview-role", "conversation=interviewee")
+        check = run_cli("humanize", "schema", "validate", "--survey", str(path), "--schema", str(schema))
+        info = check["data"]["interviews"]["conversation"]
+        assert info["role"] == "interviewee"
+        assert info["mode"] == "both"
+        assert run_cli(*create, "--interview-role", "conversation=other", expect_exit=2)["status"] == "error"
+
+    def test_interview_role_set_patches_only_role(self, monkeypatch):
+        import edsl.coop
+
+        patches = []
+
+        class FakeCoop:
+            def patch_human_survey_humanize_schema(self, human_survey_uuid, partial):
+                patches.append(partial)
+                return {"humanize_schema": partial}
+
+        monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+        for role in ("interviewee", "interviewer"):
+            result = CliRunner().invoke(
+                cli_module.app,
+                ["humanize", "schema", "set", "survey-uuid", "--interview-role", f"call={role}"],
+            )
+            assert result.exit_code == 0, result.output
+            assert patches[-1] == {"questions": {"call": {"interview_role": role}}}
+
     def test_schema_validate_interview_context_and_languages(self, tmp_path):
         from edsl import QuestionFreeText, QuestionInterview, Survey
 
@@ -4509,6 +4595,7 @@ class TestHumanizeCli:
         assert diagnostic[0]["prior_questions"] == ["other"]
         assert "{{ other.answer }}" in diagnostic[0]["message"]
         info = report["interviews"]["followup"]
+        assert info["role"] == "interviewer"
         assert info["prior_question_references"] == ["rating"]
         assert info["unreferenced_sample_answers"] == ["other"]
         assert info["rendered_interview_guide"] == "What went wrong?"
@@ -4835,6 +4922,33 @@ class TestHumanizeCli:
         corrected = runner.invoke(cli_module.app, [*args, "--slider", "meal:10:40:5"])
         assert corrected.exit_code == 0, corrected.output
         assert json.loads(corrected.output)["warnings"] == []
+
+    @pytest.mark.parametrize("format_type", ["thermometer", "gauge"])
+    def test_humanize_rating_formats_keep_their_bounds(self, tmp_path, format_type):
+        from edsl import QuestionNumerical, Survey
+
+        source = tmp_path / "ages.ep"
+        base = tmp_path / "base.json"
+        output = tmp_path / "settings.json"
+        Survey([
+            QuestionNumerical(question_name="age", question_text="Age?"),
+        ]).git.save(source, sync_coop=False)
+
+        def created_format(*options):
+            result = CliRunner().invoke(cli_module.app, [
+                "humanize", "schema", "create", "--survey", str(source),
+                "--output", str(output), *options,
+            ])
+            assert result.exit_code == 0, result.output
+            return json.loads(output.read_text(encoding="utf-8"))["questions"]["age"]["format"]
+
+        bounds = {"min": 18, "max": 99, "step": 1}
+        choose = ("--format", f"age={format_type}")
+        assert created_format(*choose, "--slider", "age:18:99:1") == {"type": format_type, **bounds}
+        base.write_text(json.dumps({"questions": {"age": {"format": {"type": "slider", **bounds}}}}))
+        assert created_format("--base-schema", str(base), *choose) == {"type": format_type, **bounds}
+        # Without --format, --slider still means a slider
+        assert created_format("--slider", "age:18:99:1") == {"type": "slider", **bounds}
 
     def test_humanize_schema_create_logo_requires_alt(self, tmp_path):
         survey_path = self._logo_survey_path(tmp_path)
@@ -7442,6 +7556,8 @@ class TestHumanizeCli:
 
     def test_humanize_prolific_commands(self, tmp_path, monkeypatch):
         from edsl.results import Results
+        from edsl.coop.coop_prolific_filters import CoopProlificFilters
+        from edsl.scenarios import Scenario
         import edsl.coop
 
         config_path = tmp_path / "prolific.json"
@@ -7461,16 +7577,15 @@ class TestHumanizeCli:
             encoding="utf-8",
         )
 
-        class FakeFilters:
-            def __len__(self):
-                return 1
-
-            def to_list(self):
-                return [{"filter_id": "age", "type": "range"}]
+        filters = CoopProlificFilters([
+            Scenario({"filter_id": "age", "type": "range", "select_filter_options": None}),
+            Scenario({"filter_id": "country", "type": "select",
+                      "select_filter_options": {"1": "United States"}}),
+        ])
 
         class FakeCoop:
             def list_prolific_filters(self):
-                return FakeFilters()
+                return filters
 
             def calculate_prolific_study_cost(
                 self, participant_payment_cents, num_participants, estimated_completion_time_minutes
@@ -7560,7 +7675,7 @@ class TestHumanizeCli:
 
         assert outputs[5]["participant_limit"] == 100
         assert outputs[5]["key_source"] == "ep"
-        assert outputs[0]["filter_count"] == 1
+        assert outputs[0]["filter_count"] == 2
         assert outputs[1]["cost_cents"] == 240
         assert outputs[2]["study_id"] == "study-id"
         assert outputs[3]["status"] == "ACTIVE"
@@ -10703,3 +10818,18 @@ def test_coop_login_respects_instance_and_context_settings(monkeypatch, interact
     with noninteractive_requests() if use_context else nullcontext():
         with pytest.raises(CoopServerResponseError, match="API key"):
             client._resolve_server_response(response)
+
+
+def test_cli_errors_leave_out_general_exception_help(monkeypatch):
+    import edsl.coop
+    from edsl.coop.exceptions import CoopServerResponseError
+
+    class FakeCoop:
+        def list_prolific_filters(self):
+            raise CoopServerResponseError("Invalid schema:\nsurvey.navigation is not allowed", status_code=422)
+
+    monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
+    result = CliRunner().invoke(cli_module.app, ["humanize", "prolific", "filters"])
+    assert json.loads(result.output)["error"]["message"] == "Invalid schema:\nsurvey.navigation is not allowed"
+    # Python users still see the help.
+    assert "To fix this error" in str(CoopServerResponseError("Invalid schema"))

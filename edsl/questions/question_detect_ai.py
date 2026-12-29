@@ -145,9 +145,11 @@ class QuestionDetectAI(QuestionBase):
         try:
             from pangram import Pangram
         except ImportError as exc:
+            from edsl.utilities.optional_packages import install_command
+
             raise ImportError(
-                "DetectAI requires pangram-sdk. Install it with "
-                "`pip install --upgrade pangram-sdk`."
+                "DetectAI requires pangram-sdk. "
+                f"Install it with: {install_command('--upgrade', 'pangram-sdk')}"
             ) from exc
 
         result = Pangram(api_key=api_key).predict(

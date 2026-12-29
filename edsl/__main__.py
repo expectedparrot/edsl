@@ -11,8 +11,10 @@ from edsl.cli_commands import account as account_commands
 from edsl.cli_commands import agents as agents_commands
 from edsl.cli_commands import auth as auth_commands
 from edsl.cli_commands.compare import compare
+from edsl.cli_commands.causal import causal
 from edsl.cli_commands import costs as costs_commands
 from edsl.cli_commands import collections as collections_commands
+from edsl.cli_commands import knowledge as knowledge_commands
 from edsl.cli_commands import file_trees as file_tree_commands
 from edsl.cli_commands import discovery
 from edsl.cli_commands import docs as docs_commands
@@ -41,9 +43,9 @@ from edsl.cli_commands import scenarios as scenarios_commands
 from edsl.cli_commands import state as state_commands
 from edsl.cli_commands import surveys as surveys_commands
 from edsl.cli_commands import study as study_commands
-from edsl.skills.cli import skills as skills_commands
+from edsl.skills.cli import guide as guide_command, skills as skills_commands
 from edsl.cli_commands import validate as validate_commands
-from edsl.skills.cli import skills as skills_commands
+from edsl.skills.cli import guide as guide_command, skills as skills_commands
 from edsl.cli_commands.workflow_gates import cli as workflow_commands
 from edsl.cli_shared import (
     EXIT_AUTH,
@@ -102,6 +104,7 @@ def app(ctx):
                 "research-agent",
                 "schema",
                 "state",
+                "causal",
                 "orchestration",
                 "agents",
                 "personas",
@@ -112,6 +115,7 @@ def app(ctx):
                 "jobs",
                 "surveys",
                 "collections",
+                "knowledge",
                 "file-trees",
                 "costs",
                 "workflow",
@@ -120,6 +124,7 @@ def app(ctx):
                 "user-input",
                 "report",
                 "study",
+                "guide",
                 "skills",
                 "playbooks",
             ],
@@ -256,6 +261,11 @@ def results(ctx):
       ep inspect source-results.json --save results.ep
       ep results summary results.ep
       ep results sample results.ep --group-by scenario.site --rows 3 --seed 41 -o review.ep
+      ep results score responses.ep --key key.json -o scored.ep
+      ep results classification predictions.ep --reference scenario.truth --prediction answer.label
+      ep results agreement ratings.ep --rating answer.label --rater model.model --on scenario.item_id
+      ep results rake responses.ep --targets targets.csv --id-field agent.name --cap 4 -o weighted.ep
+      ep results weights weighted.ep --weight metadata.bounded_weight --column answer.age
       ep results rate results.ep --column answer.approved --value Yes --group-by scenario.region --output rates.csv
       ep results rate results.ep --column answer.activities --value Walking --value Cycling --group-by agent.age_band --weight agent.survey_weight --output choices.csv
       ep results rate results.ep --column answer.services --all-options --group-by agent.branch --output services.csv
@@ -407,6 +417,30 @@ def surveys(ctx):
 
 @app.group(invoke_without_command=True)
 @click.pass_context
+def knowledge(ctx):
+    """Evidence-backed, versioned records of facts about entities.
+
+    \b
+    Examples:
+      ep knowledge init acme --name "Acme research"
+      ep knowledge kind Company --path acme
+      ep knowledge entity Company Acme --path acme
+      ep knowledge question employees --for Company --type Int --path acme
+      ep knowledge record --subject Acme --question employees --value 12 --valid-from 2026-06-01 \\
+        --source-title "Acme profile" --source-type web --url https://example.com/acme \\
+        --retrieved-at 2026-06-02 --excerpt "Acme has 12 employees." --path acme
+      ep knowledge records --kind Company --path acme
+      ep knowledge pack acme.ep -m "First pass" --path acme
+    """
+    if ctx.invoked_subcommand is None:
+        _output({
+            "commands": ctx.command.list_commands(ctx),
+            "help": "Use 'ep knowledge <command> --help' for details.",
+        })
+
+
+@app.group(invoke_without_command=True)
+@click.pass_context
 def costs(ctx):
     """Track estimated and actual job costs.
 
@@ -469,6 +503,7 @@ def humanize(ctx):
       ep humanize list
       ep humanize status <humanize_uuid>
       ep humanize paper create <humanize_uuid> -o handout.pdf
+      ep humanize conversation create <humanize_uuid>
       ep humanize responses <humanize_uuid> --output results.ep
       ep surveys check-paths survey.ep --schema web.json --routes routes.json --page-csv screens.csv
       ep humanize preview --survey survey.ep
@@ -477,7 +512,7 @@ def humanize(ctx):
         _output({
             "commands": [
                 "list", "create", "status", "pause", "resume", "responses", "qr",
-                "preview", "check-contacts", "paper",
+                "preview", "check-contacts", "paper", "conversation",
                 "respondents", "links", "expire-links", "reopen-links", "events", "interactions", "assistant",
                 "background", "schedules", "deliveries", "callbacks",
                 "agent-list", "persona-list", "agent-access", "schema", "css", "custom-js-access",
@@ -503,6 +538,7 @@ def research_agent(ctx):
 
 
 app.add_command(compare)
+app.add_command(causal)
 account_commands.register(app)
 agents_commands.register(agents)
 app.add_command(agents, "personas")
@@ -548,11 +584,13 @@ run_manifest_commands.register(app)
 schema_commands.register(schema)
 scenarios_commands.register(scenarios)
 collections_commands.register(collections)
+knowledge_commands.register(knowledge)
 file_tree_commands.register(app)
 surveys_commands.register(surveys)
 study_commands.register(app)
 playbooks_commands.register(app)
 app.add_command(skills_commands)
+app.add_command(guide_command)
 validate_commands.register(app)
 workflow_commands.register(workflow, gate)
 

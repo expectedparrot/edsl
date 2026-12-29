@@ -36,7 +36,7 @@ If two screeners are shuffled, group their names into one `any_order` step. For 
 {"cases":[{"name":"power loss and restart","answers":{"outage":"Yes","restart":"Yes"},"expected_path":[{"any_order":["outage","restart"]},"equipment","closing"]}]}
 ```
 
-The names must match one complete question-order block in the saved survey. Supply answers by question name. An early-exit case can omit the entire block. The checker reports a reached block as one `any_order` step. For the order actually drawn in a particular interview, inspect `randomization.exposure_order` in Results.
+The names must match one complete question-order block in the saved survey. Supply answers by question name. An early-exit case can omit the entire block. The checker reports a reached block as one `any_order` step. For the order drawn in a particular interview, inspect `randomization.planned_question_order` in Results. See [how to check exposure](randomization.md).
 
 The check walks local, question-level skip and stop rules without inference. Use `--schema` and `--paths` for grouped browser pages. A rule expression that draws a random value can take a different path on a later run.
 
