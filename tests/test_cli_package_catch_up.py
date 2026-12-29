@@ -1562,3 +1562,44 @@ def test_pushing_again_after_a_new_wording_makes_no_commit(package, coop):
 
     assert code == 0, out
     assert _package_head(package) == _head(coop.repo) == pushed
+
+
+def test_a_fresh_clone_is_up_to_date_and_opens_without_a_warning(package, coop, tmp_path):
+    _commit_edit(package, "mine")
+    assert _ep("push", package)[0] == 0
+    code, out = _ep("clone", f"file://{coop.repo}", "--path", tmp_path / "one.ep")
+    assert code == 0, out
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        Survey.git.load(tmp_path / "one.ep")
+
+    coop.saves(_named("builder"))
+    code, out = _ep("clone", f"file://{coop.repo}", "--path", tmp_path / "two.ep")
+    assert code == 0, out
+    assert _name(tmp_path / "two.ep") == _repo_name(coop) == "builder"
+
+
+def test_a_clone_works_when_coop_cannot_be_asked(package, coop, tmp_path):
+    coop.down = True
+    code, out = _ep("clone", f"file://{coop.repo}", "--path", tmp_path / "copy.ep")
+    assert code == 0 and "could not be asked" in out["warnings"][0]
+    assert _name(tmp_path / "copy.ep") == "first"
+
+
+@pytest.mark.parametrize("problem", ["down", "refused", "own work"])
+def test_the_json_of_a_pull_has_the_warning(package, coop, problem):
+    if problem == "down":
+        coop.down = True
+    else:
+        coop.saves(_named("builder"))
+        coop.route = 503
+        if problem == "own work":
+            _commit_edit(package, "mine")
+    code, out = _ep("pull", package)
+    assert code == 0 and "Coop" in out["warnings"][0]
+
+
+def test_the_json_of_a_good_pull_has_no_warning(package, coop):
+    coop.saves(_named("builder"))
+    code, out = _ep("pull", package)
+    assert code == 0 and out["warnings"] == []

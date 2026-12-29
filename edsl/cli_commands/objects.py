@@ -247,6 +247,13 @@ def register(app: click.Group) -> None:
             raise
         finally:
             shutil.rmtree(worktree_path, ignore_errors=True)
+        # A clone lacks the record of Coop's time: without this, opening it would
+        # warn of a newer version. The clone is good if this fails.
+        try:
+            warning = (git_catch_up.pull(obj.git) or {}).get("warning")
+            commit = obj.git.commit
+        except Exception as exc:
+            warning = f"{destination} was cloned, but not brought up to date: {exc}"
         output(
             {
                 "object_type": type(obj).__name__,
@@ -258,7 +265,8 @@ def register(app: click.Group) -> None:
                 "coop_info": obj.git._read_coop_info(),
                 "commit": commit,
                 "branch": branch,
-            }
+            },
+            warnings=[warning] if warning else None,
         )
         return True
 
@@ -708,7 +716,8 @@ objects that have no package format, such as prompts. Other regular files
                     "branch": obj.git.current_branch,
                     "git": git_info,
                     "result": info,
-                }
+                },
+                warnings=[info["warning"]] if info and "warning" in info else None,
             )
 
         except SystemExit:

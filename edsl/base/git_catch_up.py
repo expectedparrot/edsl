@@ -98,10 +98,11 @@ def _stored_form(survey: Mapping[str, Any]) -> str:
     return json.dumps({**bare(survey), "questions": questions}, sort_keys=True)
 
 
-def _warn(message: str) -> None:
+def _warn(message: str) -> str:
     # Not warnings.warn(): Python shows the same text only once per process. No
     # line of source is printed for line 0.
     warnings.warn_explicit(message, UserWarning, __file__, 0)
+    return message
 
 
 class _SharedRepo:
@@ -226,7 +227,7 @@ class _SharedRepo:
             "The survey's git repo has newer commits, so nothing was sent to Coop. "
             f"Run `ep pull {file}`. Before you push again, check that your change is "
             "still in it: if an earlier push did not finish, an older version can be on "
-            f"top. Yours is commit {commit[:12]}, and `ep surveys diff {file} --from-ref "
+            f"top. This copy is at commit {commit[:12]}, and `ep surveys diff {file} --from-ref "
             f"{commit[:12]}` shows what changed since. In Python, "
             f"`survey.git.restore('{commit[:12]}')` brings it back."
         )
@@ -365,7 +366,8 @@ def warn_if_newer(git) -> None:
 
 
 def pull(git, expected_parrot_url: Optional[str] = None) -> Optional[dict]:
-    """Bring a covered copy up to date. None, with nothing done, for any other."""
+    """Bring a covered copy up to date. None, with nothing done, for any other.
+    If Coop may have a newer version, the result says so in ``warning``."""
     if covered_uuid(git) is None:
         return None
     with _coop_requests(SYNC_LIMIT):
@@ -374,8 +376,15 @@ def pull(git, expected_parrot_url: Optional[str] = None) -> Optional[dict]:
         except OtherAddress:
             return None
         except Exception as exc:
-            _warn(f"Coop could not be asked for a newer version of {git.path}: {exc}")
-            return {"status": "unchanged", "path": str(git.path), "message": "no changes"}
+            warning = _warn(
+                f"Coop could not be asked for a newer version of {git.path}: {exc}"
+            )
+            return {
+                "status": "unchanged",
+                "path": str(git.path),
+                "message": "not checked",
+                "warning": warning,
+            }
         if git._edited():
             raise CatchUpError(
                 f"This survey has changes that are not saved in {git.path}, so nothing "
@@ -386,7 +395,7 @@ def pull(git, expected_parrot_url: Optional[str] = None) -> Optional[dict]:
             if not repo.moved or repo.has_own_work():
                 info = repo.forward()
                 if repo.moved:
-                    _warn(
+                    info["warning"] = _warn(
                         f"Coop may have a newer version than {git.path}, which has "
                         "changes of its own and was left as it is. Run `ep push "
                         f"{shlex.quote(str(git.path))}`: it goes through, or says how "
@@ -406,7 +415,9 @@ def pull(git, expected_parrot_url: Optional[str] = None) -> Optional[dict]:
         if confirmed:
             git._record_coop_sync_time(repo.time)
         else:
-            _warn(f"Coop may have a newer version than {git.path}. {repo.problem}")
+            info["warning"] = _warn(
+                f"Coop may have a newer version than {git.path}. {repo.problem}"
+            )
         return info
 
 
