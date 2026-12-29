@@ -99,8 +99,9 @@ def _stored_form(survey: Mapping[str, Any]) -> str:
 
 
 def _warn(message: str) -> None:
-    # Not warnings.warn(): Python shows the same text only once per process.
-    warnings.warn_explicit(message, UserWarning, __file__, 1)
+    # Not warnings.warn(): Python shows the same text only once per process. No
+    # line of source is printed for line 0.
+    warnings.warn_explicit(message, UserWarning, __file__, 0)
 
 
 class _SharedRepo:

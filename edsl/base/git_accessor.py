@@ -622,6 +622,10 @@ class GitBackedInstanceAccessor(GitBackedClassAccessor):
         returns no repo URL (no git host), only Coop is pushed. Raises
         ``GitPushError`` if Coop took the object but the git push failed.
         """
+        if self._spec.object_type == "Survey" and not self._is_stale():
+            from edsl.surveys.survey_git import renew_empty_memory_plan
+
+            renew_empty_memory_plan(self._instance)
         if self.path is None:
             saved = self.save(path or self._spec.default_path())
         else:

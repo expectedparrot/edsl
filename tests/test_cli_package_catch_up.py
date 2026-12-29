@@ -1377,6 +1377,7 @@ def test_every_open_of_an_older_copy_tells(package, coop):
     )
     ran = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert ran.stderr.count("UserWarning: Coop may have a newer version") == 2, ran.stderr
+    assert len(ran.stderr.splitlines()) == 2, ran.stderr
 
 
 def test_coop_requests_leave_stdout_to_the_program(capsys):
@@ -1549,3 +1550,15 @@ def test_the_receipt_names_the_address_that_was_used(package, coop, tmp_path, mo
     code, out = _ep("push", package)
     assert code == 0, out
     assert out["data"]["remote_url"] == f"file://{coop.repo}"
+
+
+def test_pushing_again_after_a_new_wording_makes_no_commit(package, coop):
+    survey = _read(package)
+    survey.questions[0].question_text = "Another wording?"
+    survey.git.coop_push()
+    pushed = _package_head(package)
+
+    code, out = _ep("push", package)
+
+    assert code == 0, out
+    assert _package_head(package) == _head(coop.repo) == pushed

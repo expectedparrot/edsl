@@ -418,6 +418,16 @@ def _write_metadata(path: Path, survey_dict: dict) -> None:
         target.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
 
 
+def renew_empty_memory_plan(survey: "Survey") -> None:
+    """An empty plan keeps the old wording of a question that was edited, and
+    loading makes a new one: the next push of the untouched copy would then commit
+    that difference."""
+    if not survey.memory_plan:
+        from .memory.memory_plan import MemoryPlan
+
+        survey.memory_plan = MemoryPlan(survey)
+
+
 def _own_files(path: Path) -> list[str]:
     """The files edsl itself writes in a survey package."""
     metadata = (
