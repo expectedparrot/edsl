@@ -70,6 +70,19 @@ Omit `--source` for a single Markdown source. `--output-dir` produces Markdown, 
 
 ## Attach a tree to a question
 
+Use a dedicated folder with just the files the reviewer may see. A remote job includes the entire selected snapshot, including hidden and unlinked files. Each question that renders `{{ scenario.file_tree }}` gets the tree’s text by relative path and its binary files as ordered attachments. Choose a vision model for figures.
+
+```bash
+ep file-trees create packet -o paper.ep -m "Manuscript and figures"
+ep surveys create --question-type free_text --question-name review --question-text 'Check the methods and figures in {{ scenario.file_tree }}' -o survey.ep
+ep jobs build --survey survey.ep --file-tree paper.ep -o review.ep
+ep jobs preview-prompt review.ep review --expect-files 1
+```
+
+The preview assumes one binary figure. Check the rendered text and attachment hashes before a live run. For a single question you can also use `ep run --question 'Review {{ scenario.file_tree }}' --file-tree paper.ep --model MODEL_ID --results_description "Manuscript review" -o results.ep`. The flag supplies one scenario and replaces any existing scenario list. Use either `--file-tree` or `--scenarios`.
+
+In Python you can choose the scenario field name.
+
 ```python
 from edsl import FileTree, QuestionFreeText, Scenario
 

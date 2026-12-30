@@ -37,6 +37,32 @@ JOB_COMPONENTS = {
 }
 
 
+file_tree_option = click.option(
+    "--file-tree", type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Use one local FileTree .ep snapshot as {{ scenario.file_tree }} in place of --scenarios. "
+         "The job includes all files in the snapshot.",
+)
+
+
+def apply_file_tree(job, path, scenarios_path):
+    """Bind the committed snapshot, without repository history or a Coop sync."""
+    from edsl.file_trees import FileTree
+    from edsl.scenarios import Scenario, ScenarioList
+
+    if scenarios_path:
+        error("USAGE_ERROR", "Choose either --file-tree or --scenarios.", exit_code=EXIT_USAGE)
+    tree = load_git_object(path, sync_coop=False)
+    if not isinstance(tree, FileTree):
+        error("UNSUPPORTED_OBJECT", f"Expected a FileTree, got {type(tree).__name__}.",
+              suggestion="Use ep file-trees create to capture the files in a .ep package.",
+              exit_code=EXIT_USAGE)
+    if scenario_field_warnings(job, fields={"file_tree"}):
+        error("UNREFERENCED_FILE_TREE", "No survey template references the file_tree field.",
+              suggestion="Include {{ scenario.file_tree }} in the question that should receive the files.",
+              exit_code=EXIT_VALIDATION)
+    job.scenarios = ScenarioList([Scenario({"file_tree": tree})])
+
+
 def checked_assignment_summary(job, expected, *, matching=None):
     plan = job.assignment_summary()
     if matching is not None:
@@ -64,9 +90,10 @@ def checked_assignment_summary(job, expected, *, matching=None):
     return plan
 
 
-def scenario_field_warnings(job):
+def scenario_field_warnings(job, *, fields=None):
     """Report scenario columns without a direct reference in authored survey templates."""
-    fields = job.scenarios.parameters
+    if fields is None:
+        fields = job.scenarios.parameters
     if not fields or not job.survey.questions:
         return []
     from jinja2 import TemplateError
@@ -158,6 +185,7 @@ def register(jobs_group: click.Group) -> None:
     @jobs_group.command("build")
     @click.option("--survey", "survey_path", required=True, type=click.Path(exists=True), help="Survey object package/file.")
     @click.option("--agents", "--personas", "agents_path", default=None, type=click.Path(exists=True), help="AgentList or PersonaList package/file.")
+    @file_tree_option
     @click.option("--scenarios", "scenarios_path", default=None, type=click.Path(exists=True), help="ScenarioList object package/file.")
     @click.option("--models", "models_path", default=None, type=click.Path(exists=True), help="ModelList object package/file.")
     @click.option("--output", "-o", "output_path", required=True, help="Output Jobs .ep package or serialized file.")
@@ -174,7 +202,7 @@ def register(jobs_group: click.Group) -> None:
         help="Require this many planned interviews per iteration before saving.",
     )
     def jobs_build(
-        survey_path, agents_path, scenarios_path, models_path, output_path,
+        survey_path, agents_path, scenarios_path, file_tree, models_path, output_path,
         pair_agents_scenarios, match_agents_scenarios, expect_interviews,
     ):
         """Build a Jobs object from saved EDSL object packages/files.
@@ -182,6 +210,7 @@ def register(jobs_group: click.Group) -> None:
         \b
         Examples:
           ep jobs build --survey survey.ep --output jobs.ep
+          ep jobs build --survey review.ep --file-tree paper.ep --output jobs.ep
           ep jobs build --survey survey.ep --agents agents.ep --output jobs.ep
           ep jobs build --survey survey.ep --scenarios scenarios.ep --models models.ep --output jobs.ep
           ep jobs build --survey survey.ep --agents agents.ep --scenarios scenarios.ep --models models.ep --output jobs.ep
@@ -210,7 +239,10 @@ def register(jobs_group: click.Group) -> None:
             agents = None
             scenarios = None
             models = None
-            if scenarios_path:
+            if file_tree:
+                apply_file_tree(job, file_tree, scenarios_path)
+                scenarios = job.scenarios
+            elif scenarios_path:
                 scenarios = _load_typed_object(Path(scenarios_path), ScenarioList, "ScenarioList")
                 if len(scenarios) > 0:
                     job = job.by(scenarios)
