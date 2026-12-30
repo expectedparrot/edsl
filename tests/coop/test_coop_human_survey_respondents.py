@@ -105,7 +105,6 @@ BODY = json.dumps(
         "event_id": "evt-1",
         "event_type": "human_survey_respondent.started",
         "respondent_uuid": "resp-1",
-        "agent_index": 0,
     }
 ).encode()
 
@@ -113,7 +112,7 @@ BODY = json.dumps(
 def test_verify_webhook_returns_the_event():
     event = verify_webhook(BODY, signed(BODY), SECRET, now=SENT_AT + 10)
     assert event["event_type"] == "human_survey_respondent.started"
-    assert event["agent_index"] == 0
+    assert event["respondent_uuid"] == "resp-1"
 
 
 def test_verify_webhook_accepts_any_listed_signature():

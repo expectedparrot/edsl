@@ -763,9 +763,8 @@ class HumanSurveyNotificationHandler:
 
         A webhook route (``callback_url``) receives a signed JSON body with
         ``event_id``, ``event_type``, ``callback_uuid``, ``survey_uuid`` and, where
-        they apply, ``response_uuid`` and the respondent's ``respondent_uuid`` and
-        ``agent_index``. Check the signature with
-        :func:`edsl.coop.verify_webhook`.
+        they apply, ``response_uuid`` and ``respondent_uuid``. Check the signature
+        with :func:`edsl.coop.verify_webhook`.
 
         Returns:
             dict: ``{"callback_uuid", "name", "callback_type", "event_config",

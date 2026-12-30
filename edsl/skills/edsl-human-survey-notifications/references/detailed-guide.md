@@ -220,9 +220,8 @@ callback = handler.create_callback(
 
 Pass `callback_url` (CLI: `--webhook-url`) to POST each event to your own HTTPS endpoint
 instead of, or as well as, sending email. The body is JSON with `event_id`, `event_type`,
-`text`, `callback_uuid`, `survey_uuid` and, where they apply, `response_uuid` and the
-respondent's `respondent_uuid` and `agent_index` (their row in the agent list). Retries
-resend the same `event_id`, so use it to ignore duplicates.
+`text`, `callback_uuid`, `survey_uuid` and, where they apply, `response_uuid` and
+`respondent_uuid`. Retries resend the same `event_id`, so use it to ignore duplicates.
 
 Each request is signed with the route's `whsec_` secret. Check it with the raw body before
 trusting the event:
