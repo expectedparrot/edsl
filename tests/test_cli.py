@@ -6017,12 +6017,13 @@ class TestHumanizeCli:
                 return {"message": "updated"}
 
             def get_human_survey_respondents(
-                self, human_survey_uuid, page=1, page_size=50, status=None, updated_since=None
+                self, human_survey_uuid, page=1, page_size=50, status=None, updated_since=None,
+                link_expired=None,
             ):
                 assert human_survey_uuid == "human-survey-uuid"
                 assert page == 2
                 assert page_size == 5
-                assert (status, updated_since) == (None, None)
+                assert (status, updated_since, link_expired) == (None, None, None)
                 return {"respondents": [{"respondent_uuid": "resp-uuid"}], "page": page}
 
         monkeypatch.setattr(edsl.coop, "Coop", FakeCoop)
@@ -6065,7 +6066,7 @@ class TestHumanizeCli:
         since = "2026-06-01T12:00:00Z"
         filtered = CliRunner().invoke(
             cli_module.app,
-            ["humanize", "respondents", "human-survey-uuid", "--status", "in_progress,completed", "--updated-since", since],
+            ["humanize", "respondents", "human-survey-uuid", "--status", "in_progress,completed", "--updated-since", since, "--link-expired"],
         )
         everything = CliRunner().invoke(
             cli_module.app,
@@ -6075,8 +6076,8 @@ class TestHumanizeCli:
         assert filtered.exit_code == 0, filtered.output
         assert everything.exit_code == 0, everything.output
         assert calls == [
-            ("page", {"page": 1, "page_size": 50, "status": "in_progress,completed", "updated_since": since}),
-            ("all", {"page_size": 10, "status": "completed", "updated_since": None}),
+            ("page", {"page": 1, "page_size": 50, "status": "in_progress,completed", "updated_since": since, "link_expired": True}),
+            ("all", {"page_size": 10, "status": "completed", "updated_since": None, "link_expired": None}),
         ]
         assert json.loads(everything.output)["data"] == {
             "respondents": [{"agent_index": 1}, {"agent_index": 2}],

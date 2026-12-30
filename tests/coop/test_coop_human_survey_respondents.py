@@ -56,6 +56,8 @@ def page(respondents, page_number=1, total_pages=1):
             {"updated_since": "2026-06-01T12:00:00Z"},
             {"page": 1, "page_size": 50, "updated_since": "2026-06-01T12:00:00Z"},
         ),
+        ({"link_expired": True}, {"page": 1, "page_size": 50, "link_expired": "true"}),
+        ({"link_expired": False}, {"page": 1, "page_size": 50, "link_expired": "false"}),
     ],
 )
 def test_filters_become_query_parameters(kwargs, params):
@@ -73,12 +75,16 @@ def test_every_page_keeps_the_filters():
     ]
     with patch.object(coop, "_send_server_request", side_effect=pages) as send:
         found = coop._get_all_human_survey_respondents(
-            "survey-uuid", status="in_progress"
+            "survey-uuid", status="in_progress", link_expired=True
         )
     assert [r["agent_index"] for r in found] == [0, 1]
     assert [c.kwargs["params"]["status"] for c in send.call_args_list] == [
         "in_progress",
         "in_progress",
+    ]
+    assert [c.kwargs["params"]["link_expired"] for c in send.call_args_list] == [
+        "true",
+        "true",
     ]
     assert [c.kwargs["params"]["page"] for c in send.call_args_list] == [1, 2]
 

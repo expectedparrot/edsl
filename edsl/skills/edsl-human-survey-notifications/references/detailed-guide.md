@@ -430,6 +430,7 @@ for r in respondents["respondents"]:
 # Only what changed since your last read, or only some statuses
 changed = handler.get_respondents(updated_since="2026-06-01T12:00:00Z")
 finished = handler.get_respondents(status=["completed"])
+expired = handler.get_respondents(link_expired=True)
 
 # View delivery channel configuration
 config = handler.get_agent_list()
@@ -449,6 +450,7 @@ until they apply. From the CLI, `--all` follows every page:
 ```bash
 ep humanize respondents <human-survey-uuid> --all --status in_progress,completed
 ep humanize respondents <human-survey-uuid> --updated-since 2026-06-01T12:00:00Z
+ep humanize respondents <human-survey-uuid> --link-expired
 ```
 
 ## Expiring personal links
@@ -470,7 +472,9 @@ ep humanize reopen-links <human-survey-uuid> --respondent <respondent-uuid>
 ```
 
 The result lists the respondents it `changed` and those it left `unchanged`, each with its
-`response_status`.
+`response_status` and `link_expired_at`. Expiring a link doesn't change `response_status`, so
+you can still tell who hadn't started from who was partway through. Survey emails skip a
+respondent whose link expired before they started, whatever the route's filter.
 
 ## Quick reference
 

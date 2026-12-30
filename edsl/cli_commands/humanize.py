@@ -1406,19 +1406,25 @@ def register(humanize: click.Group) -> None:
     @click.option(
         "--status",
         default=None,
-        help="Comma-separated response statuses to keep: not_started, in_progress, completed, expired.",
+        help="Comma-separated response statuses to keep: not_started, in_progress, completed.",
     )
     @click.option(
         "--updated-since",
         default=None,
         help="Keep respondents with response activity at or after this ISO 8601 time (naive times are UTC).",
     )
-    def humanize_respondents(human_survey_uuid, page, page_size, all_pages, status, updated_since):
+    @click.option(
+        "--link-expired/--link-active",
+        "link_expired",
+        default=None,
+        help="Keep respondents whose personal link is expired, or isn't.",
+    )
+    def humanize_respondents(human_survey_uuid, page, page_size, all_pages, status, updated_since, link_expired):
         """List human survey respondents with their status and response timestamps.
 
         Each respondent has agent_index, respondent_uuid, url, response_status,
-        started_at, completed_at and last_activity_at. To poll for changes, pass the
-        time of your previous read as --updated-since.
+        started_at, completed_at, last_activity_at and link_expired_at. To poll for
+        response activity, pass the time of your previous read as --updated-since.
         """
         try:
             from edsl.coop import Coop
@@ -1430,6 +1436,7 @@ def register(humanize: click.Group) -> None:
                     page_size=page_size,
                     status=status,
                     updated_since=updated_since,
+                    link_expired=link_expired,
                 )
                 output(jsonable({"respondents": respondents, "total": len(respondents)}))
                 return
@@ -1439,6 +1446,7 @@ def register(humanize: click.Group) -> None:
                 page_size=page_size,
                 status=status,
                 updated_since=updated_since,
+                link_expired=link_expired,
             )))
         except SystemExit:
             raise
@@ -1473,7 +1481,9 @@ def register(humanize: click.Group) -> None:
 
         A visit to an expired link shows the survey as closed; someone already
         partway through can still finish. Completed respondents are unchanged.
-        Nothing changes unless every named respondent belongs to the survey.
+        Nothing changes unless every named respondent belongs to the survey. A
+        respondent's response_status stays as it was; link_expired_at records the
+        expiry.
         """
         _respondent_link_change("expire", human_survey_uuid, respondent_uuids, agent_indexes)
 
@@ -1485,8 +1495,7 @@ def register(humanize: click.Group) -> None:
     def humanize_reopen_links(human_survey_uuid, respondent_uuids, agent_indexes):
         """Reopen expired personal links.
 
-        A respondent with an attempt underway returns to in_progress, anyone else
-        to not_started.
+        Respondents whose links aren't expired are left unchanged.
         """
         _respondent_link_change("reopen", human_survey_uuid, respondent_uuids, agent_indexes)
 

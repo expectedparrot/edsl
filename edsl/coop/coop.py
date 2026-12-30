@@ -3929,24 +3929,29 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         page_size: int = 50,
         status: Optional[Union[str, List[str]]] = None,
         updated_since: Optional[Union[str, datetime]] = None,
+        link_expired: Optional[bool] = None,
     ) -> dict:
         """
         Get the paginated respondent list for a human survey.
 
         Parameters:
             status: Keep respondents with these response statuses
-                (``not_started``, ``in_progress``, ``completed``, ``expired``),
-                as a list or a comma-separated string.
+                (``not_started``, ``in_progress``, ``completed``), as a list or a
+                comma-separated string.
             updated_since: Keep respondents with response activity at or after this
                 time, an aware datetime or ISO 8601 string (naive times are UTC).
                 Pass the time of your previous read to get only what changed.
+                Expiring or reopening a link is not response activity.
+            link_expired: Keep respondents whose personal link is expired (True) or
+                isn't (False).
 
         Returns:
             dict: ``{"respondents": [{"agent_index", "respondent_uuid", "url",
             "response_status", "started_at", "completed_at",
-            "last_activity_at"}, ...], "total", "page", "page_size",
-            "total_pages"}``. The timestamps come from the respondent's
-            responses (previews excluded) and are None until they apply.
+            "last_activity_at", "link_expired_at"}, ...], "total", "page",
+            "page_size", "total_pages"}``. ``link_expired_at`` is when the link was
+            expired. The other timestamps come from the respondent's responses
+            (previews excluded). Each is None until it applies.
         """
         params: dict = {"page": page, "page_size": page_size}
         if status:
@@ -3957,6 +3962,8 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
                 if isinstance(updated_since, datetime)
                 else updated_since
             )
+        if link_expired is not None:
+            params["link_expired"] = "true" if link_expired else "false"
         response = self._send_server_request(
             uri=f"api/v0/human-surveys/{human_survey_uuid}/respondents",
             method="GET",
@@ -4001,13 +4008,16 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         Expire respondents' personal links, named by respondent uuid or agent index.
 
         A visit to an expired link shows the survey as closed. A respondent already
-        partway through can still finish, which marks them completed. Completed
-        respondents are left unchanged. Nothing changes unless every named
-        respondent belongs to the survey.
+        partway through can still finish. Completed respondents are left unchanged.
+        Nothing changes unless every named respondent belongs to the survey.
+
+        Expiring a link doesn't change its respondent's ``response_status``.
+        Survey emails skip a respondent whose link expired before they started.
 
         Returns:
             dict: ``{"changed": [...], "unchanged": [...]}``, each a list of
-            ``{"agent_index", "respondent_uuid", "response_status"}``.
+            ``{"agent_index", "respondent_uuid", "response_status",
+            "link_expired_at"}``.
         """
         return self._change_human_survey_respondent_links(
             "expire", human_survey_uuid, respondent_uuids, agent_indexes
@@ -4021,8 +4031,8 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         agent_indexes: Optional[Sequence[int]] = None,
     ) -> dict:
         """
-        Reopen expired personal links. A respondent with an attempt underway returns
-        to in_progress, anyone else to not_started.
+        Reopen expired personal links. Respondents whose links aren't expired are
+        left unchanged.
 
         Returns:
             dict: ``{"changed": [...], "unchanged": [...]}`` as for
@@ -4038,6 +4048,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         page_size: int = 100,
         status: Optional[Union[str, List[str]]] = None,
         updated_since: Optional[Union[str, datetime]] = None,
+        link_expired: Optional[bool] = None,
     ) -> List[dict]:
         """Fetch every respondent record for a human survey, following pagination."""
         respondents: List[dict] = []
@@ -4049,6 +4060,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
                 page_size=page_size,
                 status=status,
                 updated_since=updated_since,
+                link_expired=link_expired,
             )
             batch = content.get("respondents") or []
             respondents.extend(batch)

@@ -119,7 +119,6 @@ class ResponseStatus(str, Enum):
     not_started = "not_started"
     in_progress = "in_progress"
     completed = "completed"
-    expired = "expired"
 
 
 class FilterOperator(str, Enum):
@@ -570,17 +569,18 @@ class HumanSurveyNotificationHandler:
         page_size: int = 50,
         status: Optional[Union[str, List[str]]] = None,
         updated_since: Optional[Union[str, datetime]] = None,
+        link_expired: Optional[bool] = None,
     ) -> dict:
         """Get the paginated respondent list for this human survey.
 
-        ``status`` and ``updated_since`` filter the list; see
+        ``status``, ``updated_since`` and ``link_expired`` filter the list; see
         :meth:`Coop.get_human_survey_respondents`.
 
         Returns:
             dict: ``{"respondents": [{"agent_index", "respondent_uuid", "url",
             "response_status", "started_at", "completed_at",
-            "last_activity_at"}, ...], "total", "page", "page_size",
-            "total_pages"}``
+            "last_activity_at", "link_expired_at"}, ...], "total", "page",
+            "page_size", "total_pages"}``
         """
         return self._coop.get_human_survey_respondents(
             human_survey_uuid=self.human_survey_uuid,
@@ -588,6 +588,7 @@ class HumanSurveyNotificationHandler:
             page_size=page_size,
             status=status,
             updated_since=updated_since,
+            link_expired=link_expired,
         )
 
     def expire_respondent_links(
