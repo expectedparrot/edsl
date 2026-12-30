@@ -6,7 +6,7 @@ tags: [edsl, reports, writing]
 
 # Write a report
 
-Write every report as a folder of Markdown files. The Markdown is the report. HTML, PDF and the page on Expected Parrot are all made from it. Do not hand-write an HTML page or publish the report as an artifact in the host app unless the user asks for that.
+For a standalone page with interactive tables, filters or charts, use `edsl:edsl-interactive-html-pages`. For a written report, make a folder of Markdown files. The Markdown is the report. Static HTML, PDF and the page on Expected Parrot are all made from it. Do not hand-write an HTML page or publish the report as an artifact in the host app unless the user asks for that.
 
 ## Choose what goes in the folder
 

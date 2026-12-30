@@ -46,7 +46,7 @@ def test_skills_index_routes_to_runnable_task_entrypoints():
     index = json.loads(runner.invoke(skills_command, []).output)["data"]
     expected = {
         "edsl-surveys", "edsl-run", "edsl-agent-lists", "edsl-human-survey",
-        "edsl-human-survey-paper", "edsl-results",
+        "edsl-human-survey-paper", "edsl-results", "edsl-interactive-html-pages",
         "edsl-results-scoring", "edsl-results-classification", "edsl-results-weighting",
     }
     found = set()
@@ -164,6 +164,26 @@ def test_html_heading_and_link_fragments_share_a_slug():
     fragment = "per-question-model--system-prompt-thinking_question"
 
     assert _anchor_slug(heading) == _anchor_slug(fragment)
+
+
+def test_installed_interactive_page_embeds_only_grouped_data(tmp_path):
+    from edsl.base.html_artifacts import EDSL_BRAND_HTML
+
+    name = "edsl-interactive-html-pages"
+    _install("--target", tmp_path, "--skill", name)
+    builder = runpy.run_path(str(tmp_path / name / "scripts" / "answer_shares.py"))
+    source = tmp_path / "counts.csv"
+    source.write_text(
+        'segment,answer,n,private\n007,"Tea, </script>",12,omit-me\n008,Coffee,3,omit-me\n',
+        encoding="utf-8",
+    )
+    rows = builder["read_counts"](source)
+    page = builder["build_page"](rows, "Coffee & tea", "Group", "<sample>")
+    assert EDSL_BRAND_HTML in page
+    assert "omit-me" not in page and "<sample>" not in page
+    assert page.count("</script>") == 1
+    embedded, _ = json.JSONDecoder().raw_decode(page.split("const ROWS = ", 1)[1])
+    assert embedded == [["007", "Tea, </script>", 12], ["008", "Coffee", 3]]
 
 
 def test_installed_self_play_example_learns_winning_moves_without_rust(tmp_path):

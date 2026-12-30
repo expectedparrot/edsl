@@ -37,6 +37,7 @@ For common tasks, skip search. To read one overview, use `ep skills show NAME --
 | Audit assignments, exposure or response denominators | `edsl-results-validation` |
 | Pretest a survey or assess scale reliability | `edsl-survey-pretesting` |
 | Summarize or export saved responses | `edsl-results` |
+| Build an interactive HTML page with filters, sortable tables or charts | `edsl-interactive-html-pages` |
 | Write a report, memo or article about a study | `edsl-reports` |
 | Count fieldworker backups or recover their interviews | `ep surveys offline-inventory BACKUP.json`, then `edsl-offline-surveys` |
 | Organize a study or hand it off to a colleague | `edsl-study-files` |

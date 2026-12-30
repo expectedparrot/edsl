@@ -1,0 +1,158 @@
+"""Build an offline Expected Parrot page from grouped single-choice counts."""
+
+import argparse
+import csv
+from html import escape
+from pathlib import Path
+
+from edsl.base.html_artifacts import EDSL_BRAND_HTML, render_standalone_html
+
+
+def read_counts(source):
+    rows = []
+    with source.open(encoding="utf-8-sig", newline="") as stream:
+        reader = csv.DictReader(stream)
+        if not {"segment", "answer", "n"}.issubset(reader.fieldnames or []):
+            raise ValueError("Expected CSV columns segment, answer, n")
+        for row in reader:
+            if None in row or not row["answer"] or not row["segment"]:
+                raise ValueError(f"Check the CSV fields on line {reader.line_num}")
+            count = row["n"]
+            if not count or not count.isdecimal():
+                raise ValueError(f"Expected a nonnegative integer on line {reader.line_num}")
+            rows.append([row["segment"], row["answer"], int(count)])
+    return rows
+
+
+def build_page(rows, title, group_label, note):
+    body = f"""
+    <main class="shell">
+      <header>
+        {EDSL_BRAND_HTML}
+        <h1>{escape(title)}</h1>
+        <div class="subtitle">{escape(note)}</div>
+      </header>
+      <section class="panel" aria-label="Answer distribution">
+        <div class="toolbar">
+          <label>{escape(group_label)}
+            <select id="group" class="btn"><option value="">All groups</option></select>
+          </label>
+          <label>Sort by
+            <select id="sort" class="btn">
+              <option value="count">Most responses</option>
+              <option value="name">Answer A–Z</option>
+            </select>
+          </label>
+          <button id="reset" class="btn">Reset</button>
+        </div>
+        <p id="base" role="status"></p>
+        <table aria-label="Share of responses in the selected group">
+          <thead><tr><th>Answer</th><th>Share</th><th>Count</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <template id="share">
+          <div class="share">
+            <div class="track" aria-hidden="true"><div class="bar"></div></div>
+            <span class="percent"></span>
+          </div>
+        </template>
+        <noscript>Enable JavaScript to explore the responses.</noscript>
+      </section>
+    </main>"""
+    return render_standalone_html(
+        title=title,
+        data_variable="ROWS",
+        data=rows,
+        body=body,
+        extra_css=CSS,
+        script=SCRIPT,
+    )
+
+
+CSS = """
+.shell { max-width: 900px; padding-top: 6vh; overflow-wrap: anywhere; }
+header { gap: 16px; padding-bottom: 24px; }
+.subtitle { margin: 0; font-size: 15px; line-height: 1.5; }
+.toolbar { justify-content: flex-start; padding: 18px; }
+label { font-size: 14px; font-weight: 600; max-width: 100%; }
+select { max-width: 100%; margin-inline-start: 4px; font: inherit; }
+button { margin-left: auto; font-size: 14px; }
+#base { margin: 20px; font-weight: 650; color: var(--accent); }
+table { font-size: 15px; font-variant-numeric: tabular-nums; }
+td, th { padding: 14px 20px; vertical-align: middle; }
+td:first-child { width: 32%; }
+td:last-child, th:last-child { text-align: right; width: 1%; white-space: nowrap; }
+tbody tr:last-child td { border: 0; }
+.share { display: flex; align-items: center; gap: 10px; text-align: right; }
+.track { flex: 1; background: var(--accent-soft); height: 12px; border-radius: 3px; }
+.bar { background: var(--accent); height: 100%; border-radius: inherit; }
+.percent { width: 7ch; }
+@media (max-width: 540px) {
+  .toolbar { align-items: stretch; flex-direction: column; }
+  label { display: grid; gap: 6px; min-width: 0; }
+  select { margin: 0; min-width: 0; }
+  button { margin: 0; }
+  th, td { padding: 12px 8px; }
+  table { font-size: 14px; }
+}
+"""
+
+SCRIPT = """
+const group = document.querySelector("#group");
+const sort = document.querySelector("#sort");
+const tbody = document.querySelector("tbody");
+const percent = new Intl.NumberFormat("en", {style: "percent", minimumFractionDigits: 1});
+for (const name of new Set(ROWS.map(row => row[0]))) {
+  group.add(new Option(name, name));
+}
+
+function render() {
+  const counts = new Map();
+  let total = 0;
+  for (const [segment, answer, n] of ROWS) {
+    if (group.value && segment !== group.value) continue;
+    counts.set(answer, (counts.get(answer) || 0) + n);
+    total += n;
+  }
+  const entries = [...counts].sort(([a, x], [b, y]) =>
+    (sort.value === "count" && y - x) || a.localeCompare(b)
+  );
+  tbody.replaceChildren();
+  document.querySelector("table").hidden = !total;
+  document.querySelector("#base").textContent = total
+    ? total.toLocaleString("en") + (total === 1 ? " response" : " responses")
+    : "No responses in this group.";
+  if (!total) return;
+
+  for (const [answer, n] of entries) {
+    const row = tbody.insertRow();
+    row.insertCell().textContent = answer;
+    const share = row.insertCell();
+    share.append(document.querySelector("#share").content.cloneNode(true));
+    share.querySelector(".bar").style.width = (100 * n / total) + "%";
+    share.querySelector(".percent").textContent = percent.format(n / total);
+    row.insertCell().textContent = n.toLocaleString("en");
+  }
+}
+
+group.onchange = sort.onchange = render;
+document.querySelector("#reset").onclick = () => {
+  group.selectedIndex = sort.selectedIndex = 0;
+  render();
+};
+render();
+"""
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("counts", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--title", required=True)
+    parser.add_argument("--group-label", default="Group")
+    parser.add_argument("--note", required=True, help="Source, unit and exclusions")
+    args = parser.parse_args()
+    if args.output.resolve() == args.counts.resolve():
+        parser.error("Choose a separate output file")
+    page = build_page(read_counts(args.counts), args.title, args.group_label, args.note)
+    args.output.write_text(page, encoding="utf-8")
