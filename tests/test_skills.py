@@ -186,6 +186,31 @@ def test_installed_interactive_page_embeds_only_grouped_data(tmp_path):
     assert embedded == [["007", "Tea, </script>", 12], ["008", "Coffee", 3]]
 
 
+def test_interactive_page_sorts_numeric_answers_offline(tmp_path):
+    import os
+
+    channel = os.environ.get("EDSL_OFFLINE_BROWSER")
+    if not channel:
+        pytest.skip("Set EDSL_OFFLINE_BROWSER=chrome to run the installed browser.")
+    playwright = pytest.importorskip("playwright.sync_api")
+    name = "edsl-interactive-html-pages"
+    _install("--target", tmp_path, "--skill", name)
+    builder = runpy.run_path(str(tmp_path / name / "scripts" / "answer_shares.py"))
+    rows = [["A", "42", 3], ["A", "7", 1], ["B", "8.5", 2], ["B", "7", 1]]
+    path = tmp_path / "answers.html"
+    path.write_text(builder["build_page"](rows, "Picks", "Prompt", "Test"), encoding="utf-8")
+    with playwright.sync_playwright() as p, p.chromium.launch(channel=channel) as browser:
+        page = browser.new_page(offline=True)
+        page.goto(path.as_uri())
+        answers = page.locator("tbody td:first-child")
+        assert answers.all_text_contents() == ["42", "7", "8.5"]
+        page.select_option("#sort", "name")
+        assert answers.all_text_contents() == ["7", "8.5", "42"]
+        page.select_option("#group", "A")
+        assert answers.all_text_contents() == ["7", "42"]
+        assert page.locator(".percent").all_text_contents() == ["25.0%", "75.0%"]
+
+
 def test_installed_self_play_example_learns_winning_moves_without_rust(tmp_path):
     name = "edsl-shared-state-rust"
     result = CliRunner().invoke(

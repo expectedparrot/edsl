@@ -94,6 +94,14 @@ tbody tr:last-child td { border: 0; }
   button { margin: 0; }
   th, td { padding: 12px 8px; }
   table { font-size: 14px; }
+  .long-answers thead { position: absolute; clip-path: inset(50%); }
+  .long-answers tbody { display: block; }
+  .long-answers tr { display: grid; grid-template-columns: 1fr 6rem; }
+  .long-answers td { width: auto; padding: 10px 16px; }
+  .long-answers td:first-child {
+    grid-column: 1 / -1; padding-bottom: 0; border: 0; line-height: 1.45;
+  }
+  .long-answers td:last-child::before { content: "n = "; }
 }
 """
 
@@ -102,6 +110,11 @@ const group = document.querySelector("#group");
 const sort = document.querySelector("#sort");
 const tbody = document.querySelector("tbody");
 const percent = new Intl.NumberFormat("en", {style: "percent", minimumFractionDigits: 1});
+const numeric = ROWS.every(([, answer]) => answer.trim() && Number.isFinite(Number(answer)));
+if (numeric) sort.querySelector('[value="name"]').textContent = "Lowest answer first";
+if (ROWS.some(([, answer]) => answer.length > 24)) {
+  document.querySelector("table").classList.add("long-answers");
+}
 for (const name of new Set(ROWS.map(row => row[0]))) {
   group.add(new Option(name, name));
 }
@@ -115,7 +128,7 @@ function render() {
     total += n;
   }
   const entries = [...counts].sort(([a, x], [b, y]) =>
-    (sort.value === "count" && y - x) || a.localeCompare(b)
+    (sort.value === "count" && y - x) || (numeric ? Number(a) - Number(b) : a.localeCompare(b))
   );
   tbody.replaceChildren();
   document.querySelector("table").hidden = !total;
