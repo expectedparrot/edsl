@@ -378,6 +378,25 @@ For direct export without a draft, supply one object for a single interview or a
 echo '[{"count":20},{"count":28}]' | ep jobs take jobs.ep --answers - --respondent coding-agent -o responses.ep
 ```
 
+## Ask about a manuscript and figures
+
+Put the manuscript and figures in a dedicated folder. Check every file before capture. A remote job includes the whole snapshot, even files hidden in the write-up or absent from its links. A question that renders `{{ scenario.file_tree }}` gets named text sections and numbered binary attachments. Use a model that accepts the image formats in the tree.
+
+```bash
+ep file-trees create packet -o paper.ep -m "Paper and one figure"
+ep surveys create --question-type free_text --question-name review --question-text 'Assess the method in {{ scenario.file_tree }}' -o survey.ep
+ep jobs build --survey survey.ep --file-tree paper.ep -o review.ep
+ep jobs preview-prompt review.ep review --expect-files 1
+```
+
+Inspect `data.user_prompt` and `data.attachments` locally. The example expects one image. For a single question, you can also run directly once sharing and inference are authorized.
+
+```bash
+ep run --question 'Assess the method in {{ scenario.file_tree }}' --name review --file-tree paper.ep --model MODEL_ID --results_description "Methods review" -o results.ep
+```
+
+Both commands use the local committed snapshot as a single scenario with the key `file_tree`. This replaces any saved scenarios for that run. Use `--scenarios` instead for a ScenarioList. Use a separate output path to preserve the original package.
+
 ## Rehearse a saved job
 
 A researcher assigns 16 employees to two versions of a survey. One version shows four activities, the other five. Each employee should report only a count. Check the saved schedule and look up an interview index for each arm.

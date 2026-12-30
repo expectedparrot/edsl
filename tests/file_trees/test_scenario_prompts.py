@@ -181,3 +181,49 @@ def test_adapter_receives_image_bytes_and_reports_text_only_models():
     model.model = "o3-mini"
     with pytest.raises(ValueError, match=r"images/figure.webp.*o3-mini"):
         validate_file_tree_inputs(model, files)
+
+
+def test_cli_file_tree_input(tmp_path, monkeypatch):
+    from edsl import Results
+
+    monkeypatch.chdir(tmp_path)
+    tree = tmp_path / "paper.ep"
+    FileTree({"old.md": "private draft"}).git.save(tree)
+    FileTree({"paper.md": "Test manuscript", "figures/chart.png": b"chart"}).git.save(tree)
+    template = "Review {{ scenario.file_tree }}"
+    Survey([question("review", template)]).git.save(tmp_path / "survey.ep")
+
+    def invoke(*args, code=0):
+        result = CliRunner().invoke(app, args)
+        assert result.exit_code == code, (result.output, result.exception)
+        return json.loads(result.output)
+
+    build = ["jobs", "build", "--survey", "survey.ep", "-o", "job.ep"]
+    binding = ["--file-tree", "paper.ep"]
+    receipt = invoke(*build, *binding)
+    assert receipt["data"]["scenario_count"] == 1
+    assert receipt["warnings"] == []
+    preview = invoke(
+        "jobs", "preview-prompt", "job.ep", "review",
+        "--expect-text", "Test manuscript", "--forbid-text", "private draft",
+        "--expect-files", "1",
+    )["data"]
+    assert preview["attachments"][0]["name"] == "figures/chart.png"
+    assert set(Jobs.load("job.ep").scenarios[0]["file_tree"]) == {
+        "paper.md", "figures/chart.png"
+    }
+
+    run = ["run", "--model", "test", "--local", "-o", "results.ep", "--name", "review"]
+    data = invoke(*run, "--question", template, *binding)["data"]
+    assert data["meta"]["completion"]["answers_validated"] == 1
+    row = Results.load("results.ep")[0]
+    assert row["prompt"]["review_user_prompt"].text == preview["user_prompt"]
+    assert row.scenario["file_tree"]["figures/chart.png"] == b"chart"
+
+    for command in (build, [*run, "--question", template]):
+        wrong = invoke(*command, "--file-tree", "survey.ep", code=2)
+        assert wrong["error"]["code"] == "UNSUPPORTED_OBJECT"
+        conflict = invoke(*command, *binding, "--scenarios", "job.ep", code=2)
+        assert conflict["error"]["code"] == "USAGE_ERROR"
+    unused = invoke(*run, "--question", "Review this.", *binding, code=5)
+    assert unused["error"]["code"] == "UNREFERENCED_FILE_TREE"

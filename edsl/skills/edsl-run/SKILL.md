@@ -13,6 +13,8 @@ ep run --question "What is the capital of France?" --model MODEL_ID --results_de
 ep results select --file results.ep --column 'answer.*' --column model.model
 ```
 
+For a manuscript and figures in a local FileTree package, use `--file-tree paper.ep` and include `{{ scenario.file_tree }}` in the question. The entire committed snapshot becomes one scenario. Check that all files may be shared. See `edsl:edsl-file-trees` for local preview before submitting.
+
 If choosing a model, `ep models --text --sort input-price --limit 5` returns IDs, services and prices. Check cloud access with `ep auth status` and `ep check`. Foreground runs wait and require `--output`. The JSON receipt identifies the saved Results. Read answers from that file.
 
 ```bash
