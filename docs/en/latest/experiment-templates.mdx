@@ -1,0 +1,1033 @@
+---
+title: "Experiment templates"
+description: "Configure, validate and rehearse economic experiments as portable data."
+---
+
+An experiment template is a JSON document containing parameters, a native EDSL
+`WorkflowExperiment`, and reproducible response/check cases. It does not contain
+Python callbacks or select a game-specific server implementation. The generic
+compiler expands the document, and the usual workflow runtime executes it.
+
+## Discover, build and serve
+
+```bash
+ep orchestration templates list
+ep orchestration templates show ultimatum
+ep orchestration templates build ultimatum \
+  --parameters '{"endowment":20,"rounds":3,"groups":2}' --output ultimatum.json
+ep orchestration validate --file ultimatum.json
+ep orchestration serve --file ultimatum.json --output ultimatum-run/
+```
+
+Build a mixed human/AI game by assigning the last N human roles in each group's
+saved roster to a model:
+
+```bash
+ep orchestration templates build trust --output trust.json \
+  --ai-players 1 --model gpt-4.1-mini --service openai
+```
+
+For this template the sender remains human and the trustee becomes AI. Inspect the
+saved experiment to verify assignments before serving it. Model parameters can be
+supplied as a JSON object using `--model-parameters`. Building and validating do not
+call models; serving configured AI participants does.
+
+To add a new experiment, copy and edit a template's data file, then pass its path:
+
+```bash
+ep orchestration templates show my-protocol.json
+ep orchestration templates build my-protocol.json --output experiment.json
+```
+
+No registration, new Python class, callback, or new server route is required.
+The saved experiment records the source template fingerprint and all resolved
+parameter values. Changes to parameters require a new experiment and run directory.
+
+## Rehearse and inspect evidence
+
+```bash
+ep orchestration templates rehearse trust --output trust-rehearsals/
+ep orchestration templates rehearse ultimatum --case reject --output reject-rehearsal/
+ep orchestration check-item trust-rehearsals/return-limit/ \
+  --step g1-r1-return --participant group-1-trustee
+```
+
+Rehearsals submit the template's recorded decisions through the same validation
+and coordinator as browser participants. They make no model calls, including for
+templates with LLM executor bindings. Each case saves the pinned experiment,
+workflow/state databases, frozen question renders and history, plus a successful
+`rehearsal.json` receipt only after all checks pass.
+
+Cases check participant-visible text, excluded information, displayed numerical
+bounds, exact derived outcomes, persisted shared-state fields, and rejection of invalid decisions. Responses are
+applied in their declared order among currently ready tasks, allowing tie cases
+to test reversed arrival order. These are software rehearsals, not behavioral
+observations from people or AI.
+
+## Current catalog
+
+| Family | Templates |
+| --- | --- |
+| Allocation and social preferences | `dictator`, `ultimatum`, `impunity`, `trust`, `gift-exchange`, `third-party-punishment` |
+| Bargaining | `nash-demand`, `alternating-offers` |
+| Matrix games | `prisoners-dilemma`, `stag-hunt`, `chicken`, `battle-of-sexes`, `battle-of-sexes-message`, `matching-pennies` |
+| Social dilemmas | `public-goods`, `threshold-public-good`, `volunteers-dilemma`, `public-goods-punishment`, `percentage-punishment`, `common-pool-resource`, `quadratic-resource` |
+| Coordination | `minimum-effort`, `median-effort`, `market-entry`, `beauty-contest`, `travelers-dilemma` |
+| Markets | `cournot`, `bertrand`, `posted-offer`, `call-market`, `continuous-double-auction`, `asset-market`, `continuous-asset-market` |
+| Auctions | `first-price-auction`, `second-price-auction`, `all-pay-auction`, `procurement-auction`, `common-value-auction`, `multi-unit-auction`, `dutch-auction`, `ascending-auction` |
+| Individual choice | `risk-mpl`, `time-mpl`, `allais`, `ellsberg`, `bdm`, `sequential-search` |
+| Competition and labor | `tullock-contest`, `real-effort-piece-rate`, `real-effort-tournament`, `compensation-choice` |
+| Matching | `deferred-acceptance`, `serial-dictatorship` |
+| Information | `sender-receiver`, `costly-signaling`, `belief-elicitation`, `binarized-belief`, `information-cascade`, `peer-prediction` |
+
+Read each template's `description`, `information_policy`, `parameters`, and
+`limitations`. For example, the auction templates currently have three bidders,
+fixed configurable private values/costs, one object, and deterministic priority
+ties. Forward auctions interpret zero as abstention. The all-pay mechanism charges
+every submitted bid, even when no bid meets reserve. Procurement pays the winning
+supplier its bid. Beauty-contest ties split the prize. These explicit treatments
+should not be described as replications of an unspecified published study.
+
+Groups and roles are fixed across rounds. Feedback contains only information
+declared by the template; recalling a participant's own feedback does not reveal
+other participants' records. Accounting is in experimental tokens. No banking,
+actual money disbursement, recruitment, or public hosting is performed.
+
+`common-value-auction` draws one common integer value for the item and gives each
+of three bidders a private signal equal to that value plus independent uniform
+integer noise. Value bounds and maximum signal error are common knowledge;
+signals may fall outside the value range. This follows the information structure
+used in [common-value auction experiments](https://www.econport.org/econport/request?page=man_auctions_exp_winnerscurse),
+with discrete draws and explicitly limited feedback. Configure `payment_rule` as
+`first_price` or `second_price`. Positive bids at least the reserve qualify, zero
+abstains, and bidder-number priority breaks ties independently of arrival order.
+The second-price rule charges the larger of reserve and second eligible bid,
+or reserve when only one bidder qualifies. Winner payoff is actual value minus
+price, including losses. Feedback reveals value, winner, price and own payoff;
+other private signals and losing bids remain hidden. There is no cumulative
+bankroll or bankruptcy treatment, and no automatic winner's-curse classification.
+
+`multi-unit-auction` gives three bidders private, nonincreasing marginal values
+for two units each. They submit two nonincreasing bids on a configurable price
+grid; zero abstains for that unit. The highest positive bids meeting reserve
+receive the available units, with bidder-number and then unit-number tie priority.
+The `uniform` payment rule charges the highest losing eligible bid or reserve,
+whichever is larger, for each winning unit. If no eligible bid loses, price is
+reserve. The `discriminatory` rule charges each winning unit its own bid.
+These are the [uniform and pay-as-bid formats](https://www.ausubel.com/auction-papers/demand-reduction-restud.pdf),
+not multi-unit Vickrey externality payments. Rehearsals demonstrate that reducing
+the second-unit bid can lower the uniform price while leaving the bidder's
+allocation unchanged. This is a mechanism example, not observed behavior.
+
+The form is a native choice table whose descending price columns enforce
+nonincreasing marginal bids. Supply ranges from zero to six; reserves may lie
+between grid points. Feedback releases own quantity, payment, unit value and
+payoff, plus the price in the uniform treatment. Other values and bids stay hidden.
+Losses are retained, and no cash or bankruptcy constraint is imposed.
+
+`bertrand` collects sealed prices for a homogeneous good with common unit costs
+and unlimited capacity. The lowest price determines linear market demand;
+firms tied at that price split divisible demand equally. Profit is price minus
+unit cost, multiplied by quantity sold. Feedback reveals the minimum price,
+total demand, and own quantity/profit. Treatments include ties, fractional
+prices, zero demand, and below-cost losses.
+[Bertrand experiment background](https://www.econport.org/content/experiments/exeter/BertrandCompetition.html)
+
+`posted-offer` has two private-cost sellers post prices simultaneously, followed
+by four private-value buyers shopping in a fixed sequence. Each buyer can buy
+one unit or pass. Available answer options exclude sold-out and unaffordable
+sellers. The native shared-state command checks stock and cash again and
+atomically records the purchase, payment, remaining inventory and profits.
+Each round resets inventory and purchasing budgets; only sold units incur
+production costs. Purchasing cash limits spending and is not an extra payoff.
+
+Seller costs, capacities, buyer values and budgets are configurable. This is a
+fixed-capacity, fixed-order treatment with no price revision or resale, rather
+than an exact replication of a particular posted-offer study. Buyers see public
+prices and remaining stock; private costs and values are withheld. Feedback
+reports own sales/payment and profit. Browser and test-model participants use
+the same answer contract and settlement rules.
+[Posted-offer institution background](https://www.cambridge.org/core/books/abs/papers-in-experimental-economics/comparison-of-postedoffer-and-doubleauction-pricing-institutions/1040FED0B4C054A3F7E2496DC7F69D94)
+
+```bash
+ep orchestration templates build bertrand --parameters '{"players":3,"rounds":4}' --output prices.json
+ep orchestration templates build posted-offer --parameters '{"capacities":[1,3],"buyer_budget":60}' --output shopping.json
+ep orchestration templates rehearse posted-offer --output shopping-rehearsals/
+```
+
+`call-market` collects sealed orders from three buyers and three sellers, each
+with two separately valued units. Each unit receives a price limit from a
+configurable discrete grid or `Pass`; zero is an active order. Bids rank from
+highest to lowest and asks from lowest to highest. Equal prices prioritize
+trader number, then unit number, independently of submission time. Ranked pairs
+trade while the bid covers the ask, including equality.
+
+All trades receive one uniform price. The clearing interval's lower bound is
+the larger of the last accepted ask and highest rejected bid. Its upper bound
+is the smaller of the last accepted bid and lowest rejected ask. Absent rejected
+orders use the price grid's endpoints. The midpoint of this interval is the
+price; without trades, price is `null`. For example, bids of 100 and 60 against
+asks of 10 and 90 yield one trade at 75: the rejected orders bound the interval
+to [60, 90].
+
+Buyer payoff is the value of filled units minus payment; seller payoff is
+revenue minus the costs of filled units. The serialized state machine records
+matched units, balanced transfers and induced surplus atomically when the last
+order arrives. Participants see public price/volume and their own fills,
+transfers and payoff. Other orders and private valuations remain hidden.
+
+This is a fully funded, fixed-role call-market treatment with fresh inventory
+each round. It has no order revision, credit limits, within-round calls, or
+inventory carryover, and is not an exact replication of a published protocol.
+Call markets and continuous trading remain distinct mechanisms.
+[Call-market experimental background](https://authors.library.caltech.edu/records/ty77j-fcx55)
+
+```bash
+ep orchestration templates build call-market --parameters '{"price_tick":5,"price_levels":20,"rounds":3}' --output call-market.json
+ep orchestration templates rehearse call-market --output call-market-rehearsals/
+```
+
+`continuous-double-auction` has two buyers and two sellers acting independently
+against a shared order book. A one-unit limit order matches a compatible resting
+order immediately; better prices take priority, then earlier accepted orders.
+Execution uses the resting order's price. Nonmarketable orders remain open until
+filled, cancelled, or expired. Each trader may have one outstanding order and
+must cancel it before repricing. Cash and inventory are checked atomically.
+
+Each participant has a separate action chain, so a seller can post, cancel and
+reprice while buyers are still deciding. A live observation panel shows anonymous
+open quotes, transaction prices, and the participant's own account/order/result.
+Polling updates that panel without replacing entered answers. Each action retains
+the recorded observation it used and executes against current state. Humans and
+models use the same form and command contracts.
+
+`Finish` ends a trader's participation and expires their open order. The final
+allowed action executes and then expires any remaining own order. Rejected
+admission attempts and cancellations consume actions. Set `duration_seconds`
+above zero to add a common Ready barrier and an absolute trading deadline.
+At expiry, pending actions automatically become Finish, resting orders expire,
+and completed trades remain intact. Timeout answers record a fresh server
+observation and are explicitly attributed as automatic. A late model answer
+cannot trade after closing. The action allowance still applies; everyone
+finishing early settles the round early.
+
+The default `duration_seconds: 0` has no clock and may wait for a disconnected
+trader. Buyer/seller roles are fixed, with private constant per-unit values/costs,
+no borrowing or resale, and fresh accounts each round. Accounting uses
+floating-point tokens, not money transfers.
+[Continuous auction institution background](https://pmc.ncbi.nlm.nih.gov/articles/PMC4599443/)
+
+```bash
+ep orchestration templates build continuous-double-auction \
+  --parameters '{"action_limit":4,"buyer_cash":200,"seller_inventory":2}' \
+  --output continuous-market.json
+ep orchestration serve --file continuous-market.json --output continuous-market-run/
+ep orchestration templates rehearse continuous-double-auction \
+  --case cancel-and-reprice --output continuous-market-rehearsals/
+```
+
+Use `serve` for this template. Batch execution, the virtual-time simulator and
+the current Humanize adapter do not implement live observations. It has not been
+deployed to coopr.
+
+## Risk and time price lists
+
+Both templates use a native matrix question and a serialized `ChoiceTable`
+response contract. Humans see one radio choice per row; EDSL model interviews
+receive the same rows and options. Submissions must contain exactly those rows
+and literal option values. Multiple switching is allowed by default; setting
+`require_monotone` to `true` requires choices ordered A then B.
+
+```bash
+ep orchestration templates build risk-mpl \
+  --parameters '{"groups":4,"rounds":1,"seed":"replace-with-private-study-seed"}' \
+  --output risk.json
+ep orchestration templates rehearse risk-mpl --output risk-rehearsals/
+ep orchestration templates build time-mpl \
+  --parameters '{"sooner_days":7,"later_days":37}' --output time.json
+```
+
+`risk-mpl` uses ten paired lotteries with increasing probabilities of the high
+outcome. Default A outcomes are 200/160 tokens and B outcomes 385/10 tokens,
+scaling the low-payoff amounts in
+[Holt and Laury (2002)](https://lorko.sk/wp-content/uploads/2023/10/HoltLaury2002.pdf)
+by 100. One row is selected uniformly per round; an independent integer draw
+from 1 to 10 selects its high outcome when the draw is at most the row number.
+The saved outcome records the row, chosen lottery, draw, and token payoff.
+
+`time-mpl` offers a fixed sooner amount against increasing later amounts. Amounts,
+increments, row count and both delays are configurable. This follows the general
+[multiple-price-list approach to time elicitation](https://pmc.ncbi.nlm.nih.gov/articles/PMC10489299/),
+without claiming replication of a particular study. One row is selected per
+round, recording its amount and delay measured from that round's end. It does
+not schedule a transfer or estimate a discount rate.
+
+Selection uses the native seeded workflow expressions. Group, round and draw
+purpose have distinct keys; the seed is pinned with the experiment. No selection
+is released before the choice is submitted, and retries or restart cannot reroll
+it. The public default seeds are for demonstrations: fieldwork should supply a
+fresh private seed. This is reproducible pseudorandom selection, not a public
+commitment or a physical lottery. Repeated rounds each settle one row and recall
+only the decision maker's own choices and feedback.
+
+## Common-consequence choices, ambiguity and valuation
+
+`allais` presents two choices together: a certain low award versus a lottery
+with 89% low, 10% high and 1% zero; then 11% low versus 10% high, with zero
+otherwise. Defaults are 100/500 tokens. One question is selected uniformly for
+payment, with an independent integer outcome draw. This implements the
+[Allais common-consequence comparison](https://www.fondationmauriceallais.org/leconomiste/risque/)
+with scaled stakes and a random-question payment treatment. It does not classify
+participants as rational or irrational, or infer a utility function. The payment
+treatment itself introduces a compound lottery and is not part of a claim to
+replicate the original hypothetical questionnaire.
+
+`ellsberg` uses the [three-color urn](https://en.wikipedia.org/wiki/Ellsberg_paradox):
+30 Red balls and 60 Black/Yellow balls in an undisclosed mixture. Choices are
+Red versus Black, and Red-or-Yellow versus Black-or-Yellow. One question pays.
+The investigator configures `black_count`; the participant sees neither that
+count nor a prior over mixtures. Feedback shows only the selected choice,
+drawn color and payoff. The numbered draw is also hidden because it would
+provide information beyond the color. Composition remains fixed across rounds,
+with replacement; past colors can inform beliefs. Keep the experiment definition
+and seed private from participants, including AI agents.
+
+`bdm` records a buying bid bounded by available cash. An independent uniform
+integer price from zero through `cash` is drawn after submission. A bid at least
+that price buys one item at the drawn price; equality and a zero-price purchase
+are included. This is the buying form of the
+[BDM valuation mechanism](https://myscp.onlinelibrary.wiley.com/doi/full/10.1002/arcp.1103).
+In default `induced_value` mode, payoff equals remaining cash plus the purchased
+item's token redemption value. In `goods` mode, `player` records remaining cash
+and `item_units` separately records allocation; no subjective utility is assigned.
+`item_description` is literal public data, including any HTML or template syntax.
+No goods are delivered. The discrete price grid gives intervals of equivalent
+bids, and the bid range is cash-constrained; strict truthful revelation is not
+claimed.
+
+```bash
+ep orchestration templates build allais --output allais.json
+ep orchestration templates build ellsberg \
+  --parameters '{"black_count":17,"seed":"replace-with-private-study-seed"}' \
+  --output ellsberg.json
+ep orchestration templates build bdm \
+  --parameters '{"mode":"goods","cash":100,"item_description":"one reusable cup"}' \
+  --output bdm.json
+```
+
+All three use ordinary numerical or multiple-choice questions and native workflow
+expressions. Both answers in each paired-choice form must be accepted before its
+draws become available. Restart and identical retries retain the same outcomes.
+Every configured round settles independently; no money is transferred.
+
+## Sequential search and lottery contests
+
+`sequential-search` presents independent uniform integer offers over a finite
+draw horizon. The first offer is free; each Continue charges `search_cost` and
+reveals exactly one new offer. Accept ends the round, skipping all remaining
+decisions. With `recall: true`, acceptance takes the best observed offer; otherwise
+it takes the current offer. The final draw must be accepted. Payoff is the accepted
+offer minus all search costs, including possible losses; there is no outside option.
+Each new round resets the search. These are explicit treatments within the
+[sequential search and recall family](https://pubsonline.informs.org/doi/10.1287/mksc.22.4.503.24909),
+not a timed job-search replication. Shared state stores only observed offers and
+keeps advancement, cost and settlement atomic. A resumed submission cannot buy
+another draw or charge again.
+
+`tullock-contest` has three players allocate a whole-token endowment between
+Effort and Keep. Effort is spent whether the player wins or loses. When total
+effort is positive, one ticket per effort token implements winning probability
+equal to own effort divided by total effort. If everyone spends zero, the prize
+goes uniformly to one of the three players. This is the classic linear
+[Tullock lottery contest](https://www.edegan.com/pdfs/Konrad%20%282007%29%20-%20Strategy%20in%20Contests-An%20Introduction.pdf),
+with no winner refund. Choices remain sealed until everyone submits; feedback
+then shows efforts, winner, and own payoff. Payoff equals Keep plus the prize for
+the winner. Each round has a fresh endowment and independently keyed draw.
+
+```bash
+ep orchestration templates build sequential-search \
+  --parameters '{"recall":false,"max_draws":5,"search_cost":2.5}' --output search.json
+ep orchestration templates build tullock-contest \
+  --parameters '{"endowment":20,"prize":40,"groups":2}' --output contest.json
+```
+
+The contest uses an allocation-vector contract with `whole_numbers: true`.
+Fractional allocations fail before a submission intent is saved; integer-valued
+budget replies are canonicalized to integers. The browser exposes this input
+constraint with unit steps. Existing divisible-budget contracts are unchanged.
+
+## Matching with capacities and outside options
+
+`deferred-acceptance` and `serial-dictatorship` collect sealed rankings from four
+applicants for North, South, East and Unmatched. Each applicant has private,
+configurable token values for all four outcomes. Schools below Unmatched are
+unacceptable; putting it first rejects every school. Capacities can be zero or
+larger than one. Each round resets capacities and reveals only own assignment
+and payoff. No actual admissions or payments occur.
+
+The [matching mechanisms](https://link.springer.com/article/10.1007/s10683-020-09667-7)
+are implemented as native collection expressions:
+
+- Deferred acceptance processes applicant proposals until every applicant is
+  tentatively held or has exhausted acceptable schools. Each school retains its
+  highest-priority applicants up to capacity, displacing earlier applicants when
+  appropriate. Public institution priorities are strict permutations of all four
+  applicants; every applicant is acceptable to each institution.
+- Serial dictatorship processes a public, fixed applicant order. Each applicant
+  receives the highest-ranked acceptable school with remaining capacity. Submission
+  arrival does not affect that order. This is fixed-priority allocation, not random
+  serial dictatorship.
+
+The shipped definitions embed native folds and bounded iteration; they do not
+depend on a registered Python matching algorithm. Stability checks for DA concern
+the submitted rankings and specified school priorities, not inferred true preferences.
+
+```bash
+ep orchestration templates build deferred-acceptance \
+  --parameters '{"capacity_north":2,"capacity_south":1,"capacity_east":0}' \
+  --output matching.json
+ep orchestration templates build serial-dictatorship \
+  --parameters '{"priority_order":["Applicant 4","Applicant 3","Applicant 2","Applicant 1"]}' \
+  --output priority.json
+```
+
+The generic live rank form uses ordered selectors with no duplicate choices.
+Native `QuestionRank` serializes its `use_code` setting explicitly, preserving the
+same literal options through Survey and workflow round trips.
+
+## Private information, communication and beliefs
+
+`sender-receiver` implements a finite cheap-talk game inspired by
+[Crawford and Sobel](https://www.haverford.edu/sites/default/files/CrawfordSobel1982.pdf).
+A seeded uniform integer state is shown to the sender. The sender sends a
+costless label or free-text message; the receiver chooses an integer action.
+Both have quadratic losses, with a configurable bias shifting the sender's ideal
+action. The state, action and own payoff are revealed after the receiver acts.
+This is a discrete treatment, not a replication of the continuous-state model or
+a costly signaling game.
+
+```bash
+ep orchestration templates build sender-receiver \
+  --parameters '{"message_format":"free_text","bias":1,"rounds":3}' \
+  --output communication.json
+ep orchestration templates rehearse sender-receiver --output communication-rehearsals/
+ep orchestration templates build belief-elicitation \
+  --parameters '{"prior_percent":25,"signal_accuracy":75}' --output beliefs.json
+```
+
+The shared-state view returns no hidden state to the receiver before settlement.
+The browser receives rendered questions, not machine definitions or seeds.
+Messages inserted into workflow questions are literal data: Jinja-looking text
+and HTML are not executed by the local renderer. A fresh native state instance
+for each group and round keeps messages and settlement independent; earlier own
+experience is explicitly recalled. Supply a fresh private `seed` for fieldwork
+rather than the public demo seed.
+
+`belief-elicitation` draws a Red/Blue event from the configured prior. With
+`observe_signal: true`, the participant receives one signal with symmetric
+accuracy and reports a probability; setting it to `false` elicits a report with
+only the known prior. Reports can be fractional percentages. Settlement records
+`1 - (p - y)^2`, where `p` is the report divided by 100 and `y` indicates Red,
+and pays `prize` times that score in tokens. The event and Bayesian benchmark
+are hidden until submission. This provides both known-probability elicitation
+and a Bayesian-updating treatment.
+
+Quadratic scoring is proper for expected-score maximizers. Risk preferences and
+stakes in the event can change monetary incentives; this implementation is not a
+binarized scoring rule. See the
+[belief-elicitation handbook chapter](https://healy.econ.ohio-state.edu/papers/Healy_Leo-BeliefsChapter.pdf)
+for the distinction. Token accounting does not send payments.
+
+`information-cascade` gives participants independent private signals about one
+common urn and asks for predictions in sequence. A later participant sees the
+ordered earlier predictions, never the earlier signals. Correct predictions
+earn the configured prize; the urn and own payoff are revealed after everyone
+has acted. The default signal accuracy is exactly two thirds, using integer
+numerator/denominator parameters. The mechanism follows the binary-urn structure
+of [Anderson and Holt](https://econweb.ucsd.edu/~jandreoni/Econ264/papers/Holt%20Anderson%20AER%201997.pdf),
+with a fixed player order rather than a full replication of their protocol.
+Scripted cascade cases verify information and payoffs, not behavioral herding.
+
+`peer-prediction` collects sealed private-signal reports about a common state.
+Each report implies a conditional probability of the designated peer reporting
+Red, calculated from the known prior and signal accuracy. A quadratic score
+compares that probability with the peer's actual report. The reference peer is
+the next numbered participant, with the last referring to the first. Settlement
+displays only own report, that peer's report and own payoff. Neither the hidden
+state nor other private signals is displayed.
+
+This is a binary common-prior treatment of the
+[peer-prediction method](https://www.presnick.people.si.umich.edu/papers/elicit/FinalPrePub.pdf).
+Truthful reporting is a best response to truthful peers for expected-score
+maximizers under the declared signal model. It does not uniquely enforce
+truthfulness or prevent coordinated misreporting. Its prior must be strictly
+between zero and one, and signal accuracy must exceed one half. Both templates
+use independent group-round state and explicit own recall in repeated rounds.
+
+```bash
+ep orchestration templates build information-cascade \
+  --parameters '{"players":6,"groups":2}' --output cascade.json
+ep orchestration templates rehearse information-cascade --output cascade-rehearsals/
+ep orchestration templates build peer-prediction \
+  --parameters '{"players":4,"prior_percent":25}' --output peer-reports.json
+```
+
+The coverage map, protocol differences and verification evidence are recorded in
+`docs/experimental-economics-template-plan.md`. These templates implement specific
+treatments within each family; they do not claim every published variant.
+
+## Stateful group experiments
+
+```bash
+ep orchestration templates rehearse public-goods-punishment --output punishment-checks/
+ep orchestration templates rehearse common-pool-resource --output resource-checks/
+ep orchestration templates build public-goods-punishment \
+  --parameters '{"groups":1,"players":4,"rounds":2,"budget":5}' \
+  --ai-players 3 --model gpt-4.1-mini --service openai --output punishment.json
+ep orchestration serve --file punishment.json --output punishment-run/
+```
+
+These templates include a native shared-state machine scoped by group. They use
+the standard serialized commands, requirements, effects and views; neither adds
+a game-specific Python runtime function. A single template binding holds the
+machine definition used by every read and write.
+
+In **public goods with targeted punishment**, contribution decisions finish
+before the group sees contributions labeled by player number. Each player then
+allocates a bounded vector of points to the other players. The browser provides
+a budget form, and AI participants answer the native EDSL budget question. Both
+produce the same recipient-keyed allocation. Self-targets, missing recipients,
+negative values and overspending are rejected before accepting a submission.
+The last accepted vector settles the round atomically, recording the complete
+sanction matrix, each payoff and cumulative earnings. The rule uses linear costs
+and deductions, allows negative earnings and has a separate spending cap; it is
+not an exact replication of every published punishment treatment.
+
+In **renewable common-pool resources**, participants submit sealed extraction
+requests against the same starting stock. If demand exceeds stock, allocation
+is proportional to requests. Otherwise each receives their request. The
+remaining stock grows at the configured rate, capped by capacity; zero stock
+stays at zero. Settlement and next-round stock are one atomic transition, so
+arrival order does not confer priority. This is a renewable-stock treatment,
+distinct from static appropriation games with quadratic production functions.
+
+Both templates show own earnings and preserve own decision history. A restored
+run uses the saved machine identity and databases. Tests interrupt settlement
+after its state commit and verify recovery without charging or harvesting twice.
+The live server serializes submissions within its owner process; it does not
+claim to be a distributed multi-server scheduler.
+
+## Sequential preferences and bargaining
+
+**Gift exchange** has an employer choose a wage and a worker then choose one of
+ten effort levels with an explicit cost table. Employer earnings are
+`(productivity - wage) × effort`, where effort is the selected level divided by
+ten; worker earnings are wage minus the corresponding cost. The default induced
+costs follow the familiar specification discussed in the
+[Fehr–Schmidt handbook chapter](https://crest.science/wp-content/uploads/2020/02/Fehr-and-Schmidt-Handbook.pdf).
+This template uses induced effort costs, not a real-effort task or a labor market.
+
+**Third-party punishment** adds an independent observer to a dictator allocation.
+The observer sees the transfer and can spend its own endowment to reduce the
+dictator's payoff. A parameter controls whether dictator earnings are floored at
+zero; spending is still charged in full when the floor binds. The recipient
+keeps the original transfer. These roles and the default one-to-three sanction
+ratio follow the [third-party punishment game description](https://web.mit.edu/14.193/www/MITLecture9-12TheoriesofSocialPreferences.pdf).
+
+**Traveler's dilemma** uses two sealed integer claims. Equal claims pay each
+claimant that amount. Unequal claims pay the lower claim to both, plus the
+configured reward to the lower claimant and minus that amount to the higher
+claimant. This follows [Basu's description](https://www.scientificamerican.com/article/the-travelers-dilemma/);
+the template exposes its claim interval and reward as parameters.
+
+**Alternating offers** supports one to eight turns per negotiation, separate
+discount factors, and explicit disagreement values:
+
+```bash
+ep orchestration templates build alternating-offers \
+  --parameters '{"turns":3,"rounds":2,"discount_a":0.5,"discount_b":0.25,"disagreement_a":8,"disagreement_b":12}' \
+  --output bargaining.json
+ep orchestration templates rehearse alternating-offers --output bargaining-checks/
+```
+
+Player A proposes first. An offer specifies the responder's share of the raw
+pie. Agreement on turn `t` pays each player's raw share times their discount
+factor raised to `t-1`. Rejection swaps roles; rejection on the last turn pays
+the configured disagreement values times the final-turn multipliers. Acceptance
+skips all subsequent offers and responses. Each group and repeated negotiation
+uses its own shared-state scope. The branching workflow and settlement machine
+are both serialized data, using the standard runtime.
+
+Rehearsals cover first-, second- and final-turn acceptance, deadline exhaustion,
+asymmetric/zero discounting, and the full eight-turn horizon. Separate tests
+interrupt acceptance after the state commit, restore the run without changing
+payoffs, and check an actual EDSL test-model counteroffer prompt.
+
+## Template format
+
+A template has `type: "workflow_experiment_template"`, `version: 1`, a name,
+description, family, parameter schemas, `experiment`, and `rehearsals`. The
+experiment body expands into the ordinary serialized `WorkflowExperiment` schema.
+Unknown parameters and unsupported schema constraints fail explicitly.
+
+Parameter schemas support strict `integer`, `number`, `boolean`, `string`, `array`,
+and `object` types; `default`, `enum`, numerical bounds, and array item/length
+constraints. Optional `constraints` contain a boolean condition and an error
+message for relationships between parameters, such as the public-goods multiplier
+being smaller than group size.
+
+| Data form | Meaning |
+| --- | --- |
+| `{"$param":"endowment"}` | Insert a parameter or local value without converting its type. |
+| `{"$literal":VALUE}` | Preserve content without expansion, such as JavaScript containing `${name}`. |
+| `"Round ${r}"` | Interpolate a scalar into a string; runtime Jinja remains untouched. |
+| `{"$eval":EXPRESSION}` | Evaluate a native shared-state expression with parameters/locals in the `input` and `constant` namespaces. |
+| `{"$if":CONDITION,"then":VALUE,"else":VALUE}` | Select one branch using a strict boolean condition. |
+| `{"$let":{"previous":EXPRESSION},"body":VALUE}` | Introduce local values without shadowing existing names. |
+| `{"$answer":"question_name"}`, `{"$current":["agent","slot"]}` | Preserve native shared-state references for resolution when a participant submits. |
+| `{"$for":{"var":"r","range":[1,{"$param":"rounds"}]},"body":[...]}` | Expand an inclusive integer range; loop results are spliced into containing arrays. |
+
+Loops may alternatively specify `items` instead of `range`. Expansion is bounded
+by size, depth, and loop limits, and duplicate expanded map keys are rejected.
+Parameter arithmetic uses the existing EDSL shared-state interpreter. The template
+language does not evaluate Python, import modules, read files, or register callbacks.
+
+Runtime numerical constraints are part of the frozen questionnaire. In the trust
+game, for example, a transfer of 2 with multiplier 3 creates a return question
+whose maximum is 6, for both browser and AI delivery. Invalid returns are rejected
+before a submission intent or payoff update is recorded.
+
+Identity-aware payoff maps can use the serializable `submission_participant`
+expression alongside `submission_value`, as well as generic collection `length`
+and `contains` expressions. This lets a template assign a single auction winner
+or split a prize without adding an auction-specific runtime operator.
+
+For hosted rendering, a step's `metadata.humanize_schema` may contain existing
+Humanize CSS and question JavaScript settings. Workflow validation checks the
+schema, and `HumanizeDeliveryAdapter` forwards it through the normal hosted API,
+including its access/review checks. The local live renderer rejects these settings
+because it does not implement that presentation surface. See the repository's
+`docs/empirica-coopr-experiment-design.md` for the inspected coopr integration
+points and the proposed persistent-session interface.
+
+`dutch-auction` offers one item at decreasing discrete prices. A Pass leaves
+other bidders active; the first Buy accepted by the state service wins and
+withdraws outstanding offers. With the default `price_seconds: 0`, all three
+Pass responses advance the price. With positive `price_seconds`, a common Ready
+barrier starts fixed-duration price periods: early responses do not accelerate
+the next price, and silence becomes an attributed automatic Pass at expiry.
+All passing at the final price produces no sale. Feedback reveals the winner,
+price and own payoff. Private values, nonnegative price levels, and repeated
+independent groups are configurable.
+
+`ascending-auction` is a discrete Japanese/English-style exit auction. Active
+bidders submit sealed Stay/Drop choices at each price. Exits are irreversible,
+and the next level reveals the remaining bidder count. A sole stayer buys at the
+current price. If all remaining bidders drop at a later price, fixed bidder
+priority selects a winner at the previous price they already accepted; all
+opening-price dropouts produce no sale. Multiple stayers at the price cap also
+use fixed priority. These grid and tie rules are explicit treatments, not a claim
+of equivalence to continuous English auctions. The default `price_seconds: 0`
+advances after responses. Positive `price_seconds` fixes each price period's
+opening and closing times from a common Ready barrier. Silence becomes an
+attributed automatic Drop; if all remaining bidders time out, the explicit
+previous-price rule still applies. These clocks continue across refreshes,
+disconnects and restarts, including missed periods during downtime.
+
+```bash
+ep orchestration templates build dutch-auction \
+  --parameters '{"price_seconds":10}' --output timed-dutch.json
+ep orchestration templates build ascending-auction \
+  --parameters '{"price_seconds":10}' --output timed-ascending.json
+ep orchestration templates build continuous-double-auction \
+  --parameters '{"duration_seconds":120,"action_limit":50}' --output timed-market.json
+```
+
+Use the local `ep orchestration serve` runtime for timed treatments. The batch,
+virtual-time simulation and current Humanize adapters reject timer metadata
+before execution; coopr hosting is a separate integration.
+
+`binarized-belief` asks for 100 whole probability points across Red and Blue.
+After the event, its quadratic score determines the number of winning tickets
+out of 10,000; an independent payment draw pays either the full fixed prize or
+zero. Integer percentage reports make this implementation exact on its report
+grid. The event and payment draw stay hidden until submission. Optional private
+signals, known priors, and posterior feedback support Bayesian-updating tasks.
+The template states the preference assumptions behind fixed-prize incentives;
+it does not promise truthful reporting for every preference model.
+
+`costly-signaling` gives a worker private ability and a type-dependent education
+cost, then lets two employers compete with sealed wage offers after observing
+education. The highest offer hires automatically, including zero; employers may
+also make no offer. Education is sunk even without employment. Ties favor the
+first employer by fixed identity, and overbidding can generate employer losses.
+The type is revealed only at settlement. This finite Spence-style treatment has
+no bargaining, screening contracts, worker rejection, or productivity gain from
+education; it does not assert that observed choices form an equilibrium.
+
+`quadratic-resource` allocates effort between a fixed-return outside activity
+and a shared resource with quadratic total production and proportional output
+shares. Its four-player default distinguishes efficient total effort from Nash
+appropriation. Parameters must keep output nonnegative over the feasible range.
+This static resource resets each round; it does not model renewable stock.
+
+`percentage-punishment` first reveals contributions, then collects a separate
+0–10 point decision for each other player in a native choice table. Each received
+point removes 10% of first-stage income, capped at that income. Sending costs
+follow an explicit nonlinear schedule and are subtracted afterward, so final
+payoffs can be negative. Only own sending cost, received total and payoff are
+revealed. Stable player labels and fractional contributions are declared design
+differences from anonymous-label treatments in the cited paper.
+
+`asset-market` trades a finite-lived dividend asset in one sealed uniform-price
+call per period. Four traders can switch sides while cash and holdings persist.
+Unfunded buy orders and sells without inventory are recorded and ignored. Each
+period's common dividend goes to the post-trade owners, and can fund later
+purchases. Remaining expected dividends are shown; assets expire after the last
+payment with no salvage value. Final cash is the payoff. This is a finite-horizon
+asset-market treatment, not the continuous timed institution of the cited bubble
+experiments, and its software rehearsals are not evidence of behavioral bubbles.
+
+## Timed effort and compensation choice
+
+`real-effort-piece-rate` and `real-effort-tournament` give four workers a common
+work period, with independent progress through problems that sum five two-digit
+numbers. Piece rate pays `piece_rate` per correct answer. Tournament pays the
+highest scorer `tournament_rate` per correct answer and others zero; tied top
+scores use a uniform seeded draw. Problems are common within a block and freshly
+seeded for each block and group-round.
+
+```bash
+ep orchestration templates build real-effort-piece-rate \
+  --parameters '{"task_count":20,"duration_seconds":300,"piece_rate":1}' \
+  --output effort.json
+ep orchestration serve --file effort.json --output effort-run/
+```
+
+The timer begins when every worker selects Ready. All problems in that block
+reference the same persisted deadline. Submitting unlocks the worker's next
+problem without waiting for peers. Wrong answers cannot be revised. Entering `-1`
+skips a problem; at expiry, remaining problems receive the explicit automatic
+`-1` default, with `response_source: "timeout"` in inspection. Such defaults and
+voluntary skips contribute neither a correct answer nor an attempted answer.
+Their provenance distinguishes timeout defaults from participants' deliberate
+skips. The score, not an LLM judgment, determines the payoff.
+
+`compensation-choice` adds three blocks: piece rate, tournament, and a new work
+block for which each participant chooses compensation. Tournament choice compares
+that participant's new score with the other three participants' **block-2 scores**,
+replacing their own earlier score. It does not compare against other workers'
+new block-3 scores or depend on which compensation those workers chose. Each
+participant's comparison has its own uniform tie draw. Scores and attempted
+counts are shown only to their owner; earnings and relative feedback are withheld
+until the final block. Final feedback contains only that participant's earnings.
+
+These protocols use the arithmetic task and prior-performance comparison from
+[Niederle and Vesterlund](https://conference.nber.org/confer/2005/lss05/niederle.pdf).
+They are configurable protocol variants, not full replications: the task bank is
+finite, all blocks count for tokens, and there is no gender composition rule,
+rank-belief question, retroactive compensation choice, randomized block payment,
+or enforcement of the instruction against calculators. A bank cap can censor
+high performance. A private fieldwork seed is necessary to keep future problems
+unpredictable. AI timing measures the model provider and runtime as well as answer
+production; it is not a measure of human effort.
+
+Deadlines are enforced by the server and continue during disconnections and
+restarts. Browser polling, network latency and runtime processing consume part of
+the window. Failed sessions still require operator recovery. These timed templates
+require the live host, rather than batch execution or Humanize delivery. Their
+rehearsal fixtures use a long deadline to check accounting without timing races;
+separate clock and browser tests exercise actual expiry.
+
+
+`continuous-asset-market` supplies a timed continuous institution for the same
+finite-lived dividend asset. Four symmetric traders may buy, sell and resell
+within and across periods. A one-unit order matches by price/time priority at
+the resting order's price. Only one own order may remain open; cancellation is
+required before replacing it. Cash and inventory are checked atomically, with
+no borrowing or short selling. The public panel contains anonymous quotes,
+transaction prices and dividend history; each trader's account remains private.
+
+Each period starts after all traders select Ready and ends at its absolute
+`period_seconds` deadline, or when all finish early. Pending actions then default
+to Finish with explicit timeout provenance. A finite `action_limit` also applies.
+The closing command draws one common dividend and pays it to the current holders
+exactly once. Accounts and dividend history carry into the next period; orders
+expire. Expected remaining dividends are shown, and assets have zero redemption
+value after the last dividend. Final payoff is final cash, including the initial
+cash endowment; tokens are recorded, not disbursed.
+
+```bash
+ep orchestration templates build continuous-asset-market \
+  --parameters '{"rounds":3,"period_seconds":120,"action_limit":50,"dividends":[0,8,28,60]}' \
+  --output continuous-assets.json
+ep orchestration serve --file continuous-assets.json --output continuous-assets-run/
+ep orchestration templates rehearse continuous-asset-market \
+  --case same-period-resale --output asset-resale-check/
+```
+
+This is a configurable experimental asset market, not an exact replication of a
+published treatment or evidence that bubbles occur. Dividend entries are equally
+likely, including duplicates. Use a private seed for fieldwork. Finite action
+caps, latency, downtime and early closing affect the institution and should be
+chosen and disclosed in the study protocol. The Ready and feedback stages have
+no timeout; deployment still needs an admission and dropout policy.
+
+## Interactive asset-market practice
+
+Start with an eight-exercise JavaScript tutorial before a live trading session:
+
+```bash
+ep orchestration tutorial asset-market --output practice.json
+ep orchestration serve --file practice.json --output practice-run/ --port 8769
+```
+
+The startup receipt contains the learner's private link. Optionally pass
+`--return-url 'http://127.0.0.1:8768/join/YOUR_PARTICIPANT_TOKEN'` when building to
+show a return link after completion. It never submits Ready in another session.
+Use a separate output directory for each learner; a guided practice instance
+supports one human and scripted counterparties, without model calls.
+
+The learner buys at a resting ask, posts an unmatched bid, cancels it, resells an
+asset, confirms Finish, calculates a dividend, and answers two understanding
+checks. Each page has a short instruction, actual controls, own balances, the
+order book and completed prices. Wrong answers show a hint without recording an
+accepted response or changing the market. Refresh and restart preserve progress;
+resume with the same file and `--resume`.
+
+The source is `edsl/workflows/tutorial_data/asset-market.json`: a serialized native
+WorkflowExperiment, using the same market commands as `continuous-asset-market`.
+Practice changes the treatment to one untimed period, a fixed dividend of ten,
+six available actions, and scripted counterparties. Its state, portfolios and
+response records are separate from a live run. It is not a statistical assessment
+of comprehension or an admission gate for an existing live session.
+
+The reusable `metadata.guided_practice` presentation and per-step `practice_card`
+are data. The browser renders JSON contained in an already-authorized observation;
+it does not receive the machine definition, account map or answer keys. The
+`answer_key` response contract checks declared scalar answers before the normal
+durable submission/effect transaction. Lesson sequence, checks, counterparties
+and matching logic require no experiment-specific Python. A new host must render
+the guided-practice metadata and preserve the coordinator's answer checks; this
+local UI has not been deployed to coopr.
+
+### Experimenter LLM debugging
+
+Add `--debug` to `ep orchestration serve` to capture model calls and return a
+separate private `debug_url` in the startup JSON. Open that link to show an
+optional side panel alongside the participant page. With one human participant,
+the link also opens that participant's session; with several, first open the
+desired participant link in the same browser.
+
+The panel lists calls by workflow step, with system/user prompts, model settings,
+raw provider responses, decoded answers when available, timing, errors, and the
+work-item attempt status. It can follow new calls or inspect an earlier call.
+Hide the panel to keep playing, or use **Exit debug mode** to clear operator access.
+Participant links alone cannot read the debug API. The debug view can reveal
+sealed choices, so it is an experimenter tool rather than participant feedback.
+
+Use `--resume --debug` with the original run to inspect existing saved Results.
+Imported records are explicitly labeled: earlier internal retries and per-call
+timing cannot be reconstructed. New automatic-executor calls, including retries
+and per-question model calls, are captured at EDSL's provider-call boundary.
+Provider SDK transport retries are not separate EDSL calls; attachment bodies
+are omitted from the text trace. Returned content is shown, not hidden reasoning.
+
+Traces persist in `debug.sqlite`, with credentials redacted, and the separate
+operator token persists in `debug-access.json`. Supply `--debug` on each restart
+to enable the panel and capture; omitting it disables the debug routes. Debugging
+does not change the serialized experiment, participant links, or scoring rules.
+
+### Two-player payoff tables
+
+For games using a native two-player `payoff_matrix` outcome, create a presentation
+sidecar to display the public payoffs as a table:
+
+```bash
+ep orchestration matrix-presentation --file game.json --output game-ui.json
+ep orchestration serve --file game.json --output game-run --presentation game-ui.json
+```
+
+The table reads the serialized scoring matrix directly. Rows show the viewer's
+choices, columns show the other player's choices, and each cell lists the viewer's
+payoff first. Player two sees the transposed table with payoff pairs reversed.
+Current choices remain sealed; the display never reads either player's submission.
+The original instructions and previous feedback remain available below the table.
+
+Single-question acknowledgements with only a `Continue` option render as one
+Continue button. Standard round-payoff feedback is displayed as a results card
+using its already-rendered text. Clicking still records the ordinary survey
+answer; opening or refreshing the page never acknowledges it automatically.
+
+For Battle of the Sexes, enable full round feedback in the experiment data:
+
+```bash
+ep orchestration templates build battle-of-sexes --parameters '{"rounds":5,"full_feedback":true}' --output game.json
+ep orchestration matrix-presentation --file game.json --output game-ui.json
+```
+
+After both players decide, the results show their choices and payoffs side by
+side, an explanation, and the realized cell highlighted in the payoff matrix.
+The ordinary feedback question contains the same information for LLM players.
+The template declares output visibility and `metadata.matrix_feedback` as data;
+the sidecar cannot disclose choices that the experiment keeps private. The
+default remains own-payoff feedback. Changing this information treatment requires
+a new experiment run; it cannot be applied by replacing a live run's sidecar.
+
+Battle of the Sexes decision prompts recall every completed round by default.
+Set `memory_rounds` to a positive integer to keep only that many recent rounds;
+`0` (the default) means all earlier rounds. Recall includes each participant's
+own earlier decision and the feedback they actually received. With full feedback,
+that includes both choices and both payoffs; the private-feedback treatment does
+not gain access to the opponent's choices. Original question stems are recalled
+once, without recursively copying the history embedded in previous prompts.
+Acknowledgement calls still contain only the current result. The generated
+`participant_history` selections are ordinary serialized workflow data.
+
+For a sequential version, use `battle-of-sexes-message`. Player 1 submits a choice
+and free-text message together; Player 2's task becomes ready only after that
+submission is committed. Its prompt includes the actual choice and message before
+it decides. The choice cannot subsequently be revised. This is an observable-action
+sequential treatment, not nonbinding communication before simultaneous choices.
+
+```bash
+ep orchestration templates build battle-of-sexes-message --parameters '{"rounds":5}' --ai-players 1 --model gpt-4.1-mini --service openai --output message-game.json
+ep orchestration matrix-presentation --file message-game.json --output message-ui.json
+ep orchestration serve --file message-game.json --output message-run --presentation message-ui.json --debug
+```
+
+Full feedback and full history are included, with the same `memory_rounds` setting.
+Messages are recalled as literal participant communication. The template uses
+native dependencies and answer references; its scoring matrix consumes the two
+decision steps' submission lists through the existing `add` expression. The
+matrix renderer supports these separate decision steps and checks visibility of
+both sources before displaying the realized outcome. No game-specific callback is
+required. Rehearsals cover all four outcomes and literal template-like message text.
+
+Matrix-game pages display current question stems separately from recalled text,
+so message forms do not repeat the entire transcript. History is collapsed by
+default and scrolls within a fixed-height panel. This is browser presentation only:
+the saved survey and LLM prompts retain the configured recall. Full-feedback games
+also show both players' running point totals, computed once per outcome from
+feedback already released to the viewing participant. Totals remain available on
+waiting and completion screens and survive refresh or resume. Private-feedback
+treatments do not acquire opponent totals through this display.
+
+The sequential message template also declares `metadata.matrix_experience`:
+an `introduction` list and ordered `rounds` bindings (`commit`, `reply`,
+`feedback`, and the `message` question). The matrix presentation copies and
+validates this declaration against the experiment's dependencies, payoff sources,
+and output visibility. The browser shows a short guide on first visit, with a
+Game guide button to reopen it. Dismissing the guide is a local browser preference,
+not a recorded comprehension check or an additional workflow step.
+
+Each round displays the player's role, round count, and turn status. Player 2
+sees the committed choice and literal incoming message above the decision form,
+without opening Full instructions. Player 1 sees a durable saved-choice/message
+receipt while waiting. Waiting for the first choice, the reply, and the other
+player's acknowledgement are distinct states. Receipts use committed answers;
+they do not claim the other player has read a message. These components require
+no experiment-specific Python or JavaScript.
+
+To apply this presentation to an existing run, stop its host and restart with the
+same experiment file, run directory and port, adding `--resume --presentation
+game-ui.json`. Participant links and recorded progress are preserved. Supply the
+sidecar again on future restarts; the host archives it in `presentations/`.
+
+### Asset-market trading desk
+
+The continuous asset market has an optional browser presentation with a two-sided
+order book, cash and asset balances, a one-unit limit-order ticket, cancellation,
+and a separate confirmed end-period action. Finished traders can continue watching
+public quotes until the period settles. Feedback displays the saved settlement
+snapshot, so the next period cannot overwrite an earlier period's summary.
+
+Create a serializable presentation sidecar and pass it to the standard host:
+
+```bash
+ep orchestration market-presentation --file market.json --output market-ui.json
+ep orchestration serve --file market.json --output market-run --presentation market-ui.json
+```
+
+To upgrade an existing run, stop its host and use the original experiment file,
+run directory and port with `--resume --presentation market-ui.json`. This does
+not change the pinned experiment definition, participant tokens, orders or clock.
+Keep supplying the sidecar on restart. The host archives each supplied presentation
+under the run's `presentations/` directory. Active trading observations record the
+structured display alongside its participant-scoped state view. The renderer sends
+ordinary survey answers; native shared-state commands still validate and execute
+all orders. No experiment-specific server code is required.
+
+For timed live LLM decisions, an invalid answer is recorded as a failed execution
+attempt, not as an accepted action. The host makes at most three attempts within
+the original deadline. If all attempts fail, the item awaits its declared timeout
+answer or skip policy; other participants and the market clock remain active.
+Restarting preserves both that retry budget and the original deadline. Untimed
+failures and failures while committing accepted effects still require recovery.
+
+The optional `step.metadata.optional_text_questions` list names free-text fields
+that the local browser may leave blank. It is validated against the step's survey;
+other inputs remain required. Blank fields are submitted as empty strings, not
+omitted answers. The message-game template uses this declaration and displays
+“No message sent” when no message accompanies the committed choice.
+
+### Incremental CLI authoring
+
+`ep orchestration author` assembles a workflow draft without hand-writing its
+serialized surveys or expression trees. Use `init`, `participant`, and `step` to
+import saved Surveys and declare roles/dependencies. `bind-answer` replaces a
+named question placeholder with a reference to an earlier answer; `--empty-text`
+sets the display for an empty string. `step --history SOURCE:QUESTION` selects
+prior own work; repeat it to retain additional questions and rounds.
+
+`matrix-round` accepts four repeated `--cell ACTION1 ACTION2 PAYOFF1 PAYOFF2`
+options and commit/reply/feedback bindings. It creates a native payoff expression
+and data-only result/phase presentation. `guide --paragraph TEXT` supplies the
+introduction. `case-answer` records literal text replies and optional expected
+prompt text/payoffs. `build` validates the whole draft and writes a portable
+experiment; `rehearse` executes saved cases without model calls.
+
+Draft edits use a lock and atomic replacement, reject duplicate named records,
+and return JSON receipts with `runnable: false`. Drafts may temporarily have
+unbound placeholders or not-yet-declared derived outcomes. Build rejects those
+unresolved references, inaccessible outputs, and invalid presentation bindings.
+The existing validate, matrix-presentation, serve, and resume commands operate on
+the compiled experiment. Neither build nor rehearsal requires an LLM call.
+
+This initial authoring slice supports explicit participant roles/groups,
+all-assigned dependencies, text and choice rehearsal answers, and sequential
+two-player matrix presentation with an `acknowledge`/Continue feedback question.
+Player identifiers must sort in commit/reply order for the native matrix's
+payoff ordering (for example, Player1 and Player2). Repeat CLI steps in a shell
+loop for multiple rounds; this does not introduce another runtime loop language.
+Shared-state Machine authoring, general expression editing, and in-place replacement
+of named draft records are not exposed by these commands yet.
+
+### Understand a built experiment
+
+```sh
+ep orchestration explain --file experiment.json --output walkthrough.html --open
+```
+
+This general command reads any validated `WorkflowExperiment`, regardless of its
+template or authoring method. It writes a self-contained HTML report with a
+dependency diagram with lanes for each distinct participant assignment. Aligned
+columns show responses, conditional gates, answer inputs, and state operations;
+solid and dashed arrows distinguish completion from settlement dependencies.
+Selecting a node highlights its immediate links and opens a detail inspector
+without leaving the diagram. The report also includes participant/executor
+assignments, searchable and expandable steps, question templates, information
+references, output permissions, history selections, conditions, deadlines,
+shared-state operations, and derived
+values. Known two-player matrices additionally render as payoff tables.
+
+The report is generated deterministically without launching a run or making model
+calls. It works offline; `--open` is optional and opens the saved report. Choose a
+new `.html` path: existing files are not overwritten. Stdout remains a JSON receipt.
+
+The diagram represents declared dependencies, not an executed path. Question text
+is shown as a template, not an actual participant or model prompt. Dynamic lookups
+are marked, and expressions without a specialized explanation retain their full
+serialized definitions. This is an experimenter view of the entire definition,
+not a participant-specific disclosure view. Use saved run evidence and the debug
+panel separately to inspect actual rendered inputs and model calls.

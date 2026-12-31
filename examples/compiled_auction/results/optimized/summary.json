@@ -1,0 +1,17 @@
+{
+  "python": {
+    "median_game_seconds": 3.3072113330708817,
+    "min_game_seconds": 3.2826342495391145,
+    "max_game_seconds": 3.369763854541816,
+    "median_cli_seconds_per_game": 3.7274591454770416,
+    "median_preparation_seconds": 0.0
+  },
+  "rust": {
+    "median_game_seconds": 2.295118895941414,
+    "min_game_seconds": 2.2694217499811202,
+    "max_game_seconds": 2.3671171250753105,
+    "median_cli_seconds_per_game": 2.7562559999059886,
+    "median_preparation_seconds": 0.04494358319789171
+  },
+  "speedup": 1.4409760378511138
+}

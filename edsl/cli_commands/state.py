@@ -257,7 +257,17 @@ def _compile_definition(path, example):
 def register(app: click.Group, results: click.Group) -> None:
     @app.group("state")
     def state_group():
-        """Validate, inspect, simulate, explore, and compile shared-state machines."""
+        """Build, validate, inspect, simulate, explore, and compile shared-state machines."""
+
+    from .state_author import register as register_author
+
+    register_author(state_group)
+    from .state_syntax import register as register_syntax
+
+    register_syntax(state_group)
+    from .state_evaluate import register as register_evaluate
+
+    register_evaluate(state_group)
 
     @state_group.command("compile")
     @click.argument("path", required=False, type=click.Path(exists=True))

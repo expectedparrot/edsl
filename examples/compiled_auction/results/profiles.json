@@ -1,0 +1,22 @@
+{
+  "baseline": {
+    "total_profile_seconds": 15.562530765999723,
+    "experiment_definition_checks": [
+      {
+        "function": "validate",
+        "calls": 1290,
+        "cumulative_seconds": 3.0135305530000003
+      }
+    ]
+  },
+  "optimized": {
+    "total_profile_seconds": 11.041325495999914,
+    "experiment_definition_checks": [
+      {
+        "function": "fingerprint",
+        "calls": 10,
+        "cumulative_seconds": 0.022497292000000002
+      }
+    ]
+  }
+}

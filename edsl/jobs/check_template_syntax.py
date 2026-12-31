@@ -32,10 +32,14 @@ class CheckTemplateSyntax:
 
             # Find all matches of {{variable.field}} pattern
             matches = pattern.findall(text_to_check)
+            # Jinja loop/set bindings are local template variables, not missing
+            # scenario fields. Reuse the scope-aware parameter parser.
+            external_parameters = question.parameters
 
             for var_name, field_name in matches:
                 if (
-                    var_name not in {"scenario", "agent", "persona", "run", "shared_state"}
+                    var_name in external_parameters
+                    and var_name not in {"scenario", "agent", "persona", "run", "shared_state"}
                     and var_name not in question_names
                 ):
                     # Try to find a similar question name (likely misspelled)

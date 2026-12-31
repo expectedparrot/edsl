@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from copy import deepcopy
 import json
 from typing import TYPE_CHECKING, Any, Mapping, Protocol
 
@@ -143,6 +144,24 @@ class HumanizeDeliveryAdapter:
             request.instance_id, request.participant_id
         )
         agent = Agent.from_dict(agent_data)
+        step = self.coordinator.workflow.step(opened.step_name)
+        if "deadline" in step.metadata or "not_before" in step.metadata:
+            raise ValueError(
+                "Humanize delivery does not yet support wall-clock deadlines; use LiveWorkflow"
+            )
+        if "live_observation" in step.metadata:
+            raise ValueError(
+                "Humanize delivery does not yet support live observations; use LiveWorkflow"
+            )
+        presentation = {}
+        if "humanize_schema" in step.metadata:
+            from edsl.coop.coop_humanize_schema import validate_humanize_schema
+
+            schema = deepcopy(step.metadata["humanize_schema"])
+            # Validate again against the frozen questionnaire: its contingent
+            # options/bounds may differ from the authored survey.
+            validate_humanize_schema(opened.survey, schema)
+            presentation["humanize_schema"] = schema
         details = self.coop.create_human_survey(
             survey=opened.survey,
             human_survey_name=f"{self.subject_prefix}: {request.step_name}",
@@ -150,6 +169,7 @@ class HumanizeDeliveryAdapter:
             agent_list=AgentList([agent]),
             agent_list_visibility="private",
             delivery_map={"email": {"col_name": "email"}},
+            **presentation,
         )
         human_survey_uuid = str(details["uuid"])
         delivery = self.coop.create_human_survey_delivery(

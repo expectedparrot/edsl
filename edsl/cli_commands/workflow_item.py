@@ -38,6 +38,16 @@ from edsl.cli_shared import (
     help="Reject this literal text in a saved question stem. Repeatable.",
 )
 @click.option(
+    "--expect-observation-text",
+    multiple=True,
+    help="Require text in the observation attached to the accepted answer.",
+)
+@click.option(
+    "--forbid-observation-text",
+    multiple=True,
+    help="Reject text in the observation attached to the accepted answer.",
+)
+@click.option(
     "--expect-answers",
     help="Expected submitted answers as a JSON object or file. Only named answers are checked.",
 )
@@ -49,6 +59,8 @@ def check_item(
     question,
     expect_text,
     forbid_text,
+    expect_observation_text,
+    forbid_observation_text,
     expect_answers,
     expect_status,
 ):
@@ -104,6 +116,8 @@ def check_item(
         "questions": questions,
         "submitted": item["answers"] is not None,
         "answer_keys": sorted(item["answers"] or {}),
+        "participant_history": item["participant_history"],
+        "observation": item.get("observation"),
     }
     missing = [
         s for s in expect_text if not any(s in text for text in questions.values())
@@ -111,6 +125,9 @@ def check_item(
     forbidden = [
         s for s in forbid_text if any(s in text for text in questions.values())
     ]
+    observed_text = (item.get("observation") or {}).get("text", "")
+    missing_observation = [s for s in expect_observation_text if s not in observed_text]
+    forbidden_observation = [s for s in forbid_observation_text if s in observed_text]
     try:
         expected = (
             load_json_object(expect_answers) if expect_answers is not None else {}
@@ -126,6 +143,8 @@ def check_item(
     ]
     if (
         missing
+        or missing_observation
+        or forbidden_observation
         or forbidden
         or mismatches
         or (expect_status is not None and item["status"] != expect_status)
@@ -140,6 +159,8 @@ def check_item(
                 {
                     **data,
                     "missing_text": missing,
+                    "missing_observation_text": missing_observation,
+                    "forbidden_observation_text_found": forbidden_observation,
                     "forbidden_text_found": forbidden,
                     "mismatched_answers": mismatches,
                     "expected_status": expect_status,

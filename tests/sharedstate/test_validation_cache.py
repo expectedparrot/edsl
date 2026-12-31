@@ -60,19 +60,20 @@ def test_different_definitions_are_each_checked(count_full_checks):
     assert len(count_full_checks) == 3
 
 
-def test_list_constant_does_not_validate_tuple():
+def test_list_and_tuple_constants_are_checked_separately(count_full_checks):
     machine = counter()
     machine.constants["xs"] = [1]
     machine.fields["items"] = state_field(StateType.sequence(), constant("xs") + [2])
     machine.validate()
 
-    # JSON round trips preserve lists. A hand-built tuple is different at runtime.
+    # Both forms concatenate successfully, but their runtime types differ.
     decoded = Machine.from_dict(machine.to_dict())
     assert decoded.constants["xs"] == [1]
     decoded.validate()
+    count_full_checks.clear()
     decoded.constants["xs"] = (1,)
-    with pytest.raises(MachineValidationError, match="tuple"):
-        decoded.validate()
+    decoded.validate()
+    assert count_full_checks == ["Counter"]
 
 
 def test_invalid_checks_cannot_reuse_a_valid_definition():
@@ -232,7 +233,7 @@ def test_steps_decoded_without_a_shared_dict_are_independent():
     )
 
 
-def test_cache_respects_initializer_order():
+def test_cache_respects_initializer_order(count_full_checks):
     first = counter()
     first.fields["copy"] = state_field(StateType.integer(), field("total"))
     first.validate()
@@ -240,8 +241,9 @@ def test_cache_respects_initializer_order():
     second.fields["copy"] = first.fields["copy"]
     second.fields["total"] = second.fields.pop("total")
     assert model._serialized_key(first.to_dict()) != model._serialized_key(second.to_dict())
-    with pytest.raises(MachineValidationError):
-        second.validate()
+    # Forward references are valid, so verify the cache miss directly.
+    second.validate()
+    assert count_full_checks == ["Counter", "Counter"]
 
 
 def test_limits_checked_before_copying(monkeypatch):

@@ -1,0 +1,1015 @@
+{
+  "type": "workflow_experiment_template",
+  "version": 1,
+  "name": "dictator",
+  "description": "Dictator allocation",
+  "family": "Social preferences",
+  "parameters": {
+    "groups": {
+      "type": "integer",
+      "default": 1,
+      "minimum": 1,
+      "maximum": 20
+    },
+    "rounds": {
+      "type": "integer",
+      "default": 2,
+      "minimum": 1,
+      "maximum": 20
+    },
+    "endowment": {
+      "type": "number",
+      "default": 10,
+      "minimum": 0,
+      "maximum": 10000
+    }
+  },
+  "sources": [
+    "https://www.web.stanford.edu/~alroth/handbook.html"
+  ],
+  "information_policy": "Independent groups. Decision information is specified in question text. Feedback shows only the recipient payoff. Later rounds recall own completed feedback.",
+  "limitations": [
+    "Fixed roles within each group; tokens are accounted for, not disbursed as money."
+  ],
+  "experiment": {
+    "type": "workflow_experiment",
+    "version": 1,
+    "workflow": {
+      "type": "human_workflow",
+      "version": 4,
+      "name": "Dictator allocation",
+      "steps": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "name": "g${g}-r${r}-allocate",
+                    "survey": {
+                      "questions": [
+                        {
+                          "question_name": "transfer",
+                          "question_text": "Round ${r} of ${rounds}. You control ${endowment} tokens. Choose how many to give the recipient; you keep the rest.",
+                          "min_value": 0,
+                          "max_value": {
+                            "$param": "endowment"
+                          },
+                          "include_comment": false,
+                          "question_type": "numerical",
+                          "edsl_version": "1.0.8.dev1",
+                          "edsl_class_name": "QuestionBase"
+                        }
+                      ],
+                      "memory_plan": {
+                        "survey_question_names": [
+                          "transfer"
+                        ],
+                        "survey_question_texts": [
+                          "Round ${r} of ${rounds}. You control ${endowment} tokens. Choose how many to give the recipient; you keep the rest."
+                        ],
+                        "data": {}
+                      },
+                      "rule_collection": {
+                        "question_name_to_index": {
+                          "transfer": 0
+                        },
+                        "rules": [
+                          {
+                            "current_q": 0,
+                            "expression": "True",
+                            "next_q": 1,
+                            "priority": -1,
+                            "before_rule": false,
+                            "question_name_to_index": {}
+                          }
+                        ],
+                        "num_questions": 1
+                      },
+                      "question_groups": {},
+                      "edsl_version": "1.0.8.dev1",
+                      "edsl_class_name": "Survey"
+                    },
+                    "assignee": {
+                      "traits": {
+                        "group": "group-${g}",
+                        "role": "dictator"
+                      }
+                    },
+                    "after": {
+                      "$if": {
+                        "$eval": {
+                          "op": "greater_than",
+                          "args": [
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "input",
+                                "name": "r"
+                              }
+                            },
+                            1
+                          ],
+                          "kwargs": {}
+                        }
+                      },
+                      "then": [
+                        "g${g}-r${previous}-feedback"
+                      ],
+                      "else": []
+                    },
+                    "output_visibility": [
+                      {
+                        "traits": {
+                          "group": "group-${g}"
+                        }
+                      }
+                    ],
+                    "participant_history": {
+                      "$if": {
+                        "$eval": {
+                          "op": "greater_than",
+                          "args": [
+                            {
+                              "op": "ref",
+                              "args": [],
+                              "kwargs": {
+                                "namespace": "input",
+                                "name": "r"
+                              }
+                            },
+                            1
+                          ],
+                          "kwargs": {}
+                        }
+                      },
+                      "then": [
+                        {
+                          "source_step": "g${g}-r${previous}-allocate",
+                          "questions": [
+                            "transfer"
+                          ]
+                        },
+                        {
+                          "source_step": "g${g}-r${previous}-feedback",
+                          "questions": [
+                            "acknowledge"
+                          ]
+                        }
+                      ],
+                      "else": []
+                    }
+                  },
+                  {
+                    "name": "g${g}-r${r}-feedback",
+                    "survey": {
+                      "questions": [
+                        {
+                          "question_name": "acknowledge",
+                          "question_text": "Round ${r} results. Your payoff is {{ workflow.derived['g${g}-r${r}-outcome'][participant.role] }} tokens. Continue when ready.",
+                          "question_options": [
+                            "Continue"
+                          ],
+                          "include_comment": false,
+                          "question_type": "multiple_choice",
+                          "edsl_version": "1.0.8.dev1",
+                          "edsl_class_name": "QuestionBase"
+                        }
+                      ],
+                      "memory_plan": {
+                        "survey_question_names": [
+                          "acknowledge"
+                        ],
+                        "survey_question_texts": [
+                          "Round ${r} results. Your payoff is {{ workflow.derived['g${g}-r${r}-outcome'][participant.role] }} tokens. Continue when ready."
+                        ],
+                        "data": {}
+                      },
+                      "rule_collection": {
+                        "question_name_to_index": {
+                          "acknowledge": 0
+                        },
+                        "rules": [
+                          {
+                            "current_q": 0,
+                            "expression": "True",
+                            "next_q": 1,
+                            "priority": -1,
+                            "before_rule": false,
+                            "question_name_to_index": {}
+                          }
+                        ],
+                        "num_questions": 1
+                      },
+                      "question_groups": {},
+                      "edsl_version": "1.0.8.dev1",
+                      "edsl_class_name": "Survey"
+                    },
+                    "assignee": {
+                      "traits": {
+                        "group": "group-${g}"
+                      }
+                    },
+                    "after": [
+                      "g${g}-r${r}-allocate"
+                    ],
+                    "output_visibility": [
+                      {
+                        "traits": {
+                          "group": "group-${g}"
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "derived_values": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "name": "g${g}-r${r}-outcome",
+                    "fields": {
+                      "dictator": {
+                        "type": "workflow_expression",
+                        "op": "subtract",
+                        "args": [
+                          {
+                            "type": "workflow_expression",
+                            "op": "literal",
+                            "args": [
+                              {
+                                "$param": "endowment"
+                              }
+                            ],
+                            "options": {}
+                          },
+                          {
+                            "type": "workflow_expression",
+                            "op": "step_answer",
+                            "args": [],
+                            "options": {
+                              "step_name": "g${g}-r${r}-allocate",
+                              "question_name": "transfer"
+                            }
+                          }
+                        ],
+                        "options": {}
+                      },
+                      "recipient": {
+                        "type": "workflow_expression",
+                        "op": "step_answer",
+                        "args": [],
+                        "options": {
+                          "step_name": "g${g}-r${r}-allocate",
+                          "question_name": "transfer"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "states": [],
+    "agents": [
+      {
+        "$for": {
+          "var": "g",
+          "range": [
+            1,
+            {
+              "$param": "groups"
+            }
+          ]
+        },
+        "body": [
+          {
+            "traits": {
+              "group": "group-${g}",
+              "role": "dictator"
+            },
+            "name": "group-${g}-dictator",
+            "instruction": "Participate in the experiment using only the information provided.",
+            "edsl_version": "1.0.8.dev1",
+            "edsl_class_name": "Agent"
+          },
+          {
+            "traits": {
+              "group": "group-${g}",
+              "role": "recipient"
+            },
+            "name": "group-${g}-recipient",
+            "instruction": "Participate in the experiment using only the information provided.",
+            "edsl_version": "1.0.8.dev1",
+            "edsl_class_name": "Agent"
+          }
+        ]
+      }
+    ],
+    "execution_plan": {
+      "type": "workflow_execution_plan",
+      "version": 1,
+      "bindings": [
+        {
+          "selector": {
+            "traits": {}
+          },
+          "executor": {
+            "kind": "human",
+            "options": {}
+          }
+        }
+      ]
+    },
+    "metadata": {
+      "seed": "template-rehearsal",
+      "payoff_unit": "tokens"
+    }
+  },
+  "rehearsals": [
+    {
+      "name": "interior",
+      "parameters": {},
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-allocate",
+                    "participant": "group-${g}-dictator",
+                    "answers": {
+                      "transfer": 4
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-dictator",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-recipient",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-dictator",
+                    "contains": [
+                      "Your payoff is 6"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-recipient",
+                    "contains": [
+                      "Your payoff is 4"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "dictator": 6,
+          "recipient": 4
+        },
+        "g1-r2-outcome": {
+          "dictator": 6,
+          "recipient": 4
+        }
+      }
+    },
+    {
+      "name": "give-nothing",
+      "parameters": {},
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-allocate",
+                    "participant": "group-${g}-dictator",
+                    "answers": {
+                      "transfer": 0
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-dictator",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-recipient",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-dictator",
+                    "contains": [
+                      "Your payoff is 10"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-recipient",
+                    "contains": [
+                      "Your payoff is 0"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "dictator": 10,
+          "recipient": 0
+        },
+        "g1-r2-outcome": {
+          "dictator": 10,
+          "recipient": 0
+        }
+      }
+    },
+    {
+      "name": "give-everything",
+      "parameters": {},
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-allocate",
+                    "participant": "group-${g}-dictator",
+                    "answers": {
+                      "transfer": 10
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-dictator",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-recipient",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-dictator",
+                    "contains": [
+                      "Your payoff is 0"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-recipient",
+                    "contains": [
+                      "Your payoff is 10"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "dictator": 0,
+          "recipient": 10
+        },
+        "g1-r2-outcome": {
+          "dictator": 0,
+          "recipient": 10
+        }
+      }
+    },
+    {
+      "name": "changed-endowment",
+      "parameters": {
+        "endowment": 20,
+        "groups": 2
+      },
+      "responses": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-allocate",
+                    "participant": "group-${g}-dictator",
+                    "answers": {
+                      "transfer": 7
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-dictator",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-recipient",
+                    "answers": {
+                      "acknowledge": "Continue"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "$for": {
+            "var": "g",
+            "range": [
+              1,
+              {
+                "$param": "groups"
+              }
+            ]
+          },
+          "body": [
+            {
+              "$for": {
+                "var": "r",
+                "range": [
+                  1,
+                  {
+                    "$param": "rounds"
+                  }
+                ]
+              },
+              "body": {
+                "$let": {
+                  "previous": {
+                    "$eval": {
+                      "op": "subtract",
+                      "args": [
+                        {
+                          "op": "ref",
+                          "args": [],
+                          "kwargs": {
+                            "namespace": "input",
+                            "name": "r"
+                          }
+                        },
+                        1
+                      ],
+                      "kwargs": {}
+                    }
+                  }
+                },
+                "body": [
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-dictator",
+                    "contains": [
+                      "Your payoff is 13"
+                    ]
+                  },
+                  {
+                    "step": "g${g}-r${r}-feedback",
+                    "participant": "group-${g}-recipient",
+                    "contains": [
+                      "Your payoff is 7"
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "expected_derived": {
+        "g1-r1-outcome": {
+          "dictator": 13,
+          "recipient": 7
+        },
+        "g1-r2-outcome": {
+          "dictator": 13,
+          "recipient": 7
+        },
+        "g2-r1-outcome": {
+          "dictator": 13,
+          "recipient": 7
+        },
+        "g2-r2-outcome": {
+          "dictator": 13,
+          "recipient": 7
+        }
+      }
+    }
+  ]
+}

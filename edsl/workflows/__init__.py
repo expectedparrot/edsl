@@ -21,6 +21,7 @@ from .authoring import (
     not_,
     role,
     quorum,
+    first_matching_answer,
     chance,
     seeded_uniform,
     seeded_integer,
@@ -46,7 +47,9 @@ from .definition import (
     OutputRangeCondition,
     ParticipantSelector,
     ParticipantSubmissionView,
+    ParticipantHistory,
     Quorum,
+    FirstMatchingAnswer,
     RepeatBlock,
     RepeatIteration,
     StepCompletedCondition,
@@ -69,7 +72,7 @@ from .simulation import (
     WorkflowSimulation,
 )
 from .resources import Artifact, Collection
-from .structured import AllocationVector, ChoiceTable, StrategyTable
+from .structured import AllocationVector, ChoiceTable, StrategyTable, AnswerKey
 from .execution import (
     ExecutionBinding,
     ExecutionPlan,
@@ -79,15 +82,19 @@ from .execution import (
     llm,
     match,
     scripted,
+    state_machine,
+    programmatic,
 )
 from .store import SQLiteWorkflowStore
 from .pause import PauseRule
 from .experiment import WorkflowExperiment
+from .templates import ExperimentTemplate
 from .visualization import WorkflowDAGVisualization
 
 __all__ = [
     "PauseRule",
     "WorkflowExperiment",
+    "ExperimentTemplate",
     "EDSLAgentAnswerer",
     "AnswerCondition",
     "AllAssigned",
@@ -95,6 +102,7 @@ __all__ = [
     "AnyCondition",
     "Artifact",
     "AllocationVector",
+    "AnswerKey",
     "Branch",
     "ChanceCondition",
     "DerivedValue",
@@ -123,8 +131,11 @@ __all__ = [
     "RoutedOutboxDispatcher",
     "ParticipantSelector",
     "ParticipantSubmissionView",
+    "ParticipantHistory",
     "ParticipantSubmissionViewRef",
     "Quorum",
+    "FirstMatchingAnswer",
+    "first_matching_answer",
     "RetryPolicy",
     "RepeatBlock",
     "RepeatIteration",
@@ -163,5 +174,7 @@ __all__ = [
     "not_",
     "role",
     "scripted",
+    "state_machine",
+    "programmatic",
     "quorum",
 ]

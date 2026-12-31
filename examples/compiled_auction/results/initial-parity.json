@@ -1,0 +1,11 @@
+{
+  "backends": [
+    "python",
+    "rust"
+  ],
+  "actions_compared_to_in_memory_benchmark": 64,
+  "actor_views_equal": true,
+  "all_intermediate_states_equal": true,
+  "final_state_equal": true,
+  "trades": 14
+}

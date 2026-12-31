@@ -88,7 +88,7 @@ replay rows because the CLI does not configure a Humanize delivery adapter.
 `--instance-id` selects the durable workflow instance, and `--resume` recovers
 an existing one. `ep orchestration run --help` lists every option.
 
-For real human participants, use `start` and `sync`. This mode currently
+For Humanize email delivery, use `start` and `sync`. This mode currently
 requires every participant to resolve to the `human` executor and to have a
 non-empty `email` trait. `start` initializes a fresh run but sends no invites;
 `sync` dispatches ready Humanize surveys, imports completed responses, then
@@ -104,6 +104,242 @@ Run `sync` again to collect later responses and send newly ready tasks. Configur
 Expected Parrot authentication before syncing. `status` reports item IDs,
 participants, step names, item states, and the event count. `start` requires a
 new or empty output directory and records a pinned experiment plus run manifest.
+
+### Live browser experiments
+
+`serve` runs a portable experiment on localhost with browser participants and
+optional scripted or LLM participants. It uses the same workflow coordinator and
+shared-state machines; it does not require experiment-specific server code.
+Install the optional server dependencies with `pip install 'edsl[services]'`.
+
+Try the four-player, two-round public-goods experiment:
+
+```bash
+ep orchestration demo --output public-goods.json
+ep orchestration validate --file public-goods.json
+ep orchestration serve --file public-goods.json --output live-run/
+```
+
+The startup JSON contains private participant links, also saved in
+`live-run/participant-links.json`. Open each participant in a separate browser
+profile or private browser context; tabs sharing cookies represent the same
+participant. Keep the server running while participants work. It binds only to
+`127.0.0.1` (port 8765 by default, configurable with `--port`). This first version
+is for local experiments and rehearsals, not public hosting.
+
+Each player contributes between zero and ten tokens. A scripted settlement step
+waits for all contributions, then calls the shared-state machine's settlement
+command. The common pot is doubled and shared equally. Feedback displays the
+participant's payoff, and the next round waits for all acknowledgements. Use
+`demo --players N --rounds N --groups N` to change the design; group state and
+dependencies remain independent.
+
+Create a mixed experiment without writing Python:
+
+```bash
+ep orchestration demo --output mixed.json --players 4 --ai-players 3 \
+  --rounds 2 --model gpt-4.1-mini --service openai --history previous-round
+ep orchestration validate --file mixed.json
+ep orchestration inspect --file mixed.json
+ep orchestration serve --file mixed.json --output mixed-run/
+```
+
+The first player in each group is human; the last three use the specified model.
+`--ai-players` is a count per group. All model configuration, assignments, shared
+state, and history selections are saved in the JSON bundle. Creating, inspecting,
+and validating the bundle make no model calls. Serving it executes configured
+models using the available credentials. Optional `--model-parameters` accepts a
+JSON object. No experiment-specific server code or callbacks are needed.
+
+### Explicit participant history
+
+The demo CLI defaults to `--history previous-round`: each contribution step after
+round one recalls that participant's completed feedback from the preceding round.
+That feedback includes their own contribution, the group total, and their payoff.
+Use `--history all-rounds` to recall every earlier round's feedback, or
+`--history none` for independent decisions without recalled experience.
+
+History is a declarative property of a workflow step. For example, this fragment
+selects a single earlier feedback question:
+
+```json
+{
+  "participant_history": [
+    {
+      "source_step": "group-1-feedback-1",
+      "questions": ["acknowledge"]
+    }
+  ]
+}
+```
+
+Select history in any saved experiment using the CLI:
+
+```bash
+ep orchestration set-history --file mixed.json --step group-1-contribute-2 \
+  --source-step group-1-feedback-1 --question acknowledge --output revised.json
+ep orchestration set-history --file revised.json --step group-1-contribute-2 \
+  --clear --output without-history.json
+```
+
+`set-history` adds or replaces one source selection. Repeat `--question` to select
+multiple questions from that source. It saves a new file and validates the complete
+experiment; use a new run directory for an edited definition.
+
+The source must be a direct or transitive predecessor through `after` or
+`settled_after`. Question names must exist. The runtime recalls only the same
+participant's completed submissions, selected question stems, displayed options,
+and answers. Unassigned, skipped, superseded, or unanswered source work contributes
+no history. There is no selector for another participant or raw shared state.
+Recalling one's own experience does not grant access to the source step's other
+outputs: existing output-visibility rules still govern those references.
+
+When the next task opens, the coordinator prepends this history to each question
+for both browser and model delivery. It copies the earlier recorded text rather
+than recomputing feedback from current state. Each question's own rendered stem
+is saved separately from its attached recall context, so selecting several earlier
+turns does not recursively duplicate their histories. Select every source you
+intend to recall explicitly. Legacy renders without separate stems retain their
+original recorded text; existing displays are never rewritten on resume.
+The history, original stems and full new render are saved
+atomically and reused after refresh, retry, and restart. History is intentionally
+visible to the human too, so the protocol supplies both executor types with the
+same information. The standard model presentation preserves recalled text as
+literal data. Custom model presentation templates must also preserve it (use
+`{{ question_text | verbatim }}`) and must include the question stem.
+
+Audit the exact exposure without running a model:
+
+```bash
+ep orchestration check-item mixed-run/ --step group-1-contribute-2 \
+  --participant group-1-player-1 --expect-text "Your previous experience"
+```
+
+The response includes `participant_history` with source item IDs, selected question
+names, recorded text, options, and answers. Model Results retain the actual prompts.
+History-enabled workflows serialize as version 4; older runtimes reject them.
+Existing bundles without history preserve their previous fingerprints and can
+still resume. In Python authoring, the same data node is
+`ParticipantHistory(source_step="...", questions=("...",))`; Python authoring is
+optional.
+
+For another study, supply your own saved `WorkflowExperiment`. Bind participants
+to `human()`, `scripted(answers=...)`, or `llm(model=...)` in its `ExecutionPlan`.
+Human participants need stable names but no email addresses. Scripted work runs
+automatically; LLM work uses EDSL and saves serialized Results under `results/`.
+Configured hosted models make provider calls. The example's settlement is
+scripted and makes no model calls. Model requests run outside the coordinator
+lock so human browsers remain responsive.
+
+Stop the server with Ctrl-C. Recover the same run with:
+
+```bash
+ep orchestration serve --file public-goods.json --output live-run/ --resume
+```
+
+Preserve the entire run directory, including `live.json`, `experiment.json`,
+`workflow.sqlite`, and the state databases. Participant links survive restart.
+The server refuses a changed definition, missing database, or another server
+owning the same run. Accepted submissions are recovered through the existing
+submission-intent journal and idempotent machine writes. Multiple machine writes
+are recoverable, not a single distributed transaction.
+
+The runtime freezes all currently ready questionnaires before accepting a
+submission from that batch. Refreshes reuse the recorded form. State views and
+workflow visibility rules must still explicitly withhold private decisions until
+the protocol allows their release. The browser receives rendered questionnaires
+and any explicitly declared observation text; raw state and other participants'
+work are not sent.
+
+### Live information beside a stable form
+
+A step can opt into updated information using serialized metadata:
+
+```json
+{
+  "live_observation": {
+    "version": 1,
+    "targets": ["market"],
+    "title": "Current market",
+    "text": "Best bid: {{ shared_state.market.best_bid }}. Best ask: {{ shared_state.market.best_ask }}. Your cash: {{ shared_state.market.your_cash }}.",
+    "submission_policy": "latest_state"
+  }
+}
+```
+
+Each target must name exactly one declared step read. The coordinator resolves
+those reads using the authenticated participant's traits and the machine's view,
+then renders the panel once. The panel template can reference only those views
+and `participant`. It cannot select a participant or write state. Keep changing
+state references in this panel; validation rejects `shared_state` references in
+the frozen survey of an observation-enabled step.
+
+The local browser polls for updates and replaces only panel text. Entered answers,
+focus, options and bounds remain intact. An action's machine command must enforce
+current feasibility. `latest_state` means that the action executes against the
+current state while retaining the observation used to decide it; it does not
+require the observation to be the newest one. This supports limit-order semantics
+without discarding an action whenever another participant moves first. Version 1
+does not implement a reject-if-stale policy or dynamically changing form options.
+
+`GET /api/state` includes an `observation` with `id`, `title` and `text` on opted-in
+items. Submissions to these items must include `observation_id` beside `answers`.
+The ID must belong to that work item. Acceptance atomically links the immutable
+observation to the submission intent before applying state effects. A retry must
+retain both answers and observation ID. Recovery reuses this evidence.
+
+Displays are deduplicated by item and visible text, so private state changes do
+not produce a visible revision when the text is unchanged. The stored observation
+retains the first supporting authorized views and their backend versions; those
+versions are not a claim that state remained unchanged until submission. The
+state write journal records execution separately. Observation records describe
+the offered display, not proof that a person read it.
+
+Live model participants receive the same panel text in their prompt and submit
+with that observation's ID. Explicit participant history includes the panel
+attached to the accepted earlier answer. Inspect it without rerunning anything:
+
+```bash
+ep orchestration check-item live-run/ --step order --participant buyer-1 \
+  --expect-observation-text "Best ask: 40" \
+  --forbid-observation-text "Other trader's private value"
+```
+
+This capability currently uses `LiveWorkflow` and its local participant API.
+Batch execution, the virtual-time simulator, and Humanize delivery reject such
+steps before model/provider calls. coopr's persistent session interface still
+needs to implement this contract. Frozen questionnaires remain the default.
+
+Workflow-authored question templates are expanded once. Substituted answers,
+messages and state-view text remain literal even when they contain Jinja syntax;
+do not rely on nested templates inside those data values. Frozen question stems
+use verbatim presentation in the normal model prompt path. Custom question
+presentations should preserve the stem with `{{ question_text | verbatim }}`.
+
+The initial renderer supports numerical, free-text, multiple-choice, yes/no,
+linear-scale, checkbox, budget allocation, fixed-length rankings, and fixed-row matrix questions.
+Ranking forms require literal option values (`use_code=False`) and a fixed number
+of selections; they reject duplicates and do not repair invalid responses. Partial
+rankings of a fixed length are supported; permissive variable-length rankings are not.
+Matrices require one listed option per row; permissive matrices, randomized rows,
+and row text supplements are unsupported. It displays plain text and a complete form
+per step. Put branching, prior-answer handoffs, and state operations in workflow
+steps. Within-survey routing, piping, memory, state operations, instructions,
+question groups, answer codes, and option randomization are rejected rather
+than silently approximated. Unsupported complex widgets also fail explicitly.
+Deadlines, automatic dropout substitution, live chat, an experimenter dashboard,
+and public deployment are not implemented. Declared workflow pauses are displayed
+but this interface does not provide pause/resume controls. Executor failures show
+a session-attention message and are logged for the experimenter.
+
+The end-to-end Playwright test runs four isolated participants through two rounds,
+including refresh, duplicate submission, and abrupt server restart:
+
+```bash
+pip install playwright
+python -m playwright install chromium
+EDSL_LIVE_BROWSER_TEST=1 pytest tests/workflows/test_live_browser.py
+```
 
 ## The central idea
 

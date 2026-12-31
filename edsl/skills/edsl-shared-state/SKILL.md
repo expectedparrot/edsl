@@ -10,6 +10,8 @@ Start with who should see each update. For example, all respondents in a study c
 
 ## Connect the survey
 
+Build Machine JSON incrementally with `ep state init`, `field`, `command` and `effect`. `ep state evaluate` checks an expression without writing state, and `ep state syntax` lists the allowed constructors.
+
 1. Define typed fields, atomic commands, requirements, public views and completion on a `Machine`. Keep Python callbacks and model calls outside the serialized definition. Name the machine in `SharedState`. Each `SharedStateMap` holds exactly one machine and its `state_id`. The scope key selects the state space that the backend persists. See [machine definitions and scopes](references/machines-and-scopes.md).
 2. Put reads, questions and writes in the order respondents should encounter them. Pass typed references such as `question.answer` into commands. Read again to display an updated value. See [worked examples](references/examples.md).
 3. Check eligibility and reserve the last place in the same command. Two people can see the same availability before either submits. Decide what a rejected or repeated submission should do. See [quotas and live results](references/quotas-and-live-results.md).

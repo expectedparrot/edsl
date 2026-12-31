@@ -158,7 +158,14 @@ def test_render_preserves_survey_rules_memory_and_instructions(tmp_path):
     )
     instance = c.launch([Agent(name="person")])
     rendered = c.open(c.store.items(instance)[0]["id"]).survey
-    assert rendered.to_dict() == survey.to_dict()
+    # Frozen text is protected from a second Jinja evaluation in model prompts.
+    # Apart from that explicit presentation override, preserve the whole survey,
+    # including instructions, routing, memory and ordering.
+    expected = survey.to_dict()
+    for item in expected["questions"]:
+        if "question_name" in item:
+            item["question_presentation"] = "{{ question_text | verbatim }}"
+    assert rendered.to_dict() == expected
 
 
 @pytest.mark.parametrize(
