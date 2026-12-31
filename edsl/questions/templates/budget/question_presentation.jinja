@@ -1,7 +1,10 @@
 {{question_text}}
 The options are 
 {% for option in question_options %}
-{{ loop.index0 }}: {{option}}
+{{ loop.index0 }}: {{ option_labels[option] if option_labels is defined and option_labels else option }}
 {% endfor %}                       
-Allocate your budget of {{budget_sum}} among the options. 
+Allocate your budget of {{budget_sum}} among the options.
+{% if min_value is defined and min_value is not none %}Allocate at least {{min_value}} to each option.
+{% endif %}{% if max_value is defined and max_value is not none %}Allocate at most {{max_value}} to each option.
+{% endif %}
 

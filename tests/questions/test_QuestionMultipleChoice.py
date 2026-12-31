@@ -223,3 +223,32 @@ def test_QuestionMultipleChoice_extras():
     # assert len(simulated_answer["answer"]) <= Settings.MAX_ANSWER_LENGTH
     # assert len(simulated_answer["answer"]) > 0
     # assert simulated_answer["answer"] in q.question_options
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"option_labels": {"OK": "Only one"}},
+    {"option_labels": {"OK": "Fine", "Bad": 2}},
+    {"option_labels": {"OK": "Fine", "Bad": "Fine"}, "use_code": True},
+    {"option_labels": {"OK": "Fine", "Bad": "Fine"}, "option_sample_size": 1},
+    {"option_labels": {"{{ x }}": "Fine", "Bad": "Fine"}, "question_options": ["{{ x }}", "Bad"]},
+])
+def test_labels_require_exact_fixed_string_keys(kwargs):
+    from edsl.questions.exceptions import QuestionValueError
+
+    with pytest.raises(QuestionValueError, match="option_labels"):
+        QuestionMultipleChoice(**{**valid_question, **kwargs})
+
+
+def test_model_selects_a_key_when_the_labels_match():
+    from edsl import Model, Scenario, Survey
+
+    q = QuestionMultipleChoice(**valid_question, option_labels={
+        "OK": "{{ scenario.a | verbatim }}", "Bad": "{{ scenario.b | verbatim }}",
+    })
+    job = Survey([q]).by(Scenario(a="Same", b="Same")).by(Model("test", canned_response="Bad"))
+    prompt = str(job.prompts().select("user_prompt").first())
+    assert "OK: Same" in prompt and "Bad: Same" in prompt and "answer key" in prompt
+    results = job.run(cache=False, disable_remote_inference=True, disable_remote_cache=True)
+    assert results.select("answer.how_are_you").first() == "Bad"
+    html = q.render({"scenario": {"a": "<b>", "b": "Same"}}).question_html_content
+    assert 'value="OK"' in html and "&lt;b&gt;" in html

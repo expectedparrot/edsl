@@ -188,9 +188,12 @@ class QuestionItemProcessor(QuestionAttributeProcessor):
 
         pins = question_data.get("items_to_pin") or []
         seed = question_data.get("item_randomization_seed")
+        reverse = question_data.get("items_to_reverse") or []
         if seed is None:
-            return shuffle_pinned(items, pins, random)
-        return replay_row_draw(items, pins, seed)
+            if not reverse:
+                return shuffle_pinned(items, pins, random)
+            seed = random.getrandbits(64)
+        return replay_row_draw(items, pins, seed, reverse)
 
     def _get_items_from_template(self, template_string: str) -> list:
         """

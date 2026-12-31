@@ -773,3 +773,44 @@ def test_survey_html_overview_receives_the_interview_guide(tmp_path):
     assert 'question.type === "interview" && question.raw?.interview_guide' in html
     assert '<div class="drawer-guide">${escapeHtml(question.raw.interview_guide)}</div>' in html
     assert "<span>Max turns</span><strong>${escapeHtml(question.raw.max_turns)}</strong>" in html
+
+
+def test_large_survey_load_batches_questions_and_metadata(tmp_path, monkeypatch):
+    path = tmp_path / "many.ep"
+    survey = Survey([
+        QuestionFreeText(question_name=f"q{i}", question_text=f"訪問 {i}\nline 2")
+        for i in range(135)
+    ])
+    survey.git.save(path, sync_coop=False)
+    commands = []
+    run = subprocess.run
+
+    def count_git(command, *args, **kwargs):
+        if command[0] == "git":
+            commands.append(command)
+        return run(command, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", count_git)
+    assert Survey.git.load(path, sync_coop=False) == survey
+    assert sum("--batch" in command for command in commands) == 4
+    assert len(commands) < 20
+
+
+@pytest.mark.parametrize("broken", ["questions/000001.json", "metadata/name.json"])
+def test_batch_load_rejects_missing_question_or_corrupt_metadata(tmp_path, broken):
+    from edsl.base.git_package import commit_paths, pack_package_archive
+
+    path = tmp_path / "broken.ep"
+    survey = Survey.example()
+    survey.git.save(path, sync_coop=False)
+    repo = survey.git.worktree_path
+    if broken.startswith("questions"):
+        (repo / broken).unlink()
+        error = SurveyGitError
+    else:
+        (repo / broken).write_text("{oops")
+        error = json.JSONDecodeError
+    commit_paths(repo, ".", message="Break package")
+    pack_package_archive(repo, path, package_suffix=".ep")
+    with pytest.raises(error):
+        Survey.git.load(path, sync_coop=False)

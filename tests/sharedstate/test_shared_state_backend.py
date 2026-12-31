@@ -349,3 +349,25 @@ def test_snapshot_round_gives_every_agent_the_same_committed_view():
     reads = [event for event in events if event["kind"] == "read"]
     assert len(reads) == 4
     assert {event["version"] for event in reads} == {0}
+
+
+def test_read_retry_preserves_first_observation_and_rejects_changed_request(tmp_path):
+    from dataclasses import replace
+    from edsl.sharedstate.exceptions import SharedStateRuntimeError
+
+    spaces = state_map()
+    path = tmp_path / "retry.sqlite"
+    backend = SQLiteStateBackend(spaces, path)
+    poll = spaces.by("family").poll
+    context = StepContext({}, "first")
+    read = resolve_read(poll.read(), context)
+    initial = backend.read(read)
+    backend.apply(resolve_write(poll.vote(voter="one", activity="hike"), context))
+    reopened = SQLiteStateBackend(spaces, path)
+    assert reopened.read(read) == initial
+    assert len(reopened.history()) == 2
+    assert reopened.read(resolve_read(poll.read(), context)).version == 1
+    with pytest.raises(SharedStateRuntimeError, match="reused"):
+        reopened.read(replace(read, execution_id="another"))
+    with pytest.raises(SharedStateRuntimeError, match="reused"):
+        reopened.read(read, at_sequence=0)

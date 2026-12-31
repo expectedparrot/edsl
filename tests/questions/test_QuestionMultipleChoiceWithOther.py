@@ -176,3 +176,11 @@ def test_validator_other_option_without_colon():
 
     # Check that it validates correctly - "Other" is a valid option
     assert validated["answer"] == "Other"
+
+
+def test_html_without_option_labels():
+    from edsl.questions.question_multiple_choice_with_other import QuestionMultipleChoiceWithOther
+
+    q = QuestionMultipleChoiceWithOther(question_name="drink", question_text="Drink?",
+                                       question_options=["Tea", "Coffee"])
+    assert "Coffee" in q.question_html_content

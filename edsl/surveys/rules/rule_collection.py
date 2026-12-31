@@ -412,7 +412,10 @@ class RuleCollection(UserList):
             [2, 3]
 
         """
-        # If it's the end of the survey, all questions between the start_q and the end of the survey now depend on the start_q
+        return list(self._key_range(start_q, end_q, right_inclusive))
+
+    def _key_range(self, start_q, end_q, right_inclusive=True):
+        """Resolve endpoints without allocating a list for every jump."""
         if end_q == EndOfSurvey:
             if self.num_questions is None:
                 raise ValueError(
@@ -420,9 +423,16 @@ class RuleCollection(UserList):
                 )
             end_q = self.num_questions - 1
 
-        question_range = list(range(start_q + 1, end_q + int(right_inclusive)))
+        return range(start_q + 1, end_q + int(right_inclusive))
 
-        return question_range
+    def dependency_ranges(self):
+        """Yield (children, parents) for each rule, always in forward order."""
+        for rule in self.non_default_rules:
+            if rule.before_rule:
+                # Skipping depends on all earlier questions.
+                yield (rule.current_q,), range(rule.current_q)
+            else:
+                yield self._key_range(rule.current_q, rule.next_q), (rule.current_q,)
 
     @property
     def rendering_dag(self) -> dict:
@@ -451,12 +461,19 @@ class RuleCollection(UserList):
         >>> rule_collection.rendering_dag    # only the one the expression reads
         {3: {0}}
         """
+        return self._rendering_dependencies()
+
+    def _rendering_dependencies(self, *, contiguous_pages=False):
         children_to_parents = defaultdict(set)
         for rule in self.non_default_rules:
             if not rule.before_rule:
-                current_q, next_q = rule.current_q, rule.next_q
-                for q in self.keys_between(current_q, next_q):
-                    children_to_parents[q].add(current_q)
+                children = self._key_range(rule.current_q, rule.next_q)
+                # Any contiguous page containing a jump source and a later
+                # affected question also contains its immediate successor.
+                # For a yes/no page check that first edge suffices, even for
+                # a stop rule spanning thousands of remaining questions.
+                for q in children[:1] if contiguous_pages else children:
+                    children_to_parents[q].add(rule.current_q)
             else:
                 for q in rule.named_questions_by_index:
                     children_to_parents[rule.current_q].add(q)
@@ -492,22 +509,10 @@ class RuleCollection(UserList):
 
         """
         children_to_parents = defaultdict(set)
-        # We are only interested in non-default rules. Default rules are those
-        # that just go to the next question, so they don't add any dependencies
-
-        ## I think for a skip-question, the potenially-skippable question
-        ## depends on all the other questions bein answered first.
-        for rule in self.non_default_rules:
-            if not rule.before_rule:
-                # for a regular rule, the next question depends on the current question answer
-                current_q, next_q = rule.current_q, rule.next_q
-                for q in self.keys_between(current_q, next_q):
-                    children_to_parents[q].add(current_q)
-            else:
-                # for the 'before rule' skipping depends on all previous answers.
-                focal_q = rule.current_q
-                for q in range(0, focal_q):
-                    children_to_parents[focal_q].add(q)
+        for children, parents in self.dependency_ranges():
+            if parents:
+                for child in children:
+                    children_to_parents[child].update(parents)
 
         return DAG(dict(sorted(children_to_parents.items())))
 

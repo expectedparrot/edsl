@@ -1,0 +1,8 @@
+{{ question_text }}
+Choices: {{ question_options | tojson }}
+{% if write_in_options %}Cards accepting details when assigned: {{ write_in_options | tojson }}
+For these cards, append ": " and the entered text to the exact label. A required card detail cannot be blank. For optional details, use the bare label when leaving the text empty.
+{% endif %}{% if choice_images %}{% for option in question_options %}{% if option in choice_images %}Image for {{ option | tojson }}: {{ scenario[choice_images[option]["field"]] }}
+{% endif %}{% endfor %}{% endif %}Groups: {{ group_labels | tojson }}
+{% if initial_groups %}Starting assignments in rank order: {{ initial_groups | tojson }}. You may change them.
+{% endif %}Assign {{ min_items }} to {{ max_items }} choices in total, with {{ min_per_group }} to {{ max_per_group }} choices in each group.

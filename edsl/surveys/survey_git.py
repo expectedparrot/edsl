@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -154,14 +153,6 @@ def _init_package(path: Path) -> None:
     (path / "metadata").mkdir(exist_ok=True)
 
 
-def _read_questions_at_ref(path: Path, ref: str) -> list[dict]:
-    manifest = _load_manifest_at_ref(path, ref)
-    return [
-        gitpkg.read_json_at_ref(path, f"questions/{question_id}.json", ref, error_cls=SurveyGitError)
-        for question_id in manifest.get("question_order", [])
-    ]
-
-
 def _export_revision(path: Path, ref: str, worktree: Path, archive: Path) -> None:
     """Copy committed survey records to an independent, single-commit package."""
     manifest = _load_manifest_at_ref(path, ref)
@@ -185,47 +176,41 @@ def _export_revision(path: Path, ref: str, worktree: Path, archive: Path) -> Non
     gitpkg.pack_package_archive(worktree, archive, package_suffix=PACKAGE_SUFFIX)
 
 
+def _read_questions_at_ref(path: Path, ref: str) -> list[dict]:
+    """Stored question records at ``ref``, in manifest order, read in one Git batch."""
+    manifest = _load_manifest_at_ref(path, ref)
+    members = [f"questions/{qid}.json" for qid in manifest.get("question_order", [])]
+    return [
+        question for _, question in gitpkg.read_json_batch_at_ref(
+            path, members, ref, error_cls=SurveyGitError
+        )
+    ]
+
+
 def _read_survey_dict_at_ref(path: Path, ref: str) -> dict:
+    ref = gitpkg.git(
+        path, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{tree}}",
+        capture=True, error_cls=SurveyGitError,
+    ).strip()
     survey_dict = {
         "questions": _read_questions_at_ref(path, ref),
-        "memory_plan": _read_optional_json_at_ref(
-            path, "metadata/memory_plan.json", ref, default={}
-        ),
-        "rule_collection": _read_optional_json_at_ref(
-            path, "metadata/rule_collection.json", ref, default={}
-        ),
-        "question_groups": _read_optional_json_at_ref(
-            path, "metadata/question_groups.json", ref, default={}
-        ),
+        "memory_plan": {},
+        "rule_collection": {},
+        "question_groups": {},
     }
-    optional_fields = {
-        "state_steps": "metadata/state_steps.json",
-        "name": "metadata/name.json",
-        "questions_to_randomize": "metadata/questions_to_randomize.json",
-        "options_to_pin": "metadata/options_to_pin.json",
-        "scale_direction_randomization": "metadata/scale_direction_randomization.json",
-        "question_sampling": "metadata/question_sampling.json",
-        "question_order": "metadata/question_order.json",
-    }
-    for key, file_path in optional_fields.items():
-        value = _read_optional_json_at_ref(path, file_path, ref, default=None)
-        if value is not None:
+    fields = (
+        "memory_plan", "rule_collection", "question_groups", "state_steps",
+        "name", "questions_to_randomize", "options_to_pin",
+        "scale_direction_randomization", "question_sampling", "question_order",
+    )
+    metadata = [f"metadata/{key}.json" for key in fields]
+    for member, value in gitpkg.read_json_batch_at_ref(
+        path, metadata, ref, optional=True, error_cls=SurveyGitError
+    ):
+        key = Path(member).stem
+        if value is not None or key in survey_dict:
             survey_dict[key] = value
     return survey_dict
-
-
-def _read_optional_json_at_ref(path: Path, file_path: str, ref: str, default):
-    exists = subprocess.run(
-        ["git", "-C", str(path), "cat-file", "-e", f"{ref}:{file_path}"],
-        text=True,
-        capture_output=True,
-    )
-    if exists.returncode != 0:
-        return default
-    try:
-        return gitpkg.read_json_at_ref(path, file_path, ref, error_cls=SurveyGitError)
-    except SurveyGitError:
-        return default
 
 
 def _load_manifest_at_ref(path: Path, ref: str) -> dict:

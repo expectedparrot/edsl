@@ -11,6 +11,22 @@ class ConstructDAG:
         self.parameters_by_question = self.survey.parameters_by_question
         self.question_name_to_index = self.survey.question_name_to_index
 
+    def validate(self) -> None:
+        """Validate dependency order without expanding every skip-rule edge.
+
+        When every parent precedes its child, question order itself proves
+        acyclicity. Fall back to the full graph for nonstandard memory links
+        or self references, which may form cycles across dependency types.
+        """
+        for children, parents in self.survey.rule_collection.dependency_ranges():
+            if children and parents and parents[-1] >= children[0]:
+                self.dag()
+                return
+        for graph in (self.survey.memory_plan.dag, self.piping_dag):
+            if any(parent >= child for child, parents in graph.items() for parent in parents):
+                self.dag()
+                return
+
     def dag(self, textify: bool = False) -> DAG:
         return self._dag(self.survey.rule_collection.dag, textify)
 
@@ -23,6 +39,18 @@ class ConstructDAG:
         shown together; use :meth:`dag` to ask what order they are reached in.
         """
         return self._dag(self.survey.rule_collection.rendering_dag, textify)
+
+    def page_dependencies(self) -> DAG:
+        """Return enough edges to detect conflicts within contiguous pages.
+
+        Use the complete rendering DAG if memory can refer forward. In that
+        case even a long jump could close a cycle across different pages.
+        """
+        memory = self.survey.memory_plan.dag
+        if any(parent >= child for child, parents in memory.items() for parent in parents):
+            return self.rendering_dag()
+        rules = self.survey.rule_collection._rendering_dependencies(contiguous_pages=True)
+        return memory + rules + self.piping_dag
 
     def _dag(self, rule_dag: DAG, textify: bool) -> DAG:
         memory_dag = self.survey.memory_plan.dag

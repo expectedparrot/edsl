@@ -7,7 +7,6 @@ import base64
 import binascii
 import hashlib
 import subprocess
-from io import BytesIO
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
 
@@ -139,44 +138,11 @@ def _init_package(path: Path) -> None:
 
 
 def _read_scenario_rows(path: Path, ref: str, order: list):
-    """Read committed row blobs in manifest order without spawning Git per row."""
-    command = ["git", "-C", str(path), "cat-file", "--batch"]
-    # Bound the amount of serialized row data retained alongside decoded objects.
-    batch_size = 64
-    for offset in range(0, len(order), batch_size):
-        paths = [
-            f"scenarios/{row_id}.json" for row_id in order[offset : offset + batch_size]
-        ]
-        if any("\n" in member or "\r" in member for member in paths):
-            # These are legal Git filenames, but not representable in the
-            # line-oriented request protocol supported by older Git releases.
-            for member in paths:
-                yield gitpkg.read_json_at_ref(
-                    path, member, ref, error_cls=ScenarioListGitError
-                )
-            continue
-        specs = [f"{ref}:{member}" for member in paths]
-        if any("\0" in spec for spec in specs):
-            raise ValueError("Invalid null character in ScenarioList member path.")
-        response = subprocess.run(
-            command, input=("\n".join(specs) + "\n").encode(), capture_output=True
-        )
-        if response.returncode:
-            raise ScenarioListGitError(
-                command, stderr=response.stderr.decode(errors="replace")
-            )
-        stream = BytesIO(response.stdout)
-        for spec in specs:
-            # cat-file prefixes each blob with its object id, type and byte size.
-            header = stream.readline().split()
-            if len(header) != 3 or header[1] != b"blob" or not header[2].isdigit():
-                raise ScenarioListGitError(
-                    command, stderr=f"Missing or invalid scenario blob: {spec}"
-                )
-            body = stream.read(int(header[2]))
-            if stream.read(1) != b"\n":
-                raise ScenarioListGitError(command, stderr=f"Incomplete scenario blob: {spec}")
-            yield json.loads(body)
+    members = [f"scenarios/{row_id}.json" for row_id in order]
+    for _, row in gitpkg.read_json_batch_at_ref(
+        path, members, ref, error_cls=ScenarioListGitError
+    ):
+        yield row
 
 
 def _read_scenario_list_dict_at_ref(path: Path, ref: str) -> dict:

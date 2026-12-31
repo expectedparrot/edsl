@@ -73,6 +73,10 @@ class CheckSurveyScenarioCompatibility:
         survey_parameters = survey_parameters - {"run", "shared_state"}
 
         scenario_parameters: set = self.scenarios.parameters
+        # A routing input can be optional (for example, a test for an
+        # unavailable country). Only count supplied columns as consumed.
+        if scenario_parameters:
+            survey_parameters |= self.survey.routing_scenario_fields & scenario_parameters
 
         msg0, msg1, msg2, msg3 = None, None, None, None
 

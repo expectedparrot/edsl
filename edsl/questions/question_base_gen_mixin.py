@@ -482,6 +482,13 @@ class QuestionBaseGenMixin:
         else:
             rendered_dict = self._apply_function_dict(render_string)
 
+        if rendered_dict.get("option_content"):
+            from .option_content import resolve_numeric_parts
+
+            rendered_dict["option_content"] = resolve_numeric_parts(
+                rendered_dict["option_content"], replacement_dict
+            )
+
         original_question_options = self.data.get("question_options")
         if isinstance(original_question_options, str):
             try:
@@ -494,6 +501,49 @@ class QuestionBaseGenMixin:
                 raise
             except Exception:
                 pass
+
+        if (self.question_type == "multiple_choice" and isinstance(original_question_options, str)
+                and rendered_dict.get("option_content")):
+            from .exceptions import QuestionValueError
+
+            keys = rendered_dict["question_options"]
+            content = rendered_dict["option_content"]
+            if (not isinstance(keys, list) or not keys
+                    or any(not isinstance(key, str) or key not in content for key in keys)
+                    or len(set(keys)) != len(keys)):
+                raise QuestionValueError("Expected a nonempty selection of distinct option_content keys.")
+            rendered_dict["option_content"] = {key: content[key] for key in keys}
+
+        if self.question_type == "checkbox_with_other" and self.inline_other and isinstance(original_question_options, str):
+            # A raw serving dictionary bypasses constructor validation too.
+            resolved = rendered_dict.get("question_options")
+            if not isinstance(resolved, list) or self.other_option_text not in resolved:
+                raise ValueError("Resolved checkbox choices must include the inline write-in.")
+
+        if self.question_type in ("multiple_choice", "checkbox", "rank") and rendered_dict.get("option_labels"):
+            # A piped list can select a subset of the authored keys. A
+            # respondent must never receive labels belonging to hidden keys.
+            keys = rendered_dict["question_options"]
+            if isinstance(keys, list):
+                labels = rendered_dict["option_labels"]
+                if any(not isinstance(key, str) or key not in labels for key in keys):
+                    from .exceptions import QuestionValueError
+
+                    raise QuestionValueError("A displayed option is missing its label.")
+                rendered_dict["option_labels"] = {key: labels[key] for key in keys}
+
+        if (self.question_type == "matrix" and rendered_dict.get("column_labels")
+                and isinstance(rendered_dict.get("question_options"), list)):
+            from .question_matrix import visible_column_labels
+
+            rendered_dict["column_labels"] = visible_column_labels(
+                rendered_dict["question_options"], rendered_dict["column_labels"]
+            )
+
+        if self.question_type == "checkbox_matrix" and rendered_dict.get("column_labels"):
+            from .question_checkbox_matrix import resolve_column_bank
+
+            resolve_column_bank(rendered_dict)
 
         original_question_items = self.data.get("question_items")
         if isinstance(original_question_items, str):
@@ -512,6 +562,14 @@ class QuestionBaseGenMixin:
             from .matrix_labels import keep_visible_labels
 
             keep_visible_labels(rendered_dict)
+        elif self.question_type == "side_by_side" and rendered_dict.get("item_labels"):
+            rows = rendered_dict.get("question_items")
+            if isinstance(rows, list):
+                from .question_matrix import visible_item_labels
+
+                rendered_dict["item_labels"] = visible_item_labels(
+                    rows, rendered_dict["item_labels"]
+                )
 
         # Numerical bounds must retain their native type after template
         # substitution. The regular string renderer intentionally returns text,
@@ -593,6 +651,12 @@ class QuestionBaseGenMixin:
             keys.add("question_options")
         for key, value in d.items():
             if key in exclude_components or key in ("permissive", "choice_fields"):
+                continue
+            if key == "scale_labels" and isinstance(value, list):
+                d[key] = [
+                    func(label) if isinstance(label, str) else [func(part) for part in label]
+                    for label in value
+                ]
                 continue
             if key in keys and isinstance(value, list):
                 continue

@@ -21,7 +21,7 @@ def _is_key(value: Any) -> bool:
     )
 
 
-def check_labels(setting: str, labels: Any, keys: Any) -> dict[str, str]:
+def check_labels(setting: str, labels: Any, keys: Any, *, allow_blank: bool = False) -> dict[str, str]:
     """Return a copy of ``labels`` after checking it against an axis of the matrix.
 
     A fixed axis needs exactly one label per key. A piped axis needs one for every
@@ -45,7 +45,7 @@ def check_labels(setting: str, labels: Any, keys: Any) -> dict[str, str]:
         raise QuestionCreationValidationError(
             f"{setting} must map text keys, without templates, to text labels (got {labels})."
         )
-    if setting == "column_labels" and not all(label.strip() for label in labels.values()):
+    if setting == "column_labels" and not allow_blank and not all(label.strip() for label in labels.values()):
         raise QuestionCreationValidationError(
             f"column_labels cannot be blank (got {labels})."
         )
@@ -138,7 +138,10 @@ class MatrixLabelsMixin:
     Each is stored only when set, so other questions serialize as they always have.
     """
 
-    def _set_axis_labels(self, item_labels: Any, column_labels: Any, option_labels: Any) -> None:
+    def _set_axis_labels(
+        self, item_labels: Any, column_labels: Any, option_labels: Any,
+        *, allow_blank_columns: bool = False,
+    ) -> None:
         if item_labels is not None:
             self._item_labels = check_labels("item_labels", item_labels, self.question_items)
         if column_labels is not None:
@@ -148,7 +151,7 @@ class MatrixLabelsMixin:
                     "the option shown; option_labels adds text beside it."
                 )
             self._column_labels = check_labels(
-                "column_labels", column_labels, self.question_options
+                "column_labels", column_labels, self.question_options, allow_blank=allow_blank_columns
             )
 
     @property

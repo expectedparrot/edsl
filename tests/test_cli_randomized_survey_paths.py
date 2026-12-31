@@ -464,3 +464,93 @@ def test_a_survey_without_randomization_accepts_its_written_question_order(tmp_p
         [{"name": "written", "question_order": NAMES, "answers": {}, "expected_path": NAMES}],
     )
     assert code == 0, result
+
+
+@pytest.mark.parametrize(
+    "given",
+    [{"block_order": ["A"]}, {"question_order": ["intro", "a1", "a2", "debrief"]}],
+)
+def test_case_selecting_a_whole_block(tmp_path, given):
+    s = questionnaire(*NAMES).randomize_block_order("rows", BLOCKS, sample_size=1)
+    code, result = check(
+        s,
+        tmp_path,
+        [{"name": "row A", "expected_path": ["intro", "a1", "a2", "debrief"], **given}],
+    )
+    assert code == 0, result
+
+
+def test_show_reports_direct_parent_only_even_when_child_was_defined_first(tmp_path):
+    s = questionnaire("a", "b", "c", "d", "e", "f")
+    s.randomize_block_order("inner", {"A": ["a"], "B": ["b"]})
+    s.randomize_block_order("separate", {"E": ["e"], "F": ["f"]})
+    s.randomize_block_order("outer", {"ABC": ["a", "b", "c"], "D": ["d"]})
+    s.randomize_block_order("middle", {"AB": ["a", "b"], "C": ["c"]})
+    path = tmp_path / "survey.ep"
+    s.git.save(path, sync_coop=False)
+    result = CliRunner().invoke(app, ["surveys", "show", str(path)])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["data"]["block_order_parents"] == {
+        "inner": {"parent_order": "middle", "parent_block": "AB"},
+        "middle": {"parent_order": "outer", "parent_block": "ABC"},
+    }
+
+
+def test_cli_build_and_replay_nested_block_samples(tmp_path):
+    path = tmp_path / "survey.ep"
+    questionnaire("intro", "a", "b", "c", "d", "e", "finish").git.save(path, sync_coop=False)
+    runner = CliRunner()
+    for name, blocks in [
+        ("sections", {"products": ["a", "b", "c"], "other": ["d"], "final": ["e"]}),
+        ("items", {"A": ["a"], "B": ["b"], "C": ["c"]}),
+    ]:
+        result = runner.invoke(app, [
+            "surveys", "set-block-order", str(path), "--name", name,
+            "--blocks", json.dumps(blocks), "--sample-size", "2",
+        ])
+        assert result.exit_code == 0, result.output
+        stored = json.loads(result.output)["data"]["question_order"]["block_order"][-1]
+        assert stored["name"] == name and stored["sample_size"] == 2
+
+    parents = {"items": {"parent_order": "sections", "parent_block": "products"}}
+    assert json.loads(result.output)["data"]["block_order_parents"] == parents
+    shown = runner.invoke(app, ["surveys", "show", str(path)])
+    assert json.loads(shown.output)["data"]["block_order_parents"] == parents
+
+    cases = [
+        {"name": "nested", "block_order": {"sections": ["other", "products"], "items": ["C", "A"]},
+         "expected_path": ["intro", "d", "c", "a", "finish"]},
+        {"name": "omitted", "block_order": {"sections": ["other", "final"]},
+         "expected_path": ["intro", "d", "e", "finish"]},
+        {"name": "written", "question_order": ["intro", "d", "e", "finish"],
+         "expected_path": ["intro", "d", "e", "finish"]},
+    ]
+    def replay():
+        source = tmp_path / "paths.json"
+        source.write_text(json.dumps({"cases": cases}))
+        return runner.invoke(app, ["surveys", "check-paths", str(path), "--cases", str(source)])
+
+    result = replay()
+    assert result.exit_code == 0, result.output
+    checked = json.loads(result.output)["data"]["cases"]
+    assert len(checked) == 3
+    assert all(row["block_order"] == {"sections": ["other", "final"]} for row in checked[1:])
+    cases[1]["block_order"]["items"] = ["B", "A"]
+    assert replay().exit_code == 2
+
+
+@pytest.mark.parametrize("args", [
+    ["--sample-size", "0"], ["--sample-size", "3"],
+    ["--sample-size", "1", "--allowed-orders", '[["A","B"]]'],
+    ["--sample-size", "1", "--clear"],
+])
+def test_invalid_block_sample_leaves_saved_survey_intact(tmp_path, args):
+    path = tmp_path / "survey.ep"
+    questionnaire(*NAMES).git.save(path, sync_coop=False)
+    runner = CliRunner()
+    result = runner.invoke(app, [
+        "surveys", "set-block-order", str(path), "--name", "rows",
+        "--blocks", json.dumps(BLOCKS), *args,
+    ])
+    assert result.exit_code != 0
+    assert "block_order" not in Survey.git.load(path, sync_coop=False).question_order

@@ -185,3 +185,12 @@ def test_model_cache_hit_keeps_this_runs_read_reference():
         e.get("read_id") == second["read_id"]
         for e in runs[1].shared_state["bindings"][0]["events"]
     )
+
+
+def test_rendered_matrix_labels_are_detached():
+    labels = {"item_labels": {"a": "Tea"}, "column_labels": {"b": "Yes"},
+              "cell_labels": {"a": {"b": "Selected"}}}
+    attributes = capture_presentation(labels, source="test")["attributes"]
+    assert attributes == labels
+    labels["cell_labels"]["a"]["b"] = "Changed"
+    assert attributes["cell_labels"]["a"]["b"] == "Selected"

@@ -1057,6 +1057,27 @@ class TestNextGroup(unittest.TestCase):
         self.assertEqual(result["group_name"], "page_2")
         self.assertEqual(result["question_names"], ["q2"])
 
+    def test_single_question_page_does_not_replay_the_prefix(self):
+        from unittest.mock import patch
+        from edsl.surveys.survey_navigator import SurveyNavigator
+
+        survey = Survey([
+            QuestionYesNo(question_text=f"Item {i}", question_name=f"q{i}") for i in range(4)
+        ])
+        survey.question_groups = {f"page_{i}": (i, i) for i in range(4)}
+        survey.add_rule("q0", "{{ q0.answer }} == 'Yes'", "q2")
+        survey.add_rule("q1", "{{ q1.answer }} == 'Yes'", "q3")
+        nav = SurveyNavigator(survey)
+        with patch.object(nav, "_index_after_page", wraps=nav._index_after_page) as advance:
+            for previous, current, target in [
+                ("No", "No", "q2"), ("No", "Yes", "q3"), ("Yes", "Yes", "q3")
+            ]:
+                answers = {"q0.answer": previous, "q1.answer": current}
+                page = nav.next_group("page_1", answers)
+                self.assertEqual(page["question_names"], [target])
+                advance.assert_called_once_with(1, 1, answers)
+                advance.reset_mock()
+
     def test_next_group_starts_at_jump_target_inside_group(self):
         q0 = QuestionYesNo(
             question_text="Skip first grouped question?", question_name="q0"

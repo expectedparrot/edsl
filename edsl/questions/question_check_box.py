@@ -13,10 +13,11 @@ from pydantic import (
 )
 from typing import List, Literal, Annotated, Union
 
-from .exceptions import QuestionAnswerValidationError
+from .exceptions import QuestionAnswerValidationError, QuestionValueError
 from ..scenarios import Scenario
 
 from . import markdown_layout as md
+from .option_content import OptionContentMixin, _checked_option_content
 from .question_base import QuestionBase
 from .descriptors import (
     IntegerDescriptor,
@@ -86,6 +87,7 @@ def create_checkbox_response_model(
     min_selections: Optional[int] = None,
     max_selections: Optional[int] = None,
     permissive: bool = False,
+    exclusive_choices: Optional[list] = None,
 ):
     """
     Dynamically create a CheckboxResponse model with a predefined list of choices.
@@ -148,6 +150,8 @@ def create_checkbox_response_model(
         >>> len(response.answer)
         3
     """
+    exclusive_choices = exclusive_choices or []
+
     # Convert the choices list to a tuple for use with Literal
     choice_tuple = tuple(choices)
 
@@ -184,6 +188,11 @@ def create_checkbox_response_model(
                             model=self.__class__,
                             pydantic_error=validation_error,
                         )
+                if any(choice in exclusive_choices for choice in self.answer):
+                    if len(self.answer) != 1:
+                        raise ValueError(
+                            "Exclusive options must be selected by themselves"
+                        )
                 return self
 
         return PermissiveCheckboxResponse
@@ -200,6 +209,15 @@ def create_checkbox_response_model(
             @model_validator(mode="after")
             def validate_selection_count(self):
                 """Validate that the number of selections meets constraints."""
+                has_exclusive_choice = any(
+                    choice in exclusive_choices for choice in self.answer
+                )
+                if has_exclusive_choice:
+                    if len(self.answer) != 1:
+                        raise ValueError(
+                            "Exclusive options must be selected by themselves"
+                        )
+                    return self
                 if min_selections is not None and len(self.answer) < min_selections:
                     validation_error = ValidationError.from_exception_data(
                         title="CheckboxResponse",
@@ -318,6 +336,7 @@ class CheckBoxResponseValidator(ResponseValidatorABC):
         "permissive",
         "probabilistic_response",
         "probabilistic_seed_context",
+        "exclusive_options",
     ]
 
     def _post_process(self, edsl_answer_dict):
@@ -362,18 +381,30 @@ class CheckBoxResponseValidator(ResponseValidatorABC):
         return edsl_answer_dict
 
     valid_examples = [
-        ({"answer": [1, 2]}, {"question_options": ["Good", "Great", "OK", "Bad"]})
+        (
+            {"answer": [1, 2]},
+            {
+                "question_options": ["Good", "Great", "OK", "Bad"],
+                "exclusive_options": [],
+            },
+        )
     ]
 
     invalid_examples = [
         (
             {"answer": [-1]},
-            {"question_options": ["Good", "Great", "OK", "Bad"]},
+            {
+                "question_options": ["Good", "Great", "OK", "Bad"],
+                "exclusive_options": [],
+            },
             "Invalid choice",
         ),
         (
             {"answer": 1},
-            {"question_options": ["Good", "Great", "OK", "Bad"]},
+            {
+                "question_options": ["Good", "Great", "OK", "Bad"],
+                "exclusive_options": [],
+            },
             "value is not a valid list",
         ),
         (
@@ -382,6 +413,7 @@ class CheckBoxResponseValidator(ResponseValidatorABC):
                 "question_options": ["Good", "Great", "OK", "Bad"],
                 "min_selections": 1,
                 "max_selections": 2,
+                "exclusive_options": [],
             },
             "Must select at most 2",
         ),
@@ -412,6 +444,11 @@ class CheckBoxResponseValidator(ResponseValidatorABC):
         """
         if verbose:
             print("Invalid response of QuestionCheckBox was: ", response)
+
+        if self.exclusive_options:
+            # Generic repair extracts a subset of recognizable options. Doing so
+            # could turn a contradictory selection into an exclusive answer.
+            return response
 
         # Check if answer exists and is a comma-separated string (common LLM output format)
         if (
@@ -630,7 +667,7 @@ class CheckBoxResponseValidator(ResponseValidatorABC):
         return response
 
 
-class QuestionCheckBox(QuestionBase):
+class QuestionCheckBox(OptionContentMixin, QuestionBase):
     """
     A question that prompts the agent to select multiple options from a list.
 
@@ -678,6 +715,11 @@ class QuestionCheckBox(QuestionBase):
     _response_model = None
     response_validator_class = CheckBoxResponseValidator
 
+    @property
+    def exclusive_options(self) -> list[str]:
+        """Options that are valid only when selected by themselves."""
+        return list(getattr(self, "_exclusive_options", []))
+
     def __init__(
         self,
         question_name: str,
@@ -691,6 +733,11 @@ class QuestionCheckBox(QuestionBase):
         answering_instructions: Optional[str] = None,
         permissive: bool = False,
         probabilistic_response: ProbabilisticResponse | dict | None = None,
+        exclusive_options: Optional[list[str]] = None,
+        option_content: dict[str, list[str | dict]] | None = None,
+        option_labels: dict[str, str] | None = None,
+        option_groups: dict[str, str] | None = None,
+        option_sample_size: int | None = None,
     ):
         """
         Initialize a new checkbox question.
@@ -704,6 +751,9 @@ class QuestionCheckBox(QuestionBase):
             max_selections: Optional maximum number of options that can be selected.
             include_comment: Whether to allow comments with the answer.
             use_code: If True, use indices (0,1,2...) instead of option text values.
+            option_labels: Text to display for each answer key when use_code is False.
+            option_groups: Map every option to its contiguous group heading.
+            option_sample_size: Number of choices to draw without replacement for each interview.
             question_presentation: Optional custom presentation template.
             answering_instructions: Optional additional instructions.
             permissive: If True, ignore selection count constraints during validation.
@@ -744,6 +794,69 @@ class QuestionCheckBox(QuestionBase):
         self.min_selections = min_selections
         self.max_selections = max_selections
         self.question_options = question_options
+        if option_sample_size is not None:
+            if (type(option_sample_size) is not int or not isinstance(question_options, list)
+                    or not 1 <= option_sample_size <= len(question_options)
+                    or any(n is not None and (type(n) is not int or n > option_sample_size)
+                           for n in (min_selections, max_selections))
+                    or (min_selections is not None and max_selections is not None and min_selections > max_selections)
+                    or any(not isinstance(k, str) or "{{" in k or "{%" in k for k in question_options)
+                    or len(set(question_options)) != len(question_options)
+                    or use_code or exclusive_options or probabilistic_response
+                    or option_groups is not None or option_labels is not None):
+                raise QuestionValueError(
+                    "Checkbox samples need distinct fixed options and selection limits within the sample."
+                )
+            self._option_sample_size = option_sample_size
+        if option_content is not None:
+            if use_code:
+                raise QuestionValueError("option_content uses answer keys without enumeration.")
+            self._option_content = _checked_option_content(question_options, option_content)
+        if option_labels is not None:
+            from .option_content import checked_option_labels
+
+            self._option_labels = checked_option_labels(
+                question_options, option_labels,
+                incompatible=use_code or option_content is not None,
+            )
+        if option_groups is not None:
+            from itertools import groupby
+
+            if (
+                not isinstance(question_options, list) or not isinstance(option_groups, dict)
+                or not all(isinstance(k, str) and k.strip() for k in question_options)
+                or set(option_groups) != set(question_options)
+                or not all(isinstance(v, str) and v.strip() for v in option_groups.values())
+                or any("{" in v or "}" in v for v in [*option_groups, *option_groups.values()])
+                or option_content is not None or use_code
+            ):
+                raise QuestionValueError("option_groups requires one literal heading per fixed answer key.")
+            runs = [heading for heading, _ in groupby(question_options, option_groups.__getitem__)]
+            if len(runs) != len(set(runs)):
+                raise QuestionValueError("Each option group must be contiguous.")
+            self._option_groups = dict(option_groups)
+        if exclusive_options is not None and (
+            not isinstance(exclusive_options, list)
+            or not all(isinstance(label, str) for label in exclusive_options)
+        ):
+            raise QuestionValueError(
+                "exclusive_options must be a list of option labels"
+            )
+        exclusive_options = list(exclusive_options or [])
+        if len(exclusive_options) != len(set(exclusive_options)):
+            raise QuestionValueError("exclusive_options must not contain duplicates")
+        unknown_exclusive_options = (
+            [option for option in exclusive_options if option not in question_options]
+            if isinstance(question_options, list)
+            else []
+        )
+        if unknown_exclusive_options:
+            raise QuestionValueError(
+                "exclusive_options must exactly match question_options; unknown: "
+                f"{unknown_exclusive_options}"
+            )
+        if exclusive_options:
+            self._exclusive_options = exclusive_options
 
         self._include_comment = include_comment
         self._use_code = use_code
@@ -752,10 +865,11 @@ class QuestionCheckBox(QuestionBase):
             probabilistic_response
         )
         if self._probabilistic_response is not None:
-            if (
-                self._probabilistic_response.representation
-                != "inclusion_probabilities"
-            ):
+            if self.exclusive_options:
+                raise QuestionValueError(
+                    "exclusive_options cannot be combined with probabilistic_response"
+                )
+            if self._probabilistic_response.representation != "inclusion_probabilities":
                 raise ValueError(
                     "Checkbox probabilistic responses require "
                     "representation='inclusion_probabilities'."
@@ -795,6 +909,7 @@ class QuestionCheckBox(QuestionBase):
                 min_selections=self.min_selections,
                 max_selections=self.max_selections,
                 permissive=self.permissive,
+                exclusive_choices=self.exclusive_options,
             )
         else:
             # Use option indices (0, 1, 2...) as valid choices
@@ -803,6 +918,10 @@ class QuestionCheckBox(QuestionBase):
                 min_selections=self.min_selections,
                 max_selections=self.max_selections,
                 permissive=self.permissive,
+                exclusive_choices=[
+                    self.question_options.index(option)
+                    for option in self.exclusive_options
+                ],
             )
 
     @property
@@ -880,31 +999,27 @@ class QuestionCheckBox(QuestionBase):
         """
         from edsl.utilities.utilities import random_string
 
-        min_sel = self.min_selections or 1
-        max_sel = self.max_selections or len(self.question_options)
-        # Ensure we don't try to select more options than available
-        max_sel = min(max_sel, len(self.question_options))
-        min_sel = min(min_sel, max_sel)
-
-        num_selections = random.randint(min_sel, max_sel)
-
-        if human_readable:
-            # Select a random number of options from self.question_options
-            selected_options = random.sample(self.question_options, num_selections)
-            answer = {
-                "answer": selected_options,
-                "comment": random_string(),
-            }
+        options = list(self.question_options)
+        minimum = self.min_selections if self.min_selections is not None else 1
+        maximum = (
+            self.max_selections if self.max_selections is not None else len(options)
+        )
+        regular = [
+            i
+            for i, option in enumerate(options)
+            if option not in self.exclusive_options
+        ]
+        exclusive = [
+            i for i, option in enumerate(options) if option in self.exclusive_options
+        ]
+        upper = min(maximum, len(regular))
+        if exclusive and (minimum > upper or random.choice([True, False])):
+            indices = [random.choice(exclusive)]
         else:
-            # Select a random number of indices from the range of self.question_options
-            selected_indices = random.sample(
-                range(len(self.question_options)), num_selections
-            )
-            answer = {
-                "answer": selected_indices,
-                "comment": random_string(),
-            }
-        return answer
+            count = random.randint(min(minimum, upper), upper)
+            indices = random.sample(regular, count)
+        answer = [options[i] for i in indices] if human_readable else indices
+        return {"answer": answer, "comment": random_string()}
 
     def _markdown_answer(self, view):
         if self.probabilistic_response is not None:
@@ -913,6 +1028,21 @@ class QuestionCheckBox(QuestionBase):
             )
         instruction = md.select_count(self.min_selections, self.max_selections)
         return f"{instruction}\n\n" + md.options(self, "☐")
+
+    @property
+    def option_sample_size(self) -> int | None:
+        """Number of options sampled once by the interview's option draw."""
+        return getattr(self, "_option_sample_size", None)
+
+    @property
+    def option_groups(self) -> dict[str, str] | None:
+        """Heading by answer key, independent of the direction drawn."""
+        return getattr(self, "_option_groups", None)
+
+    @property
+    def option_labels(self) -> dict[str, str] | None:
+        """Display text by stable answer key."""
+        return getattr(self, "_option_labels", None)
 
     @property
     def question_html_content(self) -> str:
@@ -935,15 +1065,20 @@ class QuestionCheckBox(QuestionBase):
         question_html_content = Template(
             """
         <p>{{ instructions }}</p>
-        {% for option in question_options %} 
+        {% for option in question_options %}
+        {% if option_groups and (loop.first or option_groups[option] != option_groups[question_options[loop.index0 - 1]]) %}
+        <strong>{{ option_groups[option] | e }}</strong>
+        {% endif %}
         <div>
-        <input type="checkbox" id="{{ option }}" name="{{ question_name }}" value="{{ option }}">
-        <label for="{{ option }}">{{ option }}</label>
+        <input type="checkbox" id="{{ option | e }}" name="{{ question_name | e }}" value="{{ option | e }}">
+        <label for="{{ option | e }}">{{ option_labels.get(option, option) | e }}</label>
         </div>
         {% endfor %}
         """
         ).render(
             instructions=instructions,
+            option_labels=self.option_labels or {},
+            option_groups=self.option_groups,
             question_name=self.question_name,
             question_options=self.question_options,
         )

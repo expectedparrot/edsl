@@ -311,3 +311,44 @@ def test_QuestionBudget_extras():
     #     range(len(q.question_options))
     # )
     # # form elements
+
+
+@pytest.mark.parametrize("labels", [
+    {"a": "A"}, {"a": "A", "b": 1}, {"a": "A", "b": "B", "c": "C"}, ["a", "b"],
+])
+def test_budget_labels_require_complete_keyed_text(labels):
+    with pytest.raises(QuestionValueError, match="option_labels"):
+        QuestionBudget("budget", "Split", ["a", "b"], 100, option_labels=labels)
+
+
+def test_budget_labels_are_optional_and_literal_in_html():
+    assert "option_labels" not in QuestionBudget(**valid_question).to_dict()
+    budget = QuestionBudget("budget", "Split", ["a", "b"], 100,
+                            option_labels={"a": "<b>X</b>", "b": "<b>X</b>"})
+    html = budget.question_html_content
+    assert html.count("&lt;b&gt;X&lt;/b&gt;") == 2
+    assert 'name="budget[a]"' in html and 'name="budget[b]"' in html
+
+
+def test_budget_limits_constrain_individual_allocations_after_roundtrip():
+    params = dict(question_text="Allocate", question_name="shares",
+                  question_options=["A", "B", "C"], budget_sum=100)
+    q = QuestionBudget(**params, min_value=1, max_value=75)
+    q = QuestionBudget.from_dict(q.to_dict())
+    prompt = q.get_instructions().render(q.data).text
+    assert "at least 1" in prompt and "at most 75" in prompt
+    assert 'min="1" max="75"' in q.question_html_content
+    model = q.create_response_model()
+    for a in ([1, 24, 75], [1, 24.5, 74.5]):
+        assert model(answer=a).answer == a
+    for a in ([0, 25, 75], [1, 23, 76], [0.5, 25, 74.5]):
+        with pytest.raises(ValueError):
+            model(answer=a)
+    for _ in range(50):
+        assert sum(model(**q._simulate_answer()).answer) == 100
+    for low, high in [(0, 33), (34, 100), (10, 9), (True, 50), (1.1, 90), (-1, 100)]:
+        with pytest.raises(QuestionValueError):
+            QuestionBudget(**params, min_value=low, max_value=high)
+    flexible = QuestionBudget(**params, max_value=10, permissive=True)
+    assert flexible._simulate_answer()["answer"] == [10, 10, 10]
+    assert "min_value" not in QuestionBudget(**params).to_dict()

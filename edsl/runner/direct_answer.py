@@ -230,6 +230,12 @@ class DirectAnswerRegistry:
                     question.__dict__["_question_options"] = list(options)
                 else:
                     question.question_options = list(options)
+        if question.question_type == "side_by_side":
+            from .question_resolution import resolve_table_headings
+
+            question.question_columns = resolve_table_headings(
+                question.question_columns, current_answers, entry.scenario
+            )
         items = self._job_service._resolve_question_items(
             question_data,
             current_answers,
@@ -304,6 +310,20 @@ class DirectAnswerRegistry:
                         answered_questions[question_name].answer = answer
 
                 scenario = scenario | answered_questions
+
+        if (
+            getattr(entry.question, "question_type", None) == "compute"
+            and self._job_service and entry.job_id and entry.interview_id
+        ):
+            # Direct computations bypass prompt rendering but must see the
+            # same saved permutation as the prompts that use their result.
+            from .render import _run_context
+
+            interview = self._job_service._interviews.get_definition(
+                entry.job_id, entry.interview_id
+            )
+            if interview and interview.planned_block_order:
+                scenario = scenario | {"run": _run_context(interview.iteration, interview)}
 
         kwargs = {"scenario": scenario, "agent_traits": agent_traits}
         answer_func = getattr(

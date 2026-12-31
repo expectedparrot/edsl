@@ -55,6 +55,18 @@ class Validation:
     raw: Dict[str, Any] | str = field(default_factory=dict)
 
 
+def response_reminder(settings) -> Optional[bool]:
+    """Return the authored reminder state, including a retained but disabled setting."""
+    if not isinstance(settings, dict):
+        return None
+    force = settings.get("ForceResponse")
+    if force == "RequestResponse":
+        return True
+    if settings.get("ForceResponseType") == "RequestResponse" and force in ("ON", "OFF"):
+        return force == "ON"
+    return None
+
+
 @dataclass
 class Question:
     id: str  # Qualtrics QID
@@ -336,7 +348,9 @@ class QSFParser:
         # A single-answer Likert matrix uses Choices to name the response
         # columns and RecodeValues to encode the selected Answers in them.
         recodes = payload.get("RecodeValues") or {}
-        recodes_scale = (qtype, selector, subselector) == ("Matrix", "Likert", "SingleAnswer")
+        recodes_scale = (qtype, selector) == ("Matrix", "Likert") and subselector in (
+            "SingleAnswer", "DND", "SACV"
+        )
         if payload.get("Choices"):
             choices_norm = self._normalize_choice_dict(
                 payload.get("Choices") or {},
@@ -412,7 +426,7 @@ class QSFParser:
                 return "multi_choice"
             return "choice"
         if qtype == "Matrix":
-            if subselector in {"SingleAnswer", "DL"}:
+            if subselector in {"SingleAnswer", "DL"} or (selector == "Likert" and subselector in ("DND", "SACV")):
                 return "matrix_single"
             if subselector == "MultipleAnswer":
                 return "matrix_multi"
@@ -485,7 +499,7 @@ class QSFParser:
         if not settings:
             return None
 
-        force_flag = settings.get("ForceResponse") == "ON"
+        force_flag = settings.get("ForceResponse") == "ON" and not response_reminder(settings)
         return Validation(
             force_response=force_flag,
             force_type=settings.get("ForceResponseType"),
@@ -608,7 +622,13 @@ class QSFParser:
         flow_id = node_raw.get("FlowID")
 
         # Root node: contains a Flow list
-        if node_type == "Root":
+        legacy_root = (
+            node_raw is self._flow_raw
+            and "Type" not in node_raw
+            and isinstance(node_raw.get("Flow"), list)
+            and not node_raw.keys() - {"Flow", "FlowID", "Properties"}
+        )
+        if node_type == "Root" or legacy_root:
             children = [
                 self._normalize_flow_node(ch) for ch in (node_raw.get("Flow") or [])
             ]

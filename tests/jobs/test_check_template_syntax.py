@@ -277,3 +277,16 @@ class TestCheckTemplateSyntax:
         assert "{{scenario.field}}" in error_msg
         assert "{{agent.field}}" in error_msg
         assert "{{persona.field}}" in error_msg
+
+
+def test_loop_index_in_presentation_does_not_require_a_question_named_loop():
+    question = QuestionMultipleChoice(
+        question_name="decision",
+        question_text="Withdraw?",
+        question_options=["Yes", "No"],
+        question_presentation="{% for option in question_options %}{{ loop.index }}. {{ option }}{% endfor %}",
+    )
+    CheckTemplateSyntax(Survey([question])).check()
+    question.question_text = "{{ loop.index }}"
+    with pytest.raises(JobsCompatibilityError):
+        CheckTemplateSyntax(Survey([question])).check()

@@ -104,7 +104,9 @@ class QuestionThinking(QuestionBase):
         )
 
 
-def thinking_question(q: "QuestionBase", model=None, system_prompt: str = "") -> "QuestionBase":
+def thinking_question(
+    q: "QuestionBase", model=None, system_prompt: str = "", *, moderation=None
+) -> "QuestionBase":
     """Wrap any question to use a dedicated model and system prompt.
 
     The returned question keeps the original's type, options, validation,
@@ -115,6 +117,10 @@ def thinking_question(q: "QuestionBase", model=None, system_prompt: str = "") ->
         q: Any QuestionBase instance.
         model: Model name (str), Model instance, dict, or None for default.
         system_prompt: Replaces the agent persona in the system prompt.
+        moderation: For OpenAI free text, a dict with source (the prior answer),
+            fallback (literal replacement), and optional empty_source (another
+            prior answer to test for emptiness instead of the generated text).
+            The prompt contains one literal {{ source.answer | verbatim }} pipe.
 
     Returns:
         A deep copy of *q* configured to use the specified model/system_prompt.
@@ -144,6 +150,21 @@ def thinking_question(q: "QuestionBase", model=None, system_prompt: str = "") ->
 
     # Override invigilator selection — this attribute is checked first
     # in agents/agent_invigilator.py get_invigilator_class()
-    new_q._invigilator_class = InvigilatorThinkingAI
+    if moderation is None:
+        if hasattr(q, "_thinking_moderation"):
+            raise ValueError("Rewrapping a moderated question requires an explicit moderation policy")
+        new_q._invigilator_class = InvigilatorThinkingAI
+    else:
+        from ..invigilators.invigilator_moderated_text import (
+            InvigilatorModeratedText, Moderation,
+        )
+
+        if (q.question_type != "free_text" or model is None
+                or resolved_model._inference_service_ != "openai"):
+            raise ValueError("Moderation requires free text and an explicit OpenAI model")
+        policy = Moderation.model_validate(moderation)
+        policy.check_template(q.question_text)
+        new_q._thinking_moderation = policy.model_dump()
+        new_q._invigilator_class = InvigilatorModeratedText
 
     return new_q

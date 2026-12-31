@@ -1,8 +1,19 @@
 {# Answering Instructions #}
-{% if use_code %}
+{% if write_in_options %}
+Return a list of selected option labels. Select each option at most once. To enter text for a marked option, use its exact label followed by ": " and your text.
+{% for label, mode in write_in_options.items() %}"{{ label }}: your response" (text is {{ mode }} when selected)
+{% endfor %}
+{% elif use_code %}
 Please respond only with a comma-separated list in square brackets. Use option codes for predefined choices and "{{other_option_text}}: your response" for a custom choice. E.g., [0, 2, "{{other_option_text}}: another choice"]
 {% else %}
 Please respond only with a comma-separated list in square brackets. Use the option text for predefined choices and "{{other_option_text}}: your response" for a custom choice. E.g., ["Good", "{{other_option_text}}: another choice"]
+{% endif %}
+{% if inline_other %}
+Select the write-in choice at most once. To attach text, return "{{other_option_text}}: your response".{% if inline_other == "required" %} Include text whenever you select that choice.{% else %} You may also select that choice without text.{% endif %}
+{% endif %}
+{% if exclusive_options %}
+Each of these options must be selected by itself and never with another option or a custom response: {% if use_code %}{% for option in question_options %}{% if option in exclusive_options %}[{{ loop.index0 }}] ({{ option }}) {% endif %}{% endfor %}{% else %}{{ exclusive_options }}{% endif %}.
+A single exclusive option is a complete answer regardless of the selection counts.
 {% endif %}
 {% if include_comment %}
 After the answer, you can put a comment explaining your choice on the next line.

@@ -94,6 +94,7 @@ class RuleManager:
         before_rule: bool = False,
         *,
         block_exit: bool = False,
+        prior_answers: tuple[str, ...] = (),
     ) -> "Survey":
         """
         Add a rule to a Question of the Survey with the appropriate priority.
@@ -127,6 +128,7 @@ class RuleManager:
                 priority=new_priority,
                 before_rule=before_rule,
                 block_exit=block_exit,
+                prior_answers=prior_answers,
             )
         )
 

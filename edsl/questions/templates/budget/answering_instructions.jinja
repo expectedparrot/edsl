@@ -1,6 +1,8 @@
-Return only a comma-separated list the values in the same order as the options, with 0s included, on one line, in square braces.
+Return a list of amounts in option order on one line, in square brackets. Include every option.
 
+{% if min_value is not defined and max_value is not defined %}
 Example: if there are 4 options, the response should be "[25,25,25,25]" to allocate 25 to each option.
+{% endif %}
 
 {% if include_comment %}
 After the answer, you can put a comment explaining your choice on the next line.

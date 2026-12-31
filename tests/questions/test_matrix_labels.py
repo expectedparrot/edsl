@@ -44,12 +44,32 @@ def run(survey, answers, scenario=None):
 
 
 @BOTH
+def test_markdown_does_not_relabel_a_heading_that_matches_another_key(cls):
+    q = make(cls, column_labels={"1": "2", "2": "Excellent"})
+    rendered = q.to_survey().to_markdown(style="questionnaire")
+    assert "2 — Excellent" not in rendered
+    assert rendered.count("Excellent") == 1
+
+
+@BOTH
 def test_labels_round_trip(cls):
     q = make(cls, item_labels=ROWS, column_labels=COLUMNS)
     restored = QuestionBase.from_dict(q.to_dict())
     assert restored.item_labels == ROWS
     assert restored.column_labels == COLUMNS
     assert restored.to_dict() == q.to_dict()
+
+
+def test_existing_positional_label_arguments_keep_their_meaning():
+    common = ("service", "Rate each one", list(ROWS), list(COLUMNS), None)
+    settings = (True, None, None, False, False, None)
+    matrix = QuestionMatrix(*common, *settings, ROWS, COLUMNS, None)
+    checkbox = QuestionCheckboxMatrix(*common, None, None, *settings, ROWS, COLUMNS)
+    for question in (matrix, checkbox):
+        assert question.item_labels == ROWS
+        assert question.column_labels == COLUMNS
+    cells = QuestionMatrix(*common, *settings, None, None, CELLS)
+    assert cells.cell_labels == CELLS
 
 
 def test_cell_labels_round_trip():

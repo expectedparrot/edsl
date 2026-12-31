@@ -110,3 +110,27 @@ When assembling a survey incrementally, `survey.add_instruction(instruction)` ap
 
 Preview the survey with `survey.preview()` to check that the hosted interface displays the messages and follows the intended routes. Human survey interfaces must support the `survey_message` type. Messages need no answer-format settings in the Humanize schema because they collect no respondent input.
 
+
+### Participant completion codes
+
+For a study that uses TurkPrime DynamicKey, place the message on the
+eligible completion route. Supply the matching Humanize settings when
+publishing the survey.
+
+```python
+from edsl import SurveyMessage
+
+receipt = SurveyMessage(
+    question_name="receipt",
+    question_text="Enter the code below on your task page.",
+)
+humanize_settings = {
+    "questions": {"receipt": {"completion_code_provider": "turkprime"}}
+}
+```
+
+Coopr loads the fixed CloudResearch frame beneath the instructions. It
+does not send survey answers or add a response field for the code.
+The browser contacts the provider when the message appears. Confirm
+that refusals bypass the message and a participant can retrieve their
+code in a real provider session. An AI run records only `continued`.

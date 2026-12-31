@@ -37,6 +37,24 @@ from .exceptions import (
 )
 
 
+def visible_item_labels(rows, labels):
+    """Limit a dynamic label bank to the keys selected for this interview."""
+    if any(row not in labels for row in rows):
+        raise QuestionCreationValidationError("Missing item_labels for resolved matrix row")
+    return {row: labels[row] for row in rows}
+
+
+def visible_column_labels(keys, labels):
+    """Return only the headings for distinct, resolved answer keys."""
+    if (not isinstance(keys, list) or not keys
+            or any(not isinstance(key, str) or key not in labels for key in keys)
+            or len(set(keys)) != len(keys)):
+        from .exceptions import QuestionValueError
+
+        raise QuestionValueError("Expected distinct matrix column keys with headings.")
+    return {key: labels[key] for key in keys}
+
+
 class MatrixResponseBase(BaseModel):
     """
     Base model for matrix question responses.
@@ -71,6 +89,12 @@ def create_matrix_response(
     question_options: List[Union[int, str, float]],
     permissive: bool = False,
     items_with_text: Optional[List[str]] = None,
+    allow_partial: bool = False,
+    unique_columns: bool = False,
+    neutral_option: Optional[str] = None,
+    min_non_neutral: int = 0,
+    max_non_neutral: Optional[int] = None,
+    require_all_columns: bool = False,
 ) -> Type[BaseModel]:
     """
     Create a dynamic Pydantic model for matrix questions with appropriate validation.
@@ -127,6 +151,61 @@ def create_matrix_response(
         # Permissive => let each item be anything
         AllowedOptions = Any
 
+    def check_columns(answer):
+        if neutral_option is not None:
+            count = sum(choice != neutral_option for choice in answer.values())
+            if not min_non_neutral <= count <= max_non_neutral:
+                raise ValueError(f"Choose between {min_non_neutral} and {max_non_neutral} non-neutral rows")
+        if unique_columns:
+            selected = [v.get("choice") if isinstance(v, dict) else v for v in answer.values()]
+            if len(set(selected)) != len(selected):
+                raise ValueError("Choose each matrix column at most once")
+            if require_all_columns and len(selected) != len(question_options):
+                raise ValueError("Choose a different row for every column")
+
+    if allow_partial:
+        row_labels = Literal[tuple(question_items)]
+        row_codes = {str(i): row for i, row in enumerate(question_items)}
+        column_codes = {str(i): col for i, col in enumerate(question_options)}
+
+        class PartialMatrixResponse(MatrixResponseBase):
+            model_config = ConfigDict(extra="allow" if permissive else "forbid")
+            answer: Dict[row_labels, AllowedOptions]
+
+            @model_validator(mode="before")
+            @classmethod
+            def decode_displayed_codes(cls, data):
+                answer = data.get("answer") if isinstance(data, dict) else None
+                if not isinstance(answer, dict) or not answer:
+                    return data
+                # Stored answers use labels, which can themselves look like indices.
+                # The model prompt uses displayed row and column codes.
+                if not all(str(key).isdecimal() for key in answer):
+                    return data
+                if not data.get("generated_tokens") and all(
+                    key in question_items for key in answer
+                ):
+                    return data
+                try:
+                    decoded = {
+                        row_codes[str(row)]: column_codes[str(column)]
+                        for row, column in answer.items()
+                    }
+                except KeyError as error:
+                    raise ValueError(
+                        f"Unknown matrix row or column code {error}"
+                    ) from error
+                if len(decoded) != len(answer):
+                    raise ValueError("Duplicate matrix row code")
+                return {**data, "answer": decoded}
+
+            @model_validator(mode="after")
+            def validate_column_use(self):
+                check_columns(self.answer)
+                return self
+
+        return PartialMatrixResponse
+
     # Build field definitions for the answer submodel
     field_definitions = {}
     items_with_text = items_with_text or []
@@ -154,6 +233,22 @@ def create_matrix_response(
 
         answer: MatrixAnswerSubModel  # Use the dynamically created submodel
 
+        @model_validator(mode="before")
+        @classmethod
+        def check_grid_rows(cls, data):
+            if neutral_option is not None and isinstance(data, dict) and isinstance(data.get("answer"), dict):
+                # Decode only a complete grid of displayed codes. Region names
+                # themselves can be numeric and need to survive a label answer.
+                answer = data["answer"]
+                codes = {str(i): row for i, row in enumerate(question_items)}
+                if (answer.keys() == codes.keys() and all(isinstance(v, str) for v in question_options)
+                        and all(type(v) is int and 0 <= v < len(question_options) for v in answer.values())):
+                    return {**data, "answer": {codes[k]: question_options[v] for k, v in answer.items()}}
+            if (unique_columns or neutral_option is not None) and isinstance(data, dict) and isinstance(data.get("answer"), dict):
+                if data["answer"].keys() - set(question_items):
+                    raise ValueError("Unknown matrix row")
+            return data
+
         @model_validator(mode="after")
         def validate_matrix_constraints(self):
             """
@@ -163,6 +258,7 @@ def create_matrix_response(
             3. No unexpected items are included (unless permissive)
             """
             matrix_answer = self.answer.model_dump()
+            check_columns(matrix_answer)
 
             # Check that all required items have responses
             missing_items = [
@@ -250,7 +346,9 @@ class MatrixResponseValidator(ResponseValidatorABC):
     structured data from text.
     """
 
-    required_params = ["question_items", "question_options", "permissive"]
+    required_params = [
+        "question_items", "question_options", "permissive", "allow_partial"
+    ]
 
     valid_examples = [
         (
@@ -259,6 +357,7 @@ class MatrixResponseValidator(ResponseValidatorABC):
                 "question_items": ["Item1", "Item2"],
                 "question_options": [1, 2, 3],
                 "permissive": False,
+                "allow_partial": False,
             },
         ),
         (
@@ -267,6 +366,7 @@ class MatrixResponseValidator(ResponseValidatorABC):
                 "question_items": ["Item1", "Item2"],
                 "question_options": ["Yes", "No", "Maybe"],
                 "permissive": False,
+                "allow_partial": False,
             },
         ),
     ]
@@ -278,6 +378,7 @@ class MatrixResponseValidator(ResponseValidatorABC):
                 "question_items": ["Item1", "Item2"],
                 "question_options": [1, 2, 3],
                 "permissive": False,
+                "allow_partial": False,
             },
             "Missing responses for items",
         ),
@@ -287,6 +388,7 @@ class MatrixResponseValidator(ResponseValidatorABC):
                 "question_items": ["Item1", "Item2"],
                 "question_options": [1, 2, 3],
                 "permissive": False,
+                "allow_partial": False,
             },
             "Invalid options selected",
         ),
@@ -303,6 +405,10 @@ class MatrixResponseValidator(ResponseValidatorABC):
         Returns:
             A fixed response dict if fixable, otherwise the original response
         """
+        if self.allow_partial:
+            # Partial responses must never be repaired by dropping invalid entries.
+            return response
+
         if verbose:
             print(f"Fixing matrix response: {response}")
 
@@ -814,6 +920,15 @@ class QuestionMatrix(MatrixLabelsMixin, QuestionBase):
         item_labels: Optional[Dict[str, str]] = None,
         column_labels: Optional[Dict[str, str]] = None,
         cell_labels: Optional[Dict[str, Dict[str, str]]] = None,
+        allow_partial: bool = False,
+        items_to_reverse: Optional[List[str]] = None,
+        consistent_item_reversal: bool = False,
+        unique_columns: bool = False,
+        neutral_option: Optional[str] = None,
+        min_non_neutral: int = 0,
+        max_non_neutral: Optional[int] = None,
+        require_all_columns: bool = False,
+        item_content: Optional[dict] = None,
     ):
         """
         Initialize a matrix question.
@@ -829,13 +944,24 @@ class QuestionMatrix(MatrixLabelsMixin, QuestionBase):
             question_presentation: Custom presentation template
             permissive: Whether to allow any values & extra items instead of strictly checking
             randomize_items: Whether to randomize the matrix rows for each interview
+            items_to_reverse: Row keys that flip together in their own slots.
+                Other unpinned rows shuffle independently.
+            consistent_item_reversal: Share the direction with other opted-in
+                grids and consistent scale-direction draws.
             items_to_pin: Row values that should remain in their declared positions
-            item_labels: Text to show for each row key in question_items. Answers keep the
-                keys. If the rows are piped, label every key that could be shown.
-            column_labels: Text to show for each column key in question_options, by the
-                same rules. Replaces option_labels, which adds text beside the option.
-            cell_labels: Text to show in each cell, by row key and then column key. List
-                every row; a column left out of a row is blank.
+            item_content: Literal text and scenario image parts by static row key.
+                Each row must have content. Use this in place of item_labels.
+            column_labels: Headings by stable text key, including the full bank
+                of potential keys for templated question_options. Headings can repeat.
+            item_labels: Display text by stable row key. With templated question_items,
+                supply labels for all possible keys. Only visible labels are served.
+            cell_labels: Text for each cell, keyed first by row and then by column.
+            allow_partial: Allow unanswered rows, subject to column requirements.
+            unique_columns: Limit each column to one selected row, as in a rank grid.
+            require_all_columns: Fill every unique column, leaving other rows blank.
+            neutral_option: A fixed column that does not count toward row limits.
+            min_non_neutral: Minimum rows marked with another column.
+            max_non_neutral: Maximum such rows (defaults to the whole grid).
         """
         self.question_name = question_name
 
@@ -848,7 +974,61 @@ class QuestionMatrix(MatrixLabelsMixin, QuestionBase):
 
         self.question_items = question_items
         self.question_options = question_options
+        if neutral_option is not None:
+            if (
+                permissive or allow_partial or unique_columns
+                or not isinstance(question_items, list) or not isinstance(question_options, list)
+                or not isinstance(neutral_option, str) or neutral_option not in question_options
+                or len(question_options) < 2
+            ):
+                raise QuestionCreationValidationError("A neutral option requires a fixed, complete rating grid")
+            if max_non_neutral is None:
+                max_non_neutral = len(question_items)
+            if (type(min_non_neutral) is not int or type(max_non_neutral) is not int
+                    or not 0 <= min_non_neutral <= max_non_neutral <= len(question_items)):
+                raise QuestionCreationValidationError("Invalid non-neutral row limits")
+            self._neutral_option = neutral_option
+            self._min_non_neutral = min_non_neutral
+            self._max_non_neutral = max_non_neutral
+        elif min_non_neutral != 0 or max_non_neutral is not None:
+            raise QuestionCreationValidationError("Row limits require a neutral option")
+        if not isinstance(unique_columns, bool):
+            raise QuestionCreationValidationError("unique_columns must be boolean")
+        if unique_columns:
+            if (
+                permissive or not isinstance(question_items, list)
+                or not isinstance(question_options, list)
+                or len(set(map(str, question_options))) != len(question_options)
+                or (not allow_partial and len(question_items) > len(question_options))
+            ):
+                raise QuestionCreationValidationError(
+                    "Unique columns require a fixed, unambiguous grid with enough available options"
+                )
+            self._unique_columns = True
+        if not isinstance(require_all_columns, bool):
+            raise QuestionCreationValidationError("require_all_columns must be boolean")
+        if require_all_columns:
+            if (not unique_columns or not allow_partial
+                    or len(set(question_items)) < len(question_options)):
+                raise QuestionCreationValidationError(
+                    "Required columns need unique_columns=True, allow_partial=True "
+                    "and enough distinct rows for every column"
+                )
+            self._require_all_columns = True
         self.option_labels = option_labels or {}
+        if item_content is not None:
+            from .option_content import _checked_option_content
+
+            if (
+                item_labels is not None or not isinstance(question_items, list)
+                or not isinstance(item_content, dict) or not question_items
+                or not all(isinstance(k, str) for k in question_items)
+                or set(question_items) != item_content.keys()
+            ):
+                raise QuestionCreationValidationError(
+                    "item_content needs one entry per static matrix row and cannot accompany item_labels"
+                )
+            self._item_content = _checked_option_content(question_items, item_content, allow_numbers=False)
         self._set_axis_labels(item_labels, column_labels, option_labels)
         if cell_labels is not None:
             self._cell_labels = check_cell_labels(
@@ -859,10 +1039,83 @@ class QuestionMatrix(MatrixLabelsMixin, QuestionBase):
         self.answering_instructions = answering_instructions
         self.question_presentation = question_presentation
         self.permissive = permissive
+        if allow_partial:
+            self._allow_partial = True
         if randomize_items:
             self._randomize_items = True
         if items_to_pin:
             self._items_to_pin = items_to_pin
+        if not isinstance(consistent_item_reversal, bool):
+            raise QuestionCreationValidationError("consistent_item_reversal must be boolean")
+        if items_to_reverse is not None:
+            if (
+                not randomize_items or not isinstance(question_items, list)
+                or not isinstance(items_to_reverse, list) or len(items_to_reverse) < 2
+                or not all(isinstance(k, str) and question_items.count(k) == 1
+                           and k not in (items_to_pin or []) for k in items_to_reverse)
+                or len(set(items_to_reverse)) != len(items_to_reverse)
+            ):
+                raise QuestionCreationValidationError(
+                    "items_to_reverse requires randomize_items and at least two distinct unpinned row keys"
+                )
+            self._items_to_reverse = list(items_to_reverse)
+        if consistent_item_reversal:
+            if not items_to_reverse:
+                raise QuestionCreationValidationError("consistent_item_reversal needs items_to_reverse")
+            self._consistent_item_reversal = True
+
+    @property
+    def items_to_reverse(self) -> List[str]:
+        return getattr(self, "_items_to_reverse", [])
+
+    @property
+    def consistent_item_reversal(self) -> bool:
+        return getattr(self, "_consistent_item_reversal", False)
+
+    @property
+    def item_content(self):
+        """Display parts for each matrix row, independent of the served order."""
+        return getattr(self, "_item_content", None)
+
+    def option_image_fields(self, options=None):
+        # Row images stay with the row when columns or rows are shuffled.
+        if self.item_content:
+            for key in self.question_items:
+                for part in self.item_content[key]:
+                    if isinstance(part, dict):
+                        yield part["field"]
+
+    def _all_text(self):
+        return super()._all_text() + "".join(
+            "{{ scenario." + field + " }}" for field in self.option_image_fields()
+        )
+
+    @property
+    def neutral_option(self):
+        return getattr(self, "_neutral_option", None)
+
+    @property
+    def min_non_neutral(self):
+        return getattr(self, "_min_non_neutral", 0)
+
+    @property
+    def max_non_neutral(self):
+        return getattr(self, "_max_non_neutral", None)
+
+    @property
+    def require_all_columns(self) -> bool:
+        """Every column must be assigned to one distinct row."""
+        return getattr(self, "_require_all_columns", False)
+
+    @property
+    def unique_columns(self) -> bool:
+        """Each option can be assigned to at most one row."""
+        return getattr(self, "_unique_columns", False)
+
+    @property
+    def allow_partial(self) -> bool:
+        """Whether the respondent can leave matrix rows unanswered."""
+        return getattr(self, "_allow_partial", False)
 
     @property
     def randomize_items(self) -> bool:
@@ -884,6 +1137,12 @@ class QuestionMatrix(MatrixLabelsMixin, QuestionBase):
         return create_matrix_response(
             self.question_items, self.question_options, self.permissive,
             getattr(self, "items_with_text", None),
+            allow_partial=self.allow_partial,
+            unique_columns=self.unique_columns,
+            require_all_columns=self.require_all_columns,
+            neutral_option=self.neutral_option,
+            min_non_neutral=self.min_non_neutral,
+            max_non_neutral=self.max_non_neutral,
         )
 
     def _simulate_answer(self) -> dict:
@@ -893,6 +1152,19 @@ class QuestionMatrix(MatrixLabelsMixin, QuestionBase):
         Returns:
             A valid simulated response with random selections
         """
+        if self.neutral_option is not None:
+            marked = set(random.sample(self.question_items, random.randint(self.min_non_neutral, self.max_non_neutral)))
+            options = [o for o in self.question_options if o != self.neutral_option]
+            return {"answer": {
+                row: random.choice(options) if row in marked else self.neutral_option
+                for row in self.question_items
+            }}
+        if self.unique_columns:
+            n = min(len(self.question_items), len(self.question_options))
+            return {
+                "answer": dict(zip(self.question_items[:n], random.sample(self.question_options, n))),
+                "comment": "Sample matrix response",
+            }
         return {
             "answer": {
                 item: random.choice(self.question_options)
@@ -902,7 +1174,14 @@ class QuestionMatrix(MatrixLabelsMixin, QuestionBase):
         }
 
     def _markdown_answer(self, view):
-        return md.matrix(self, "Choose one option per row.")
+        instruction = "Choose one option per row."
+        if self.require_all_columns:
+            instruction = "Choose one different row per column. Leave the remaining rows blank."
+        elif self.allow_partial:
+            instruction += " You may leave rows unanswered."
+        if self.unique_columns and not self.require_all_columns:
+            instruction += " Use each column at most once."
+        return md.matrix(self, instruction)
 
     @property
     def question_html_content(self) -> str:

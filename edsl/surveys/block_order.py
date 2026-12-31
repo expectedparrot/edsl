@@ -25,6 +25,15 @@ def block_orders(plan):
     return plan.get("block_order") or []
 
 
+def sampled_block_orders(plan):
+    """Orders that can leave whole blocks out of an interview."""
+    return [
+        p
+        for p in block_orders(plan)
+        if p.get("sample_size", len(p["blocks"])) < len(p["blocks"])
+    ]
+
+
 def validate_block_order(plan, sequence):
     """Check each block order, and that any two orders nest or stay apart."""
     orders = plan["block_order"]
@@ -34,7 +43,7 @@ def validate_block_order(plan, sequence):
     order_of = {}
     regions = {}
     for policy in orders:
-        if not isinstance(policy, dict) or set(policy) != {
+        if not isinstance(policy, dict) or set(policy) - {"sample_size"} != {
             "name",
             "blocks",
             "allowed_orders",
@@ -55,6 +64,16 @@ def validate_block_order(plan, sequence):
             raise SurveyError(
                 f"Block order {order_name!r} needs at least two distinct, declared blocks."
             )
+        if "sample_size" in policy:
+            count = policy["sample_size"]
+            if type(count) is not int or not 1 <= count <= len(names):
+                raise SurveyError(
+                    "sample_size must be an integer from one through the block count."
+                )
+            if policy["allowed_orders"] is not None:
+                raise SurveyError(
+                    "Sampling whole blocks requires an unrestricted block order."
+                )
         claimed = set()
         for name in names:
             overlap = claimed.intersection(blocks[name]["questions"])
@@ -139,6 +158,21 @@ class OrderLayout:
         self.members = {
             name: set(block["questions"]) for name, block in self.blocks.items()
         }
+        self.sampled_blocks = [
+            self.members[name]
+            for p in sampled_block_orders(plan)
+            for name in p["blocks"]
+        ]
+        self.shuffled = {
+            q for name, block in self.blocks.items() if block["method"] == "permute"
+            for q in self.members[name]
+        }
+        self.block_by_question = {
+            policy["name"]: {
+                q: name for name in policy["blocks"] for q in self.members[name]
+            }
+            for policy in self.orders
+        }
         self.regions = {}
         for policy in self.orders:
             spots = [
@@ -149,17 +183,30 @@ class OrderLayout:
             ]
             self.regions[policy["name"]] = (min(spots), max(spots)) if spots else None
 
+    def nested_orders(self):
+        """Map each inner order to its immediate enclosing order and block."""
+        parents = {}
+        # In a validated plan, intersecting orders nest inside one block.
+        # The smallest enclosing region is the direct parent, regardless
+        # of the sequence in which the orders were declared.
+        for child, members in self.block_by_question.items():
+            containers = [
+                name for name, other in self.block_by_question.items()
+                if members.keys() < other.keys()
+            ]
+            if containers:
+                parent = min(containers, key=lambda name: len(self.block_by_question[name]))
+                parents[child] = {
+                    "parent_order": parent,
+                    "parent_block": self.block_by_question[parent][next(iter(members))],
+                }
+        return parents
+
     def _shuffled(self, question):
-        return any(
-            block["method"] == "permute" and question in self.members[name]
-            for name, block in self.blocks.items()
-        )
+        return question in self.shuffled
 
     def _block_in(self, policy, question):
-        return next(
-            (name for name in policy["blocks"] if question in self.members[name]),
-            None,
-        )
+        return self.block_by_question[policy["name"]].get(question)
 
     def _place(self, policy, question):
         """The order's block holding a question, or the START/END edge around it."""
@@ -171,9 +218,14 @@ class OrderLayout:
             return START
         return END
 
-    def always_before(self, parent, child):
-        """Whether every permitted order asks ``parent`` before ``child``."""
+    def always_before(self, parent, child, *, allow_omission=False):
+        """Require the parent to precede the child, optionally only when present."""
         if parent not in self.positions or child not in self.positions:
+            return False
+        if not allow_omission and any(
+            parent in members and child not in members
+            for members in self.sampled_blocks
+        ):
             return False
         # Only one order can put the two in different blocks: any order inside
         # it sits within a single one of its blocks.
@@ -185,7 +237,7 @@ class OrderLayout:
                 return allowed is not None and all(
                     order.index(first) < order.index(second) for order in allowed
                 )
-        if any(
+        if parent in self.shuffled and any(
             block["method"] == "permute"
             and parent in self.members[name]
             and child in self.members[name]
@@ -237,11 +289,44 @@ def skips_only_itself(rule):
     return rule.before_rule and rule.next_q == rule.current_q + 1
 
 
+def _guarded_answer(rule, name):
+    """Every read must supply a literal fallback for a missing answer.
+
+    Match the complete interpolation in the rule AST. A single guarded
+    occurrence cannot excuse another unguarded read, even in quoted text.
+    """
+    import ast
+
+    guarded = set()
+    for node in ast.walk(rule.ast_tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and "{{" in node.value:
+            return False
+        # Python parses {{ x.answer if x else 'None' }} as two nested sets.
+        if not isinstance(node, ast.Set) or len(node.elts) != 1:
+            continue
+        inner = node.elts[0]
+        if not isinstance(inner, ast.Set) or len(inner.elts) != 1:
+            continue
+        expr = inner.elts[0]
+        if (
+            isinstance(expr, ast.IfExp) and isinstance(expr.orelse, ast.Constant)
+            and isinstance(expr.test, ast.Name) and expr.test.id == name
+            and isinstance(expr.body, ast.Attribute) and expr.body.attr == "answer"
+            and isinstance(expr.body.value, ast.Name) and expr.body.value.id == name
+        ):
+            guarded.update((expr.test, expr.body.value))
+    return bool(guarded) and all(
+        node in guarded for node in ast.walk(rule.ast_tree)
+        if isinstance(node, ast.Name) and node.id == name
+    )
+
+
 def validate_order_rules(plan, sequence, rule_collection, names):
     """Check that each skip, stop and jump rule means the same in every order.
 
     A rule's condition must read only questions asked before the rule's own
-    question in every permitted order. A jump must pass over the same questions
+    question in every permitted order, except explicitly guarded prior_answers
+    that resolve as absent in other orders. A jump must pass over the same questions
     in every permitted order. A stop needs nothing more.
     """
     from .base import EndOfSurvey
@@ -258,6 +343,14 @@ def validate_order_rules(plan, sequence, rule_collection, names):
         for index in rule.named_questions_by_index:
             read = names[index]
             if read == question or (rule.block_exit and read in exit_members) or layout.always_before(read, question):
+                continue
+            if skips_only_itself(rule) and read in rule.prior_answers and _guarded_answer(rule, read):
+                continue
+            if (
+                skips_only_itself(rule) and layout.sampled_blocks
+                and layout.always_before(read, question, allow_omission=True)
+                and _guarded_answer(rule, read)
+            ):
                 continue
             if skips_only_itself(rule):
                 raise SurveyError(
@@ -276,6 +369,13 @@ def validate_order_rules(plan, sequence, rule_collection, names):
         ):
             continue
         target = names[rule.next_q]
+        if any(
+            target in members and question not in members
+            for members in layout.sampled_blocks
+        ):
+            raise SurveyError(
+                f"Jump target {target!r} can be omitted by block sampling."
+            )
         if any(target in members[1:] for members in shuffled):
             raise SurveyError(f"{question!r} jumps to {target!r}, which jumps into the middle of a shuffled block.")
         entry = any(target == members[0] and question not in members for members in shuffled)
@@ -297,16 +397,20 @@ def arrange(plan, names, shuffled, drawn):
     """
     order = list(names)
     present = set(order)
+    members_of = {block["name"]: block["questions"] for block in plan["blocks"]}
     for block in plan["blocks"]:
         if block["method"] != "permute":
             continue
         members = [q for q in block["questions"] if q in present]
-        chunk = [q for q in shuffled.get(block["name"], members) if q in present]
+        if "follow_order_of" in block:
+            source = block["follow_order_of"]
+            paired = dict(zip(members_of[source], block["questions"], strict=True))
+            chunk = [paired[q] for q in shuffled.get(source, members_of[source]) if paired[q] in present]
+        else:
+            chunk = [q for q in shuffled.get(block["name"], members) if q in present]
         spots = sorted(order.index(q) for q in members)
         for spot, shown in zip(spots, chunk):
             order[spot] = shown
-
-    members_of = {block["name"]: block["questions"] for block in plan["blocks"]}
 
     def size(policy):
         return sum(len(members_of[name]) for name in policy["blocks"])
@@ -324,5 +428,6 @@ def arrange(plan, names, shuffled, drawn):
             spot[q] for name in policy["blocks"] for q in members_of[name] if q in spot
         )
         region = [q for name in sequence for q in chunks[name]]
-        order[start : start + len(region)] = region
+        width = sum(len(chunk) for chunk in chunks.values())
+        order[start : start + width] = region
     return order

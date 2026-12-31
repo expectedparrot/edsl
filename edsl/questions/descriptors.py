@@ -459,11 +459,14 @@ class QuestionTextDescriptor(BaseDescriptor):
     >>> _ = TestQuestion("What is the capital of France? {{variable}}")
     """
 
+    def __init__(self, *, allow_empty=False):
+        self.allow_empty = allow_empty
+
     def validate(self, value, instance):
         """Validate the value is a string."""
         # if len(value) > Settings.MAX_QUESTION_LENGTH:
         #     raise Exception("Question is too long!")
-        if len(value) < 1:
+        if isinstance(value, str) and not value and not self.allow_empty:
             raise QuestionCreationValidationError("Question is too short!")
         if not isinstance(value, str):
             raise QuestionCreationValidationError(

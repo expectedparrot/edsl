@@ -124,7 +124,10 @@ def options(question, marker, notes=None):
         values.append(other)
     labels = getattr(question, "option_labels", None) or {}
     rows = []
+    groups = getattr(question, "option_groups", None)
     for index, value in enumerate(values):
+        if groups and (index == 0 or groups[value] != groups[values[index - 1]]):
+            rows.append(f"**{text(groups[value])}**")
         row = f"{marker} {option_text(value, labels)}"
         if other is not None and value == other:
             row += " ______"
@@ -200,10 +203,28 @@ def matrix(question, instruction, marker="○"):
         headers.append("Additional text")
     cells = []
     for row in rows:
-        cells_for_row = [" ".join(text(row_labels.get(row, row)).splitlines())]
-        for choice in choices:
-            label = cell_labels.get(row, {}).get(choice, "")
-            cells_for_row.append(" ".join([marker, *text(label).splitlines()]))
+        response_cells = [marker] * len(choices)
+        if cell_labels:
+            response_cells = [
+                " ".join([marker, *text(cell_labels[row][choice]).splitlines()])
+                for choice in choices
+            ]
+        if getattr(question, "cell_content", None):
+            response_cells = [
+                marker + " " + "".join(
+                    text(" ".join(part.splitlines())) if isinstance(part, str)
+                    else text(part.get("alt") or part["field"])
+                    for part in question.cell_content[row][choice]
+                )
+                for choice in choices
+            ]
+        label = row_labels.get(row, row)
+        if getattr(question, "item_content", None):
+            label = "".join(
+                part if isinstance(part, str) else part.get("alt") or part["field"]
+                for part in question.item_content[row]
+            )
+        cells_for_row = [" ".join(text(label).splitlines())] + response_cells
         if with_text:
             cells_for_row.append("Free text" if row in with_text else "")
         cells.append(cells_for_row)

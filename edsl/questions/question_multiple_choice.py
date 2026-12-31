@@ -7,6 +7,7 @@ from jinja2.exceptions import SecurityError
 from pydantic import BaseModel, Field, StrictFloat, StrictInt
 
 from . import markdown_layout as md
+from .option_content import OptionContentMixin, _checked_option_content
 from .question_base import QuestionBase
 from .descriptors import QuestionOptionsDescriptor
 from .decorators import inject_exception
@@ -447,7 +448,7 @@ class MultipleChoiceResponseValidator(ResponseValidatorABC):
     ]
 
 
-class QuestionMultipleChoice(QuestionBase):
+class QuestionMultipleChoice(OptionContentMixin, QuestionBase):
     """
     A question that prompts the agent to select one option from a list of choices.
 
@@ -528,6 +529,8 @@ class QuestionMultipleChoice(QuestionBase):
         permissive: bool = False,
         probabilistic_response: ProbabilisticResponse | dict | None = None,
         option_sample_size: int | None = None,
+        option_labels: dict[str, str] | None = None,
+        option_content: dict[str, list[str | dict]] | None = None,
     ):
         """
         Initialize a new multiple choice question.
@@ -549,6 +552,13 @@ class QuestionMultipleChoice(QuestionBase):
             - Numbers: [1, 2, 3, 4, 5] or [0.1, 0.2, 0.3]
             - Template strings: ["{{var1}}", "{{var2}}"] which will be rendered with scenario variables
 
+        option_content : dict, optional
+            Literal text, scenario images and earlier numerical answers
+            (e.g. {"numeric_answer": "bid"}) by answer key. Supports
+            sampling and shuffling without changing the answer values.
+        option_labels : dict[str, str], optional
+            Display text for each fixed string answer key in question_options.
+            Labels can contain templates and may repeat. Responses use the key.
         option_sample_size : int, optional
             Draw this many distinct choices from the resolved pool for each model
             interview. Responses use the resulting display order.
@@ -644,6 +654,19 @@ class QuestionMultipleChoice(QuestionBase):
         self.question_name = question_name
         self.question_text = question_text
         self.question_options = self._clean_nan_from_options(question_options)
+        if option_content is not None:
+            if option_labels is not None or self._enumeration != AnswerEnumeration.NONE:
+                from .exceptions import QuestionValueError
+
+                raise QuestionValueError("option_content uses answer keys without enumeration or option_labels.")
+            self._option_content = _checked_option_content(question_options, option_content, allow_template=True)
+        if option_labels is not None:
+            from .option_content import checked_option_labels
+
+            self._option_labels = checked_option_labels(
+                question_options, option_labels,
+                incompatible=self._enumeration != AnswerEnumeration.NONE or option_sample_size is not None,
+            )
 
         self._include_comment = include_comment
         # use_code property is derived from _enumeration for backward compat
@@ -666,6 +689,11 @@ class QuestionMultipleChoice(QuestionBase):
     ################
     # Answer methods
     ################
+
+    @property
+    def option_labels(self) -> dict[str, str] | None:
+        """Display text by stable answer key, independent of presentation order."""
+        return getattr(self, "_option_labels", None)
 
     def _clean_nan_from_options(self, options):
         """
@@ -833,19 +861,17 @@ class QuestionMultipleChoice(QuestionBase):
     @property
     def question_html_content(self) -> str:
         """Return the HTML version of the question."""
-        if hasattr(self, "option_labels"):
-            option_labels = self.option_labels
-        else:
-            option_labels = {}
+        option_labels = self.option_labels or {}
         question_html_content = Template(
             """
         {% for option in question_options %} 
         <div>
-        <input type="radio" id="{{ option }}" name="{{ question_name }}" value="{{ option }}">
-        <label for="{{ option }}">
-        {{ option }}
-        {% if option in option_labels %}
-        : {{ option_labels[option] }}
+        <input type="radio" id="{{ option | e }}" name="{{ question_name | e }}" value="{{ option | e }}">
+        <label for="{{ option | e }}">
+        {% if keyed %}
+        {{ option_labels[option] | e }}
+        {% else %}
+        {{ option | e }}{% if option in option_labels %}: {{ option_labels[option] | e }}{% endif %}
         {% endif %}
         </label>
         </div>
@@ -854,6 +880,7 @@ class QuestionMultipleChoice(QuestionBase):
         ).render(
             question_name=self.question_name,
             question_options=self.question_options,
+            keyed=self.question_type == 'multiple_choice' and bool(option_labels),
             option_labels=option_labels,
         )
         return question_html_content

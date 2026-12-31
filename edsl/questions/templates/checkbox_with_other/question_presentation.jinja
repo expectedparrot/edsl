@@ -1,22 +1,30 @@
 {{question_text}}
-{% if use_code %}
+{% if option_content is defined and option_content %}
+    {%- for option in question_options %}
+{{ option }}: {% for part in option_content[option] %}{% if part is string %}{{ part }}{% else %}{{ scenario[part["field"]] }}{% endif %}{% endfor %}{% if write_in_options and option in write_in_options %} [{{ write_in_options[option] }} text]{% elif option == other_option_text %} [{{ inline_other or "optional" }} text]{% endif %}
+    {% endfor %}
+Use the option key when answering.
+{% elif use_code %}
     {% for option in question_options %}
-{{ loop.index0 }}: {{option}}
+{{ loop.index0 }}: {{option}}{% if write_in_options and option in write_in_options %} [{{write_in_options[option]}} text]{% elif inline_other and option == other_option_text %} [{{inline_other}} text]{% endif %}
     {% endfor %}
 {% else %}
     {% for option in question_options %}
-{{ option }}
+{{ option }}{% if write_in_options and option in write_in_options %} [{{write_in_options[option]}} text]{% elif inline_other and option == other_option_text %} [{{inline_other}} text]{% endif %}
     {% endfor %}
 {% endif %}
-{{other_option_text}}: [your custom response]
+{% if not inline_other and not write_in_options %}{{other_option_text}}: [your custom response]{% endif %}
 
 {% if min_selections != None and max_selections != None and min_selections == max_selections %}
 You must select exactly {{min_selections}} options.
+{% if exclusive_options %}An exclusive option may instead be selected by itself.{% endif %}
 {% elif min_selections != None and max_selections != None %}
 Minimum number of options that must be selected: {{min_selections}}.
+{% if exclusive_options %}An exclusive option may instead be selected by itself, even if that is below the minimum.{% endif %}
 Maximum number of options that must be selected: {{max_selections}}.
 {% elif min_selections != None %}
 Minimum number of options that must be selected: {{min_selections}}.
+{% if exclusive_options %}An exclusive option may instead be selected by itself, even if that is below the minimum.{% endif %}
 {% elif max_selections != None %}
 Maximum number of options that must be selected: {{max_selections}}.
 {% endif %}

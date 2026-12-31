@@ -17,6 +17,19 @@ def question():
     )
 
 
+@pytest.mark.parametrize("as_dict", [False, True])
+def test_dynamic_inline_other_must_be_present_after_render(as_dict):
+    question = QuestionCheckBoxWithOther(
+        question_name="pick", question_text="Which?", question_options="{{ available }}",
+        inline_other="required", other_option_text="Write here",
+    )
+    choices = ["A", "B", "Write here"]
+    rendered = question.render({"available": choices}, return_dict=as_dict)
+    assert (rendered["question_options"] if as_dict else rendered.question_options) == choices
+    with pytest.raises(ValueError, match="inline write-in"):
+        question.render({"available": choices[:-1]}, return_dict=as_dict)
+
+
 def test_construction(question):
     assert question.question_type == "checkbox_with_other"
     assert question.question_options == ["Pizza", "Pasta", "Salad"]
@@ -101,9 +114,7 @@ def test_use_code_applies_only_to_predefined_options():
         use_code=True,
     )
 
-    validated = question.response_validator.validate(
-        {"answer": [0, 2, "Other: Sushi"]}
-    )
+    validated = question.response_validator.validate({"answer": [0, 2, "Other: Sushi"]})
 
     assert validated["answer"] == [0, 2, "Other: Sushi"]
 
@@ -121,6 +132,57 @@ def test_serialization_round_trip(question):
 
     assert isinstance(restored, QuestionCheckBoxWithOther)
     assert restored == question
+
+
+def test_exclusive_option_is_alone_and_exempt_from_selection_minimum():
+    question = QuestionCheckBoxWithOther(
+        question_name="foods",
+        question_text="Which foods do you enjoy?",
+        question_options=["Pizza", "Pasta", "None"],
+        min_selections=2,
+        exclusive_options=["None"],
+    )
+
+    assert question._validate_answer({"answer": ["None"]})["answer"] == ["None"]
+    with pytest.raises(QuestionAnswerValidationError, match="selected by themselves"):
+        question._validate_answer({"answer": ["Pizza", "None"]})
+    with pytest.raises(QuestionAnswerValidationError, match="selected by themselves"):
+        question._validate_answer({"answer": ["None", "Other: Sushi"]})
+
+    restored = QuestionBase.from_dict(question.to_dict())
+    assert restored.exclusive_options == ["None"]
+
+
+def test_exclusive_option_with_codes():
+    question = QuestionCheckBoxWithOther(
+        question_name="foods",
+        question_text="Which foods do you enjoy?",
+        question_options=["Pizza", "Pasta", "None"],
+        use_code=True,
+        exclusive_options=["None"],
+    )
+
+    assert question._validate_answer({"answer": [2]})["answer"] == [2]
+    with pytest.raises(QuestionAnswerValidationError, match="selected by themselves"):
+        question._validate_answer({"answer": [2, "Other: Sushi"]})
+
+    instructions = question.answering_instructions.render(question.data)
+    assert "[2]" in instructions
+    assert "['None']" not in instructions
+
+
+def test_exclusive_option_with_other_is_a_complete_answer_when_regular_maximum_is_zero():
+    question = QuestionCheckBoxWithOther(
+        question_name="foods",
+        question_text="Which foods do you enjoy?",
+        question_options=["Pizza", "None"],
+        max_selections=0,
+        exclusive_options=["None"],
+    )
+
+    assert question._validate_answer({"answer": ["None"]})["answer"] == ["None"]
+    with pytest.raises(QuestionAnswerValidationError, match="at most 0"):
+        question._validate_answer({"answer": ["Pizza"]})
 
 
 def test_prompt_and_html_include_other_option(question):

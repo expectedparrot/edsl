@@ -163,6 +163,7 @@ def replace_rule(
             old.priority,
             old.before_rule,
             block_exit=old.block_exit,
+            prior_answers=old.prior_answers,
         )
     if old.before_rule and current in updated.named_questions_by_index:
         raise ValueError(

@@ -1,6 +1,15 @@
 {# Question Presention #}
 {{question_text}}
-{% if enumeration == "numeric_starts_with_1" %}
+{% if option_content is defined and option_content %}
+    {%- for option in question_options %}
+{{ option }}: {% for part in option_content[option] %}{% if part is string %}{{ part }}{% else %}{{ scenario[part["field"]] }}{% endif %}{% endfor %}
+    {% endfor %}
+Answer with the option key.
+{% elif option_labels is defined and option_labels %}
+    {%- for option in question_options %}
+{{ option }}: {{ option_labels[option] }}
+    {% endfor %}
+{% elif enumeration == "numeric_starts_with_1" %}
     {%- for option in question_options %}
 {{ loop.index }}: {{option}}
     {% endfor %}

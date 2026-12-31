@@ -296,3 +296,121 @@ def test_the_next_page_after_a_named_page_follows_the_order():
     page = survey.next_group("page_b", context, order=PAGE_ORDER)
     assert page["group_name"] == "page_a"
     assert page["question_names"] == ["a1", "a2"]
+
+
+def test_group_preview_waits_for_current_page_before_testing_later_rules(monkeypatch):
+    survey = Survey([q("gate"), q("hidden"), q("follow"), q("end")])
+    survey.add_question_group("gate", "hidden", "first")
+    survey.add_question_group("follow", "end", "second")
+    survey.add_skip_rule("hidden", "True")
+    survey.add_skip_rule("follow", "{{ gate.answer }} == 'skip'")
+    rule = next(r for r in survey.rule_collection.non_default_rules if r.current_q == 2)
+    evaluate = type(rule).evaluate
+    calls = []
+
+    def track(self, answers, *args, **kwargs):
+        if self.current_q == 2 and self.before_rule:
+            calls.append(answers)
+        return evaluate(self, answers, *args, **kwargs)
+
+    monkeypatch.setattr(type(rule), "evaluate", track)
+    order = survey.question_names
+    assert survey.next_group(order=order)["question_names"] == ["gate"]
+    assert not calls
+    page = survey.next_group("first", {"gate": "skip"}, order=order)
+    assert calls and page["question_names"] == ["end"]
+
+
+def test_reused_sequence_only_reuses_layout_and_respects_edited_answers(monkeypatch):
+    from edsl.surveys.ordered_route import RespondentSequence
+
+    survey = Survey([q("intro"), q("omitted"), q("follow"), q("end")])
+    for name in survey.question_names:
+        survey.add_question_group(name, name, name + "_page")
+    survey.add_skip_rule("follow", "{{ intro.answer }} == 'skip'")
+    survey.add_stop_rule("follow", "{{ follow.answer }} == 'stop'")
+    sequence = RespondentSequence(survey, ["intro", "follow", "end"], ["omitted"])
+    calls = []
+    reaches = sequence.route.reaches
+
+    def track(name, answers):
+        calls.append(name)
+        return reaches(name, answers)
+
+    monkeypatch.setattr(sequence.route, "reaches", track)
+    answers = {"intro": "ask", "follow": "stop"}
+    first = sequence.next_page(None, answers)
+    follow = sequence.next_page(first["group_name"], answers, current_group_reached=True)
+    assert follow["question_names"] == ["follow"]
+    assert sequence.next_page(follow["group_name"], answers, current_group_reached=True)["is_end"]
+    assert not calls
+    # The old page is no longer reachable after Back. Its stop rule cannot fire.
+    answers["intro"] = "skip"
+    assert sequence.next_page("follow_page", answers)["question_names"] == ["end"]
+    assert calls == ["follow"]
+    assert sequence.next_page("intro_page", answers)["question_names"] == ["end"]
+
+
+def test_known_group_still_checks_multi_item_pages():
+    from edsl.surveys.ordered_route import RespondentSequence
+
+    survey = Survey([q("first"), q("hidden"), q("last")])
+    survey.add_question_group("first", "hidden", "start")
+    survey.add_question_group("last", "last", "finish")
+    survey.add_skip_rule("hidden", "True")
+    survey.add_stop_rule("hidden", "{{ hidden.answer }} == 'stop'")
+    sequence = RespondentSequence(survey, survey.question_names)
+    answers = {"hidden": "stop"}
+    page = sequence.next_page(None, answers)
+    assert page["question_names"] == ["first"]
+    assert sequence.next_page("start", answers, current_group_reached=True)["question_names"] == ["last"]
+
+
+@pytest.mark.parametrize("decision", ["stop", "go"])
+def test_forward_walk_reuses_multi_item_page_and_checks_exit(monkeypatch, decision):
+    from edsl.surveys.ordered_route import RespondentSequence
+
+    survey = Survey([q("gate"), q("picture"), q("decision"), q("feedback")])
+    survey.add_question_group("gate", "gate", "screen")
+    survey.add_question_group("picture", "decision", "task")
+    survey.add_question_group("feedback", "feedback", "result")
+    survey.add_rule("gate", "{{ gate.answer }} == 'skip'", "feedback")
+    survey.add_stop_rule("decision", "{{ decision.answer }} == 'stop'")
+    sequence = RespondentSequence(survey, survey.question_names)
+    answers = {"gate": "ask", "decision": decision}
+    expected = sequence.next_page("task", answers)
+    assert expected["is_end"] == (decision == "stop")
+    if decision == "go":
+        assert expected["question_names"] == ["feedback"]
+
+    calls = []
+    reaches = sequence.route.reaches
+
+    def track(name, answers):
+        calls.append(name)
+        return reaches(name, answers)
+
+    monkeypatch.setattr(sequence.route, "reaches", track)
+    screen = sequence.next_page(None, answers)
+    task = sequence.next_page(screen["group_name"], answers, current_group_reached=True)
+    assert task["question_names"] == ["picture", "decision"]
+    assert sequence.next_page("task", answers, current_group_reached=True) == expected
+    assert not calls
+
+    # After Back the answer on the skipped page must no longer end the survey.
+    answers["gate"] = "skip"
+    assert sequence.next_page("task", answers)["question_names"] == ["feedback"]
+    assert calls == ["picture", "decision"]
+
+
+def test_forward_walk_honors_stop_before_last_item_in_shuffled_page():
+    from edsl.surveys.ordered_route import RespondentSequence
+
+    survey = Survey([q("one"), q("two"), q("last")])
+    survey.add_question_group("one", "two", "pair")
+    survey.add_question_group("last", "last", "finish")
+    survey.add_stop_rule("two", "{{ two.answer }} == 'stop'")
+    sequence = RespondentSequence(survey, ["two", "one", "last"])
+    answers = {"two": "stop"}
+    assert sequence.next_page(None, answers)["question_names"] == ["two", "one"]
+    assert sequence.next_page("pair", answers, current_group_reached=True)["is_end"]
