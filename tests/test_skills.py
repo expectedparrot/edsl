@@ -186,7 +186,8 @@ def test_installed_interactive_page_embeds_only_grouped_data(tmp_path):
     assert embedded == [["007", "Tea, </script>", 12], ["008", "Coffee", 3]]
 
 
-def test_interactive_page_sorts_numeric_answers_offline(tmp_path):
+def test_interactive_page_sorts_compares_and_exports_offline(tmp_path):
+    import csv
     import os
 
     channel = os.environ.get("EDSL_OFFLINE_BROWSER")
@@ -209,6 +210,32 @@ def test_interactive_page_sorts_numeric_answers_offline(tmp_path):
         page.select_option("#group", "A")
         assert answers.all_text_contents() == ["7", "42"]
         assert page.locator(".percent").all_text_contents() == ["25.0%", "75.0%"]
+
+        comparison = tmp_path / "comparison.html"
+        comparison.write_text(
+            builder["build_page"](
+                rows + [["C", "7", 0]], "Picks", "Prompt", "Test", compare=True
+            ),
+            encoding="utf-8",
+        )
+        page.goto(comparison.as_uri())
+        page.fill("#search", "42")
+        assert page.locator("tbody td").all_text_contents() == ["42", "75.0%", "0.0%", "—"]
+        with page.expect_download() as download:
+            page.click("#download")
+        with download.value.path().open(encoding="utf-8", newline="") as stream:
+            assert list(csv.reader(stream)) == [
+                ["segment", "answer", "n", "total", "share"],
+                ["A", "42", "3", "4", "0.75"],
+                ["B", "42", "0", "3", "0"],
+                ["C", "42", "0", "0", ""],
+            ]
+        page.fill("#search", "missing")
+        assert page.locator("#download").is_disabled()
+        page.click("#reset")
+        assert page.locator("tbody tr").count() == 3
+        page.select_option("#group", "B")
+        assert page.locator(".percent").all_text_contents() == ["66.7%", "33.3%"]
 
 
 def test_installed_self_play_example_learns_winning_moves_without_rust(tmp_path):
