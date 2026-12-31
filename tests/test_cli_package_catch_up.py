@@ -757,7 +757,7 @@ def test_opening_leaves_a_copy_with_own_work_alone(package, coop):
     _commit_edit(package, "mine")
     content = package.read_bytes()
     coop.editor_saves("theirs")
-    with pytest.warns(UserWarning, match=f"run `ep pull {package}`"):
+    with pytest.warns(UserWarning, match=f"Run `ep push {package}`"):
         assert Survey.git.load(package).name == "mine"
     assert package.read_bytes() == content and coop.asked == ["metadata"]
 

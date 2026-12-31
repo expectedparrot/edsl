@@ -383,13 +383,24 @@ def update_on_open(git) -> None:
         return
     problem = ""
     try:
-        if not _has_own_work(git.worktree_path) and pull(git) is not None:
+        if _has_own_work(git.worktree_path):
+            _warn_of_own_work(git)
+            return
+        if pull(git) is not None:
             return
     except Exception as exc:
         problem = f" It was not brought up to date: {exc}"
     _warn(
         f"Coop may have a newer version than {git.path}. To get it, run "
         f"`ep pull {shlex.quote(str(git.path))}`.{problem}"
+    )
+
+
+def _warn_of_own_work(git) -> str:
+    return _warn(
+        f"Coop may have a newer version than {git.path}, which has changes of its own "
+        f"and was left as it is. Run `ep push {shlex.quote(str(git.path))}`: it goes "
+        "through, or says how to combine the two."
     )
 
 
@@ -425,12 +436,7 @@ def pull(git, expected_parrot_url: Optional[str] = None) -> Optional[dict]:
             if not repo.moved or repo.has_own_work():
                 info = repo.forward()
                 if repo.moved:
-                    info["warning"] = _warn(
-                        f"Coop may have a newer version than {git.path}, which has "
-                        "changes of its own and was left as it is. Run `ep push "
-                        f"{shlex.quote(str(git.path))}`: it goes through, or says how "
-                        "to combine the two."
-                    )
+                    info["warning"] = _warn_of_own_work(git)
                 return info
         answer = repo.catch_up()
         try:
