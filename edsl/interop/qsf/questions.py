@@ -3,6 +3,8 @@
 import re
 from html import unescape
 from collections import Counter
+from decimal import Decimal
+from math import isfinite
 
 from ...questions import (
     QuestionBudget,
@@ -79,7 +81,54 @@ def labels(choices):
     ]
 
 
-def convert_item(q, raw, name, notes, *, option_sample_size=None):
+def numerical_entry_bounds(raw: dict) -> dict[str, float] | None:
+    """Return native bounds only when they cover the entire text-entry rule."""
+    if raw.get("QuestionType") != "TE" or raw.get("Selector") != "SL":
+        return None
+    validation = raw.get("Validation")
+    if not isinstance(validation, dict) or set(validation) != {"Settings"}:
+        return None
+    settings = validation["Settings"]
+    supported = {
+        "Type",
+        "ContentType",
+        "ValidNumber",
+        "ForceResponse",
+        "ForceResponseType",
+    }
+    if (
+        not isinstance(settings, dict)
+        or settings.get("Type") != "ContentType"
+        or settings.get("ContentType") != "ValidNumber"
+        or settings.get("ForceResponse") != "ON"
+        or settings.get("ForceResponseType", "ON") != "ON"
+        or settings.keys() - supported
+    ):
+        return None
+    limits = settings.get("ValidNumber")
+    if not isinstance(limits, dict) or limits.keys() - {"Min", "Max"}:
+        return None
+
+    bounds = {}
+    for key, parameter in (("Min", "min_value"), ("Max", "max_value")):
+        value = limits.get(key, "")
+        if value == "":
+            continue
+        if not re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)", str(value)):
+            return None
+        # QuestionNumerical compares against float bounds. Do not silently
+        # round a source limit to a different decimal at import time.
+        literal = Decimal(str(value))
+        number = float(literal)
+        if not isfinite(number) or Decimal(str(number)) != literal:
+            return None
+        bounds[parameter] = number
+    if len(bounds) == 2 and bounds["min_value"] > bounds["max_value"]:
+        return None
+    return bounds or None
+
+
+def convert_item(q, raw, name, notes, *, option_sample_size=None, numeric_bounds=None):
     prompt = display(q.raw_text)
     opts = labels(q.choices)
     qtype = raw.get("QuestionType")
@@ -293,6 +342,14 @@ def convert_item(q, raw, name, notes, *, option_sample_size=None):
                 question_text=prompt,
                 question_options=opts,
                 **kwargs,
+            )
+        ]
+    if q.type == "text" and numeric_bounds is not None:
+        return [
+            QuestionNumerical(
+                question_name=name,
+                question_text=prompt or "Enter a number.",
+                **numeric_bounds,
             )
         ]
     if q.type == "text":

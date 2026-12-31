@@ -16,7 +16,7 @@ from ...questions import QuestionCompute, QuestionRandom
 from ...questions.exceptions import QuestionErrors
 from ...scenarios import FileStore
 from ...surveys.qsf_parser import QSFParser, StandardSurvey
-from .questions import convert_item, display, labels, make_name
+from .questions import convert_item, display, labels, make_name, numerical_entry_bounds
 from .capabilities import QSFDiagnostic
 from .choices import CheckboxChoices, simple_choice_draw
 from .rankings import RankColumns, shuffles_all_choices
@@ -658,6 +658,7 @@ class _Compiler:
                 )
 
     def question(self, q, raw):
+        numeric_bounds = numerical_entry_bounds(raw)
         shuffle, sample_size = simple_choice_draw(q, raw)
         for key in (
             "SkipLogic",
@@ -708,8 +709,10 @@ class _Compiler:
                 "RequestResponse",
                 "Review the source reminder and the option to continue without answering",
             )
-        elif q.validation and (
-            q.validation.force_response or q.validation.type not in (None, "None")
+        elif (
+            q.validation
+            and numeric_bounds is None
+            and (q.validation.force_response or q.validation.type not in (None, "None"))
         ):
             self.report(
                 q.id, "Validation", "review input constraints and required responses"
@@ -739,7 +742,14 @@ class _Compiler:
         name = make_name(q.export_tag, q.id, self.names)
         notes = []
         try:
-            items = convert_item(q, raw, name, notes, option_sample_size=sample_size)
+            items = convert_item(
+                q,
+                raw,
+                name,
+                notes,
+                option_sample_size=sample_size,
+                numeric_bounds=numeric_bounds,
+            )
         except (ValueError, TypeError, KeyError, QuestionErrors) as exc:
             self.report(
                 q.id, raw.get("QuestionType") or "Question", f"item omitted: {exc}"
