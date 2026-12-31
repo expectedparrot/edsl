@@ -13,11 +13,12 @@ Key features:
 """
 
 from __future__ import annotations
-from typing import Optional, Any, Dict, Type, List
+from copy import deepcopy
+from typing import Optional, Any, Dict, Type
 from uuid import uuid4
 import json
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, ValidationError, field_validator, model_validator
 
 from . import markdown_layout as md
 from .question_base import QuestionBase
@@ -50,25 +51,6 @@ class PydanticResponse(BaseModel):
     answer: Dict[str, Any]
     generated_tokens: Optional[str] = None
 
-    @field_validator("answer")
-    @classmethod
-    def validate_answer_is_dict(cls, v):
-        """
-        Validate that the answer is a dictionary.
-
-        Args:
-            v: The value to validate.
-
-        Returns:
-            The validated dictionary.
-
-        Raises:
-            ValueError: If the answer is not a dictionary.
-        """
-        if not isinstance(v, dict):
-            raise ValueError("Answer must be a dictionary")
-        return v
-
 
 class PydanticResponseValidator(ResponseValidatorABC):
     """
@@ -83,7 +65,7 @@ class PydanticResponseValidator(ResponseValidatorABC):
         invalid_examples: Examples of invalid responses for testing.
     """
 
-    required_params = ["user_pydantic_model"]
+    required_params = []
     valid_examples = []  # Will be populated dynamically
     invalid_examples = []
 
@@ -134,25 +116,6 @@ class PydanticResponseValidator(ResponseValidatorABC):
 
         return {"answer": answer, "generated_tokens": generated_tokens}
 
-    def validate_pydantic_model(
-        self, answer_dict: dict, user_pydantic_model: Type[BaseModel]
-    ) -> bool:
-        """
-        Validate that the answer dictionary conforms to the user's Pydantic model.
-
-        Args:
-            answer_dict: Dictionary representation of the answer.
-            user_pydantic_model: The user's Pydantic model class.
-
-        Returns:
-            bool: True if the data validates against the model, False otherwise.
-        """
-        try:
-            user_pydantic_model.model_validate(answer_dict)
-            return True
-        except Exception:
-            return False
-
 
 class QuestionPydantic(QuestionBase):
     """
@@ -188,7 +151,7 @@ class QuestionPydantic(QuestionBase):
     """
 
     question_type = "pydantic"
-    _response_model = PydanticResponse
+    _response_model = None
     response_validator_class = PydanticResponseValidator
 
     def __init__(
@@ -268,193 +231,87 @@ class QuestionPydantic(QuestionBase):
 
     @staticmethod
     def _create_model_from_schema(schema: Dict[str, Any]) -> Type[BaseModel]:
+        """Validate saved JSON directly, preserving definitions and constraints.
+
+        Saved questions retain the JSON Schema constraints. Python validators
+        only run on the original class. An empty registry keeps references
+        local to the supplied document.
         """
-        Create a dynamic Pydantic model from a JSON schema.
+        from jsonschema import Draft202012Validator
+        from jsonschema.exceptions import SchemaError
+        from pydantic_core import PydanticCustomError
+        from referencing import Registry
+        from referencing.exceptions import Unresolvable
+        from .exceptions import QuestionInitializationError
 
-        Args:
-            schema: JSON schema dictionary.
+        schema = deepcopy(schema)
+        try:
+            Draft202012Validator.check_schema(schema)
+        except SchemaError as exc:
+            raise QuestionInitializationError(
+                f"Invalid Pydantic JSON schema: {exc.message}",
+                question_type="QuestionPydantic",
+                invalid_parameter="pydantic_model_schema",
+            ) from exc
+        validator = Draft202012Validator(
+            schema,
+            registry=Registry(),
+            format_checker=Draft202012Validator.FORMAT_CHECKER,
+        )
 
-        Returns:
-            A dynamically created Pydantic model class.
-        """
-        from pydantic import create_model, Field
+        class SavedModel(BaseModel, extra="allow"):
+            @classmethod
+            def model_json_schema(cls, **kwargs):
+                return deepcopy(schema)
 
-        properties = schema.get("properties", {})
-        required_fields = schema.get("required", [])
-
-        # Map JSON types to Python types for *scalar* values
-        scalar_type_map = {
-            "string": str,
-            "integer": int,
-            "number": float,
-            "boolean": bool,
-            "object": dict,
-        }
-
-        field_definitions = {}
-        for field_name, field_info in properties.items():
-            field_type = field_info.get("type", "string")
-            is_required = field_name in required_fields
-
-            # --------- NEW LOGIC FOR ARRAYS ----------
-            if field_type == "array":
-                items_schema = field_info.get("items", {}) or {}
-                item_type_name = items_schema.get("type", "string")
-
-                # Default to Any if we don't recognize it
-                item_python_type = scalar_type_map.get(item_type_name, Any)
-
-                # This is the key: use List[item_type], not bare list
-                python_type = List[item_python_type]
-            else:
-                # Scalar or object types
-                python_type = scalar_type_map.get(field_type, str)
-            # --------- END NEW LOGIC ----------
-
-            # Extract Field metadata from JSON schema
-            field_kwargs = {}
-
-            # Description
-            if "description" in field_info:
-                field_kwargs["description"] = field_info["description"]
-
-            # Constraints for numeric types
-            if field_type in ("integer", "number"):
-                if "minimum" in field_info:
-                    field_kwargs["ge"] = field_info["minimum"]
-                if "maximum" in field_info:
-                    field_kwargs["le"] = field_info["maximum"]
-                if "exclusiveMinimum" in field_info:
-                    field_kwargs["gt"] = field_info["exclusiveMinimum"]
-                if "exclusiveMaximum" in field_info:
-                    field_kwargs["lt"] = field_info["exclusiveMaximum"]
-
-            # Constraints for strings
-            if field_type == "string":
-                if "minLength" in field_info:
-                    field_kwargs["min_length"] = field_info["minLength"]
-                if "maxLength" in field_info:
-                    field_kwargs["max_length"] = field_info["maxLength"]
-                if "pattern" in field_info:
-                    field_kwargs["pattern"] = field_info["pattern"]
-
-            # Constraints for arrays
-            if field_type == "array":
-                if "minItems" in field_info:
-                    field_kwargs["min_length"] = field_info["minItems"]
-                if "maxItems" in field_info:
-                    field_kwargs["max_length"] = field_info["maxItems"]
-
-            # Create the field with metadata
-            if is_required:
-                if field_kwargs:
-                    field_definitions[field_name] = (
-                        python_type,
-                        Field(..., **field_kwargs),
+            @model_validator(mode="before")
+            @classmethod
+            def validate_document(cls, value):
+                try:
+                    error = next(validator.iter_errors(value), None)
+                except Unresolvable as exc:
+                    raise ValueError(f"Unresolvable schema reference: {exc}") from exc
+                if error is not None:
+                    raise ValidationError.from_exception_data(
+                        cls.__name__,
+                        [
+                            {
+                                "type": PydanticCustomError(
+                                    "json_schema", "{reason}", {"reason": error.message}
+                                ),
+                                "loc": tuple(error.absolute_path),
+                                "input": error.instance,
+                            }
+                        ],
                     )
-                else:
-                    field_definitions[field_name] = (python_type, ...)
-            else:
-                if field_kwargs:
-                    field_definitions[field_name] = (
-                        python_type,
-                        Field(None, **field_kwargs),
-                    )
-                else:
-                    field_definitions[field_name] = (python_type, None)
+                return value
 
-        model_name = schema.get("title", "DynamicModel")
-        return create_model(model_name, **field_definitions)
+        SavedModel.__name__ = schema.get("title", "DynamicModel")
+        return SavedModel
 
-    # @staticmethod
-    # def _create_model_from_schema(schema: Dict[str, Any]) -> Type[BaseModel]:
-    #     """
-    #     Create a dynamic Pydantic model from a JSON schema.
+    def create_response_model(self) -> Type[BaseModel]:
+        """Expose the same validation contract to direct entry and inference."""
+        model = self.user_pydantic_model
 
-    #     Args:
-    #         schema: JSON schema dictionary.
+        class Response(PydanticResponse):
+            @field_validator("answer")
+            @classmethod
+            def validate_answer(cls, value):
+                model.model_validate(value)
+                # Keep the submitted JSON, without coercions or model defaults.
+                return value
 
-    #     Returns:
-    #         A dynamically created Pydantic model class.
-    #     """
-    #     from pydantic import create_model, Field
+            @classmethod
+            def model_json_schema(cls, **kwargs):
+                wrapper = super().model_json_schema(**kwargs)
+                answer = model.model_json_schema(**kwargs)
+                # Local references in the embedded schema resolve at the root.
+                if "$defs" in answer:
+                    wrapper["$defs"] = answer.pop("$defs")
+                wrapper["properties"]["answer"] = answer
+                return wrapper
 
-    #     properties = schema.get("properties", {})
-    #     required_fields = schema.get("required", [])
-
-    #     # Build field definitions for create_model
-    #     field_definitions = {}
-    #     for field_name, field_info in properties.items():
-    #         field_type = field_info.get("type", "string")
-    #         is_required = field_name in required_fields
-
-    #         # Map JSON schema types to Python types
-    #         type_map = {
-    #             "string": str,
-    #             "integer": int,
-    #             "number": float,
-    #             "boolean": bool,
-    #             "array": list,
-    #             "object": dict,
-    #         }
-
-    #         python_type = type_map.get(field_type, str)
-
-    #         # Extract Field metadata from JSON schema
-    #         field_kwargs = {}
-
-    #         # Description
-    #         if "description" in field_info:
-    #             field_kwargs["description"] = field_info["description"]
-
-    #         # Constraints for numeric types
-    #         if field_type in ("integer", "number"):
-    #             if "minimum" in field_info:
-    #                 field_kwargs["ge"] = field_info["minimum"]
-    #             if "maximum" in field_info:
-    #                 field_kwargs["le"] = field_info["maximum"]
-    #             if "exclusiveMinimum" in field_info:
-    #                 field_kwargs["gt"] = field_info["exclusiveMinimum"]
-    #             if "exclusiveMaximum" in field_info:
-    #                 field_kwargs["lt"] = field_info["exclusiveMaximum"]
-
-    #         # Constraints for strings
-    #         if field_type == "string":
-    #             if "minLength" in field_info:
-    #                 field_kwargs["min_length"] = field_info["minLength"]
-    #             if "maxLength" in field_info:
-    #                 field_kwargs["max_length"] = field_info["maxLength"]
-    #             if "pattern" in field_info:
-    #                 field_kwargs["pattern"] = field_info["pattern"]
-
-    #         # Constraints for arrays
-    #         if field_type == "array":
-    #             if "minItems" in field_info:
-    #                 field_kwargs["min_length"] = field_info["minItems"]
-    #             if "maxItems" in field_info:
-    #                 field_kwargs["max_length"] = field_info["maxItems"]
-
-    #         # Create the field with metadata
-    #         if is_required:
-    #             if field_kwargs:
-    #                 field_definitions[field_name] = (
-    #                     python_type,
-    #                     Field(..., **field_kwargs),
-    #                 )
-    #             else:
-    #                 field_definitions[field_name] = (python_type, ...)
-    #         else:
-    #             if field_kwargs:
-    #                 field_definitions[field_name] = (
-    #                     python_type,
-    #                     Field(None, **field_kwargs),
-    #                 )
-    #             else:
-    #                 field_definitions[field_name] = (python_type, None)
-
-    #     # Create a dynamic model
-    #     model_name = schema.get("title", "DynamicModel")
-    #     return create_model(model_name, **field_definitions)
+        return Response
 
     @property
     def user_pydantic_model(self) -> Type[BaseModel]:
@@ -509,9 +366,8 @@ class QuestionPydantic(QuestionBase):
         This method generates a JSON schema from the user's Pydantic model that
         can be passed to inference services supporting structured output.
 
-        The schema is modified to be compatible with OpenAI's strict mode by
-        adding `additionalProperties: false` and ensuring all required fields
-        are properly marked.
+        Preserve the model's policy on extra properties, including when it
+        is omitted. Provider-specific constraints belong on the request copy.
 
         Returns:
             dict: JSON schema representation of the user's Pydantic model.
@@ -531,53 +387,7 @@ class QuestionPydantic(QuestionBase):
             >>> 'value' in schema['properties']
             True
         """
-        schema = self._user_pydantic_model.model_json_schema()
-
-        # Add additionalProperties: false for OpenAI strict mode compatibility
-        schema["additionalProperties"] = False
-
-        return schema
-
-    def _validate_answer(self, answer: dict, replacement_dict: Optional[dict] = None) -> dict:
-        """
-        Validate a raw answer against this question's constraints.
-
-        This method extends the base validation to include validation against
-        the user's Pydantic model, ensuring the answer dictionary conforms to
-        the expected structure.
-
-        Args:
-            answer: Dictionary containing the raw answer to validate.
-            replacement_dict: Optional dictionary of replacements to apply during
-                             validation for template variables.
-
-        Returns:
-            dict: A dictionary containing the validated answer.
-
-        Raises:
-            QuestionAnswerValidationError: If the answer fails validation.
-        """
-        # First, validate using the wrapper response model
-        validated_answer = super()._validate_answer(answer, replacement_dict)
-        answer_dict = validated_answer["answer"]
-
-        # Then validate against the user's Pydantic model
-        validator = self.response_validator
-        if not validator.validate_pydantic_model(answer_dict, self.user_pydantic_model):
-            from .exceptions import QuestionAnswerValidationError
-
-            try:
-                # Try to get detailed validation errors
-                self.user_pydantic_model.model_validate(answer_dict)
-            except Exception as e:
-                raise QuestionAnswerValidationError(
-                    message=f"Answer does not conform to Pydantic model {self.user_pydantic_model.__name__}: {str(e)}",
-                    data=answer_dict,
-                    model=self.user_pydantic_model,
-                    pydantic_error=e if hasattr(e, "errors") else None,
-                )
-
-        return validated_answer
+        return self._user_pydantic_model.model_json_schema()
 
     def _markdown_answer(self, view):
         schema = self.get_response_schema()
@@ -731,13 +541,13 @@ class QuestionPydantic(QuestionBase):
                     if field.is_required():
                         # Provide a minimal value based on annotation
                         annotation = field.annotation
-                        if annotation == str:
+                        if annotation is str:
                             example_data[field_name] = "example"
-                        elif annotation == int:
+                        elif annotation is int:
                             example_data[field_name] = 1
-                        elif annotation == float:
+                        elif annotation is float:
                             example_data[field_name] = 1.0
-                        elif annotation == bool:
+                        elif annotation is bool:
                             example_data[field_name] = True
                         else:
                             example_data[field_name] = "example"

@@ -250,17 +250,23 @@ def _draft_format(size):
     return "edsl.survey-response.v1" if size == 1 else "edsl.survey-responses.v1"
 
 
-def _resume(path, digest, respondent, size):
-    if not path.exists():
+def _resume(path, digest, respondent, size, *, importing=False):
+    if not importing and not path.exists():
         return [{}], respondent or "unspecified"
     state = read_json_file(str(path))
     if (
         not isinstance(state, dict)
-        or state.get("survey_digest") != digest
+        or not isinstance(state.get("survey_digest"), str)
         or state.get("format") != _draft_format(size)
     ):
         raise ValueError(
             "Resume with the original survey, assignment and interview selection, or choose a new draft."
+        )
+    if not importing and state["survey_digest"] != digest:
+        raise ValueError(
+            "Resume with the original survey, assignment and interview selection. "
+            "If a schema upgrade changed the survey digest, verify the assignment "
+            "and use --import-draft OLD.json --draft NEW.json to revalidate answers."
         )
     rows = [state.get("answers")] if size == 1 else state.get("interviews")
     if (
@@ -277,7 +283,9 @@ def _resume(path, digest, respondent, size):
     return rows, kind
 
 
-def _advance(path, digest, rows, respondent, interviews, size, patch, clear):
+def _advance(
+    path, digest, rows, respondent, interviews, size, patch, clear, *, importing=False
+):
     # Only the last row can be in progress. Never carry an answer across interviews.
     from itertools import islice
 
@@ -290,7 +298,14 @@ def _advance(path, digest, rows, respondent, interviews, size, patch, clear):
         del data[name]
     data.update(patch)
     updated_index = len(rows) - 1
-    for interview in islice(interviews, updated_index, None):
+    if importing:
+        # An old reader could drop enum and nested constraints. Recheck every
+        # completed row under its own assignment before writing anything.
+        for previous, interview in zip(rows[:-1], interviews):
+            _validate(interview, previous, partial=False, drafting=False)
+    else:
+        interviews = islice(interviews, updated_index, None)
+    for interview in interviews:
         entries, rendered = _validate(interview, data, partial=False, drafting=True)
         remaining = [name for name in entries if name not in data]
         if remaining or len(rows) == size:
@@ -399,6 +414,11 @@ def _export(interviews, size, rows, respondent, partial):
     help="Start or resume a private JSON draft. Without -o, report the next question.",
 )
 @click.option(
+    "--import-draft",
+    type=click.Path(exists=True, dir_okay=False, path_type=Path),
+    help="Revalidate an older draft into a new --draft file. Verify the same survey and assignment order first. This explicitly allows a changed survey digest.",
+)
+@click.option(
     "--clear",
     multiple=True,
     help="Remove a draft answer by name before applying new answers.",
@@ -427,6 +447,7 @@ def take(
     partial,
     destination,
     draft,
+    import_draft,
     clear,
     agents,
     scenarios,
@@ -455,6 +476,14 @@ def take(
     from edsl.base import BaseException as EdslError
     from .take_interview import interview_schedule
 
+    if import_draft and (
+        not draft or draft.exists() or destination or answers or clear or partial
+    ):
+        error(
+            "USAGE_ERROR",
+            "Use --import-draft with a new --draft path and no answer edits or export.",
+            exit_code=EXIT_USAGE,
+        )
     if not draft and (not answers or not destination or clear):
         error(
             "USAGE_ERROR",
@@ -478,11 +507,25 @@ def take(
             survey_path, agents, scenarios, interview_index
         )
         if draft:
-            rows, respondent = _resume(draft, digest, respondent, size)
+            rows, respondent = _resume(
+                import_draft or draft,
+                digest,
+                respondent,
+                size,
+                importing=bool(import_draft),
+            )
             if not destination:
                 patch = read_json_file(answers) if answers else {}
                 return _advance(
-                    draft, digest, rows, respondent, interviews, size, patch, clear
+                    draft,
+                    digest,
+                    rows,
+                    respondent,
+                    interviews,
+                    size,
+                    patch,
+                    clear,
+                    importing=bool(import_draft),
                 )
         else:
             supplied = read_json_file(answers)

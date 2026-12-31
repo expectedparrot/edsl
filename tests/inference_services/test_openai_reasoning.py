@@ -212,3 +212,36 @@ def test_builder_defaults_do_not_raise_explicit_token_limits():
     )
     params = OpenAIParameterBuilder.build_params("gpt-6-astra", [], max_tokens=64)
     assert params["max_completion_tokens"] == 64
+
+
+def test_strict_request_closes_objects_without_changing_saved_model(monkeypatch):
+    from copy import deepcopy
+
+    from pydantic import BaseModel, ConfigDict
+    from edsl import QuestionPydantic
+
+    class Author(BaseModel):
+        model_config = ConfigDict(extra="allow")
+        name: str
+
+    class Record(BaseModel):
+        model_config = ConfigDict(extra="allow")
+        authors: list[Author]
+
+    question = QuestionPydantic(
+        question_name="record", question_text="Who?", pydantic_model=Record
+    )
+    schema = question.get_response_schema()
+    original = deepcopy(schema)
+    model = OpenAIService.create_model("gpt-4o")()
+    create = mock_create(monkeypatch, model)
+    asyncio.run(model.async_execute_model_call("Who?", response_schema=schema))
+    request = create.call_args.kwargs["response_format"]["json_schema"]
+    assert request["strict"] is True
+    assert request["schema"]["additionalProperties"] is False
+    assert request["schema"]["$defs"]["Author"]["additionalProperties"] is False
+    assert schema == original
+    assert schema["additionalProperties"] is True
+    saved = QuestionPydantic.from_dict(question.to_dict())
+    value = {"authors": [{"name": "Sam", "role": "lead"}], "year": 2026}
+    assert saved._validate_answer({"answer": value})["answer"] == value

@@ -797,8 +797,27 @@ def _pydantic_survey(model) -> Survey:
     )
 
 
+@pytest.fixture
+def lossy_schema_reader(monkeypatch):
+    """Reproduce the old reader independently of today's lossless reader."""
+    from edsl.questions import QuestionPydantic
+
+    read = QuestionPydantic._create_model_from_schema
+
+    def legacy_read(schema):
+        schema = copy.deepcopy(schema)
+        schema["required"].sort()
+        for field in schema["properties"].values():
+            field.pop("enum", None)
+        return read(schema)
+
+    monkeypatch.setattr(
+        QuestionPydantic, "_create_model_from_schema", staticmethod(legacy_read)
+    )
+
+
 def test_a_question_that_reading_the_package_reorders_still_counts_as_the_same(
-    tmp_path, coop, monkeypatch
+    tmp_path, coop, monkeypatch, lossy_schema_reader
 ):
     from pydantic import BaseModel
 
@@ -816,7 +835,7 @@ def test_a_question_that_reading_the_package_reorders_still_counts_as_the_same(
 
 
 def test_a_coop_change_that_reading_the_package_would_hide_is_copied_in(
-    tmp_path, coop, git_host, monkeypatch
+    tmp_path, coop, git_host, monkeypatch, lossy_schema_reader
 ):
     from typing import Literal
 
