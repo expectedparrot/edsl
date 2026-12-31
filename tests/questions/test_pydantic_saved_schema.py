@@ -156,7 +156,7 @@ def test_cli_answer_checks_on_saved_survey(tmp_path):
     assert [c["observed"] for c in checks] == ["accept", "reject", "reject"]
 
 
-def test_recursive_model_round_trip_and_legacy_root_reference():
+def test_recursive_model_round_trip(tmp_path):
     from jsonschema import Draft202012Validator
 
     class Tree(BaseModel):
@@ -168,9 +168,10 @@ def test_recursive_model_round_trip_and_legacy_root_reference():
     serialized = q.to_dict()
     assert "additionalProperties" not in serialized["pydantic_model_schema"]
     saved = QuestionPydantic.from_dict(serialized)
-    serialized["pydantic_model_schema"]["additionalProperties"] = False
-    legacy = QuestionPydantic.from_dict(serialized)
-    for model in (q, saved, legacy):
+    path = tmp_path / "tree.ep"
+    Survey([q]).git.save(path, sync_coop=False)
+    loaded = Survey.git.load(path, sync_coop=False).get("study")
+    for model in (q, saved, loaded):
         schema = model.response_model.model_json_schema()
         Draft202012Validator(schema).validate({"answer": answer})
         assert model._validate_answer({"answer": answer})["answer"] == answer
@@ -178,3 +179,48 @@ def test_recursive_model_round_trip_and_legacy_root_reference():
             model.response_model.model_validate(
                 {"answer": {"name": "root", "children": [{}]}}
             )
+
+
+@pytest.mark.parametrize("recursive", [False, True])
+def test_explicit_root_policy_survives_construction_and_package_reload(
+    tmp_path, recursive
+):
+    # A root restriction applies independently of the referenced definition.
+    properties = {"name": {"type": "string"}}
+    if recursive:
+        properties["children"] = {"type": "array", "items": {"$ref": "#/$defs/Node"}}
+    schema = {
+        "$defs": {"Node": {"type": "object", "properties": properties}},
+        "$ref": "#/$defs/Node",
+        "additionalProperties": False,
+    }
+    original = QuestionPydantic(
+        question_name="node",
+        question_text="Describe the node.",
+        pydantic_model_schema=schema,
+    )
+    path = tmp_path / "survey.ep"
+    Survey([original]).git.save(path, sync_coop=False)
+    loaded = Survey.git.load(path, sync_coop=False).get("node")
+    for q in (original, QuestionPydantic.from_dict(original.to_dict()), loaded):
+        assert q.get_response_schema() == schema
+        assert q.to_dict()["pydantic_model_schema"] == schema
+        wrapped = q.response_model.model_json_schema()["properties"]["answer"]
+        assert wrapped["additionalProperties"] is False
+        assert q._validate_answer({"answer": {}})["answer"] == {}
+        with pytest.raises(ValidationError):
+            q.response_model.model_validate({"answer": {"name": "Sam"}})
+
+
+def test_omitted_additional_properties_stays_open_when_saved():
+    schema = {"type": "object", "properties": {"name": {"type": "string"}}}
+    q = QuestionPydantic(
+        question_name="person", question_text="Who?", pydantic_model_schema=schema
+    )
+    answer = {"name": "Sam", "role": "Lead"}
+    for model in (q, QuestionPydantic.from_dict(q.to_dict())):
+        assert model.get_response_schema() == schema
+        assert (
+            model.response_model.model_json_schema()["properties"]["answer"] == schema
+        )
+        assert model._validate_answer({"answer": answer})["answer"] == answer

@@ -764,6 +764,12 @@ q = QuestionPydantic(
 )
 ```
 
+An explicit `additionalProperties: false` beside a root `$ref` rejects all
+fields unless that root also declares them. Some older EDSL versions added
+this restriction to recursive models. If it was unintended, regenerate the
+question from the original Pydantic class and save a new package. Loading a
+schema preserves its written constraints.
+
 Earlier readers could drop nested constraints or reorder required fields.
 If an upgrade changes the survey digest, verify that the original survey,
 respondent and assignment order still match before importing a draft.
