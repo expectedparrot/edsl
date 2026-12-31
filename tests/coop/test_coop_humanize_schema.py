@@ -29,6 +29,7 @@ from edsl.questions import (
     QuestionMultipleChoice,
     QuestionNumerical,
     QuestionNumericalRange,
+    QuestionPydantic,
     QuestionSideBySide,
     QuestionURL,
     SurveyMessage,
@@ -342,6 +343,49 @@ class TestValidateHumanizeSchemaGeneral:
         with pytest.raises(HumanizeSchemaValidationError) as exc_info:
             validate_humanize_schema(survey, humanize_schema)
         assert "optional" in str(exc_info.value).lower()
+
+    @staticmethod
+    def _pydantic_survey() -> Survey:
+        from pydantic import BaseModel
+
+        class Study(BaseModel):
+            title: str
+
+        return Survey(
+            [
+                QuestionPydantic(
+                    question_name="study",
+                    question_text="Describe the study.",
+                    pydantic_model=Study,
+                ),
+            ]
+        )
+
+    def test_pydantic_accepts_its_settings(self):
+        """A Pydantic question takes a comment, submitting indicator and script."""
+        settings = {
+            "comment": {"label": "Anything to add?"},
+            "submitting_indicator": {"type": "callout"},
+            "javascript": {"hooks": {"question.ready": "return 1;"}},
+        }
+        validate_humanize_schema(
+            self._pydantic_survey(), {"questions": {"study": settings}}
+        )
+
+    @pytest.mark.parametrize(
+        "field, value",
+        [
+            ("optional", True),
+            ("time_limit", {"duration": {"type": "fixed", "seconds": 300}}),
+        ],
+    )
+    def test_pydantic_rejects_unsupported_settings(self, field, value):
+        """Pydantic has no `optional` or `time_limit` field."""
+        with pytest.raises(HumanizeSchemaValidationError) as exc_info:
+            validate_humanize_schema(
+                self._pydantic_survey(), {"questions": {"study": {field: value}}}
+            )
+        assert field in str(exc_info.value).lower()
 
     def test_edit_accepts_its_settings(self):
         """An edit question takes optional, a comment, time limit, submitting

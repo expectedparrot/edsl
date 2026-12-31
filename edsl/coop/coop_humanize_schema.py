@@ -1544,6 +1544,19 @@ class NumericalRangeHumanizeSchema(OptionalQuestionHumanizeSchema):
     javascript: Optional[QuestionJavaScript] = None
 
 
+class PydanticHumanizeSchema(QuestionHumanizeSchemaBase):
+    """Humanize options for the Pydantic question type.
+
+    No ``optional``: the model says which fields are required. No ``time_limit``
+    yet: an answer left incomplete when time runs out fails the model's schema,
+    which would leave the respondent unable to continue.
+    """
+
+    comment: Optional[CommentConfig] = None
+    submitting_indicator: Optional[SubmittingIndicator] = None
+    javascript: Optional[QuestionJavaScript] = None
+
+
 class RandomHumanizeSchema(QuestionHumanizeSchemaBase):
     """Humanize options for the random question type (none).
 
@@ -1649,6 +1662,7 @@ HumanizeQuestionSchema = Union[
     MultipleChoiceWithOtherHumanizeSchema,
     NumericalHumanizeSchema,
     NumericalRangeHumanizeSchema,
+    PydanticHumanizeSchema,
     RandomHumanizeSchema,
     RankHumanizeSchema,
     SideBySideHumanizeSchema,
@@ -1697,6 +1711,7 @@ QUESTION_TYPE_TO_HUMANIZE_CLASS: Dict[str, Type[BaseModel]] = {
     "multiple_choice_with_other": MultipleChoiceWithOtherHumanizeSchema,
     "numerical": NumericalHumanizeSchema,
     "numerical_range": NumericalRangeHumanizeSchema,
+    "pydantic": PydanticHumanizeSchema,
     "random": RandomHumanizeSchema,
     "rank": RankHumanizeSchema,
     "side_by_side": SideBySideHumanizeSchema,
