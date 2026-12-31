@@ -245,6 +245,15 @@ class QuestionPydantic(QuestionBase):
         from .exceptions import QuestionInitializationError
 
         schema = deepcopy(schema)
+        # Old packages added this beside Pydantic's recursive root reference.
+        # With no local properties that rejects every nonempty object.
+        if (
+            schema.keys() == {"$defs", "$ref", "additionalProperties"}
+            and schema["additionalProperties"] is False
+            and isinstance(schema["$ref"], str)
+            and schema["$ref"].startswith("#/$defs/")
+        ):
+            del schema["additionalProperties"]
         try:
             Draft202012Validator.check_schema(schema)
         except SchemaError as exc:
@@ -305,7 +314,8 @@ class QuestionPydantic(QuestionBase):
             def model_json_schema(cls, **kwargs):
                 wrapper = super().model_json_schema(**kwargs)
                 answer = model.model_json_schema(**kwargs)
-                answer.setdefault("additionalProperties", False)
+                if "properties" in answer:
+                    answer.setdefault("additionalProperties", False)
                 # Local references in the embedded schema resolve at the root.
                 if "$defs" in answer:
                     wrapper["$defs"] = answer.pop("$defs")
@@ -367,8 +377,8 @@ class QuestionPydantic(QuestionBase):
         This method generates a JSON schema from the user's Pydantic model that
         can be passed to inference services supporting structured output.
 
-        Close the top-level object by default for structured-output services.
-        Respect an explicit policy on additional properties.
+        Close objects with local properties by default. A recursive root
+        reference inherits its object policy from the referenced definition.
 
         Returns:
             dict: JSON schema representation of the user's Pydantic model.
@@ -390,7 +400,8 @@ class QuestionPydantic(QuestionBase):
         """
         schema = self._user_pydantic_model.model_json_schema()
 
-        schema.setdefault("additionalProperties", False)
+        if "properties" in schema:
+            schema.setdefault("additionalProperties", False)
 
         return schema
 

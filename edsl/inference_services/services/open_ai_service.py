@@ -1,4 +1,5 @@
 from __future__ import annotations
+from copy import deepcopy
 from typing import Any, List, Optional, Dict, NewType, TYPE_CHECKING
 import os
 
@@ -26,6 +27,31 @@ def _get_openai():
     import openai
 
     return openai
+
+
+def _strict_response_schema(schema: dict) -> dict:
+    """Close model objects on the outgoing request only.
+
+    Walk schema positions, not arbitrary dictionaries such as property names
+    or example values. References are handled at their definitions.
+    """
+
+    def close_objects(node):
+        if not isinstance(node, dict):
+            return
+        if "properties" in node:
+            node["additionalProperties"] = False
+        for key in ("properties", "$defs", "definitions"):
+            for child in node.get(key, {}).values():
+                close_objects(child)
+        for key in ("anyOf", "oneOf", "allOf", "prefixItems"):
+            for child in node.get(key, []):
+                close_objects(child)
+        close_objects(node.get("items"))
+
+    result = deepcopy(schema)
+    close_objects(result)
+    return result
 
 
 class OpenAIParameterBuilder:
@@ -377,7 +403,7 @@ class OpenAIService(InferenceServiceABC):
                         "json_schema": {
                             "name": response_schema_name or "response_schema",
                             "strict": True,
-                            "schema": response_schema,
+                            "schema": _strict_response_schema(response_schema),
                         },
                     }
 

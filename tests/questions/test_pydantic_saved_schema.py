@@ -154,3 +154,27 @@ def test_cli_answer_checks_on_saved_survey(tmp_path):
     assert result.exit_code == 0, result.output
     checks = json.loads(result.stdout)["data"]["checks"]
     assert [c["observed"] for c in checks] == ["accept", "reject", "reject"]
+
+
+def test_recursive_model_round_trip_and_legacy_root_reference():
+    from jsonschema import Draft202012Validator
+
+    class Tree(BaseModel):
+        name: str
+        children: list["Tree"]
+
+    q = question(Tree)
+    answer = {"name": "root", "children": [{"name": "leaf", "children": []}]}
+    serialized = q.to_dict()
+    assert "additionalProperties" not in serialized["pydantic_model_schema"]
+    saved = QuestionPydantic.from_dict(serialized)
+    serialized["pydantic_model_schema"]["additionalProperties"] = False
+    legacy = QuestionPydantic.from_dict(serialized)
+    for model in (q, saved, legacy):
+        schema = model.response_model.model_json_schema()
+        Draft202012Validator(schema).validate({"answer": answer})
+        assert model._validate_answer({"answer": answer})["answer"] == answer
+        with pytest.raises(ValidationError):
+            model.response_model.model_validate(
+                {"answer": {"name": "root", "children": [{}]}}
+            )
