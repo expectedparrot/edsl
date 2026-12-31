@@ -220,6 +220,7 @@ def register(app: click.Group) -> None:
     def _git_clone(remote_url: str, output_path, *, source: str, alias=None) -> bool:
         """Clone ``remote_url`` into a package and output it; False, writing
         nothing, when the repo has no commits."""
+        import os
         import shutil
         import tempfile
         import warnings
@@ -263,13 +264,13 @@ def register(app: click.Group) -> None:
                 warning = warning.replace(str(made), str(destination))
             commit = obj.git.commit
             try:
-                with destination.open("xb") as file:
-                    file.write(made.read_bytes())
+                os.link(made, destination)
             except FileExistsError:
                 error(**exists)
-            except BaseException:
-                destination.unlink(missing_ok=True)
-                raise
+            except OSError:  # no hard links on this disk
+                if destination.exists():
+                    error(**exists)
+                made.replace(destination)
         output(
             {
                 "object_type": type(obj).__name__,

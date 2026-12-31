@@ -457,19 +457,20 @@ def push(
     """Push a covered copy that was just saved: to git, then to Coop. None, with
     nothing sent, for any other.
 
-    Nothing is sent until it is sure that git has Coop's version. The survey, its
-    commit and its file are fixed here, whatever happens to the object meanwhile.
+    Nothing is sent until it is sure that git has Coop's version. The survey and
+    its commit are fixed here, whatever happens to the object meanwhile. Its file is
+    not: a save during the push can move the object to another checkout, and
+    writing the old one back would undo that save.
     """
     if covered_uuid(git) is None:
         return None
     commit, survey = saved["commit"], copy.deepcopy(git._instance)
-    live, git = git, copy.copy(git)
     details = {key: value for key, value in details.items() if value is not None}
     with _coop_requests(PUSH_LIMIT):
         try:
             repo = _SharedRepo(git, expected_parrot_url)
         except OtherAddress:
-            live._coop_pull_if_remote_updated(expected_parrot_url=expected_parrot_url)
+            git._coop_pull_if_remote_updated(expected_parrot_url=expected_parrot_url)
             return None
         except Exception as exc:
             raise CatchUpError(
@@ -493,7 +494,7 @@ def push(
             raise CatchUpError(
                 f"{git.path} could not be written, so nothing was sent to Coop. Push again."
             )
-    coop_info = {**git._read_coop_info(), **repo.metadata}
+    coop_info = {**(git._read_coop_info() or {}), **repo.metadata}
     with _coop_requests(PUSH_LIMIT):
         repo.push(commit)
     for changed in ("alias_url", "last_updated_ts"):

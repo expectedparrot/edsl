@@ -1729,6 +1729,7 @@ def test_saving_elsewhere_early_in_a_push_does_not_break_it(package, coop, tmp_p
     survey.git.coop_push()
     assert coop.survey["name"] == _repo_name(coop) == "mine"
     assert _package_head(package) == _head(coop.repo)
+    _pulls_to_the_repos_head(coop, package, "mine")
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         Survey.git.load(package)
@@ -1779,3 +1780,32 @@ def test_a_file_that_cannot_be_written_after_the_git_push_is_told_apart(
     with pytest.raises(git_catch_up.CatchUpError, match="git repo has your version") as stopped:
         survey.git.coop_push()
     assert "no space left" in str(stopped.value) and coop.survey == before
+
+
+def test_a_save_during_a_push_is_kept_however_its_path_is_written(
+    package, coop, tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    survey = _read(package.name)
+    survey.name = "mine"
+    push = git_catch_up._SharedRepo._remote_git
+
+    def save_during_the_push(repo, *args):
+        push(repo, *args)
+        if args[0] == "push":
+            survey.name = "mine too"
+            survey.git.save(package)
+
+    monkeypatch.setattr(git_catch_up._SharedRepo, "_remote_git", save_during_the_push)
+    survey.git.coop_push()
+    assert _repo_name(coop) == "mine" and _name(package) == "mine too"
+
+
+def test_a_clone_works_on_a_disk_without_hard_links(package, coop, tmp_path, monkeypatch):
+    def no_links(*args, **kwargs):
+        raise OSError("not supported")
+
+    monkeypatch.setattr("os.link", no_links)
+    path = _clone(coop, tmp_path / "copy.ep")
+    assert _package_head(path) == _head(coop.repo)
+    assert path.stat().st_mode == package.stat().st_mode
