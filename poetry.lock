@@ -7068,4 +7068,4 @@ viz = ["altair", "nbclient", "nbformat", "pydot", "termplotlib"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.10,<3.14"
-content-hash = "b4e8025efef2f8c957b09e249fbd4cf105f644e00e9d616c4d7765f586605c2b"
+content-hash = "6c3225edbee5a18c28a3087a267d2d35bea6a0239d51e014d1ee6b3d1a57697a"

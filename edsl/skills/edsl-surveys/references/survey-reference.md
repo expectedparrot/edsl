@@ -737,20 +737,29 @@ q = QuestionFunctional(
 
 ### QuestionPydantic
 
-Use custom Pydantic models as response schemas.
+Use a Pydantic model for structured answers, including nested records.
+The saved question carries its JSON Schema, including local definitions,
+enums and constraints. Direct answer validation checks the schema and keeps
+the supplied JSON. Python-only validators run on the original model in memory.
+Express constraints needed after saving in JSON Schema or check them separately.
 
 ```python
 from edsl import QuestionPydantic
 from pydantic import BaseModel
 
+class Affiliation(BaseModel):
+    organization: str
+    role: str
+
 class PersonInfo(BaseModel):
     name: str
     age: int
     occupation: str
+    affiliations: list[Affiliation]
 
 q = QuestionPydantic(
     question_name="person",
-    question_text="Describe a person:",
+    question_text="Describe the person and their affiliations.",
     pydantic_model=PersonInfo
 )
 ```

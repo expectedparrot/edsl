@@ -527,3 +527,57 @@ def test_branches_restart_and_schedule_is_bound(survey):
         {"answer.consent": "No", "answer.why": None},
         {"answer.consent": "Yes", "answer.why": "Follow-up"},
     ]
+
+
+def test_take_saved_pydantic_nested_answer(tmp_path):
+    from typing import Literal
+
+    from pydantic import BaseModel, Field
+
+    class Author(BaseModel):
+        name: str
+        basis: Literal["Stated", "Inferred"]
+        source: str
+
+    class Study(BaseModel):
+        authors: list[Author]
+        sample_size: int = Field(ge=0)
+
+    form = Survey(
+        [
+            Question(
+                "pydantic",
+                question_name="study",
+                question_text="Identify the authors and sample size.",
+                pydantic_model=Study,
+            )
+        ]
+    )
+    path, draft = tmp_path / "study.ep", tmp_path / "draft.json"
+    form.git.save(path, sync_coop=False)
+    args = ("surveys", "take", path, "--draft", draft)
+    schema = invoke(*args)["data"]["next"]["answer_schema"]
+    assert schema["$defs"]["Author"]["properties"]["basis"]["enum"] == [
+        "Stated",
+        "Inferred",
+    ]
+    original = draft.read_bytes()
+    author = {"name": "Sam", "basis": "Stated", "source": "p.1"}
+    study = {"authors": [author], "sample_size": 12}
+    for answer, location in [
+        (dict(study, sample_size=-1), ["sample_size"]),
+        (dict(study, authors=["Sam"]), ["authors", 0]),
+        (dict(study, authors=[{"name": "Sam", "basis": "Stated"}]), ["authors", 0]),
+        (dict(study, authors=[dict(author, basis="Guess")]), ["authors", 0, "basis"]),
+    ]:
+        result = invoke(
+            *args, "--answers", "-", stdin=json.dumps({"study": answer}), code=5
+        )
+        detail = result["error"]["details"][0]
+        assert detail["errors"][0]["path"] == ["answer", *location]
+        assert draft.read_bytes() == original
+    invoke(*args, "--answers", "-", stdin=json.dumps({"study": study}))
+    output = tmp_path / "result.ep"
+    invoke(*args, "-o", output)
+    rows = invoke("results", "select", output, "--column", "answer.study")
+    assert rows["data"]["data"] == [{"answer.study": study}]
