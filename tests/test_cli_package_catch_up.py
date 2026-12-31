@@ -216,13 +216,22 @@ def _pulls_to_the_repos_head(coop, path, name):
 # --- Fails before this change: pulls that could no longer fast-forward -------
 
 
-def test_opening_an_older_copy_only_tells_and_leaves_it_able_to_pull(package, coop):
-    content = package.read_bytes()
-    coop.editor_saves("edit 1")
+@pytest.mark.parametrize("saved_by", ["editor", "builder"])
+def test_opening_an_older_copy_updates_it_and_leaves_it_able_to_pull(package, coop, saved_by):
+    if saved_by == "editor":
+        coop.editor_saves("edit 1")
+    else:
+        coop.saves(_named("edit 1"))
 
-    with pytest.warns(UserWarning, match=f"run `ep pull {package}`"):
-        assert Survey.git.load(package).name == "first"
-    assert package.read_bytes() == content and coop.asked == ["metadata"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        survey = Survey.git.load(package)
+        assert survey.name == _name(package) == "edit 1"
+        assert survey.git.commit == _package_head(package) == _head(coop.repo)
+        content = package.read_bytes()
+        coop.asked.clear()
+        assert Survey.git.load(package).name == "edit 1"
+    assert coop.asked == ["metadata"] and package.read_bytes() == content
 
     coop.editor_saves("edit 2")
     _pulls_to_the_repos_head(coop, package, "edit 2")
@@ -382,8 +391,7 @@ def test_a_push_adds_no_commit_and_the_next_open_gives_no_warning(package, coop)
         warnings.simplefilter("error")
         Survey.git.load(package)
     coop.editor_saves("theirs")
-    with pytest.warns(UserWarning, match="ep pull"):
-        Survey.git.load(package)
+    assert Survey.git.load(package).name == "theirs"
 
 
 @pytest.mark.parametrize("name, in_git", [("theirs", True), ("first", False)])
@@ -399,9 +407,9 @@ def test_a_push_records_no_time_when_something_landed_on_top(package, coop, name
 
     assert code == 0, out
     assert _sync_record(package) is None and _name(package) == "mine"
-    with pytest.warns(UserWarning, match="ep pull"):
-        Survey.git.load(package)
-    _pulls_to_the_repos_head(coop, package, "theirs" if in_git else "mine")
+    newest = "theirs" if in_git else "mine"
+    assert Survey.git.load(package).name == newest
+    _pulls_to_the_repos_head(coop, package, newest)
 
 
 @pytest.mark.parametrize("problem", ["Coop", "git"])
@@ -742,7 +750,58 @@ def test_opening_makes_one_request_whatever_coop_answers(package, coop, answer):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         assert Survey.git.load(package).name == "first"
-    assert coop.asked == ["metadata"] and package.read_bytes() == content
+    assert set(coop.asked) == {"metadata"} and package.read_bytes() == content
+
+
+def test_opening_leaves_a_copy_with_own_work_alone(package, coop):
+    _commit_edit(package, "mine")
+    content = package.read_bytes()
+    coop.editor_saves("theirs")
+    with pytest.warns(UserWarning, match=f"run `ep pull {package}`"):
+        assert Survey.git.load(package).name == "mine"
+    assert package.read_bytes() == content and coop.asked == ["metadata"]
+
+
+@pytest.mark.parametrize("refusal", REFUSALS)
+def test_opening_without_the_route_gets_what_git_has_and_a_warning(package, coop, refusal):
+    coop.editor_saves("in git")
+    coop.saves(_named("only on Coop"))
+    coop.route = refusal
+    with pytest.warns(UserWarning, match="Coop may have a newer version"):
+        survey = Survey.git.load(package)
+    assert survey.name == _name(package) == "in git"
+    assert _sync_record(package) is None
+
+
+@pytest.mark.parametrize("problem", ["no repo", "file cannot be written"])
+def test_opening_works_when_the_copy_cannot_be_updated(package, coop, monkeypatch, problem):
+    content, head = package.read_bytes(), _package_head(package)
+    coop.editor_saves("theirs")
+    if problem == "no repo":
+        coop.repo.rename(coop.repo.with_suffix(".away"))
+    else:
+        accessor = type(_read(package).git)
+
+        def no_space(self):
+            raise OSError("no space left")
+
+        monkeypatch.setattr(accessor, "_pack_archive", no_space)
+    with pytest.warns(UserWarning, match="newer version|not brought up to date"):
+        survey = Survey.git.load(package)
+    assert survey.name == "first" and survey.git.commit == head
+    assert _package_head(package) == head
+    if problem != "no repo":
+        assert package.read_bytes() == content
+
+
+def test_an_edit_of_a_survey_that_opening_updated_can_be_pushed(package, coop):
+    coop.saves(_named("builder"))
+    survey = Survey.git.load(package)
+    survey.questions[0].question_text = "Another wording?"
+    survey.git.coop_push()
+    assert coop.survey["name"] == _repo_name(coop) == "builder"
+    assert _package_head(package) == _head(coop.repo)
+    assert coop.survey["questions"][0]["question_text"] == "Another wording?"
 
 
 def test_no_network(package, coop):

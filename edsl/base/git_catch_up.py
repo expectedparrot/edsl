@@ -3,7 +3,7 @@
 Coop is asked to bring the repo up to date (the catch-up route), then the copy
 fast-forwards from it. Coop's version is never committed here, so a copy with no
 work of its own can always pull. A push goes to git first, then to Coop. Opening
-only tells that there may be a newer version.
+a copy does what a pull does when Coop has moved, and never fails because of it.
 
 This is for a *covered* copy: a Survey package on ``main`` whose ``origin`` is
 named after the uuid in its ``coop_info.json``. For any other package ``pull``
@@ -105,6 +105,22 @@ def _warn(message: str) -> str:
     return message
 
 
+def _ask_git(path, *args: str) -> Optional[str]:
+    """The answer of a local git question; None when it is no."""
+    answer = subprocess.run(
+        ["git", "-C", str(path), *args], text=True, capture_output=True
+    )
+    return answer.stdout.strip() if answer.returncode == 0 else None
+
+
+def _contains(path, commit: str, ref: str) -> bool:
+    return _ask_git(path, "merge-base", "--is-ancestor", commit, ref) is not None
+
+
+def _has_own_work(path) -> bool:
+    return not _contains(path, "HEAD", TRACKING_REF) or bool(gitpkg.status_lines(path))
+
+
 class _SharedRepo:
     """One pull or push of a covered copy, with one Coop server.
 
@@ -202,23 +218,18 @@ class _SharedRepo:
 
     def _ask_git(self, *args: str) -> Optional[str]:
         """The answer of a local git question; None when it is no."""
-        answer = subprocess.run(
-            ["git", "-C", str(self.path), *args], text=True, capture_output=True
-        )
-        return answer.stdout.strip() if answer.returncode == 0 else None
+        return _ask_git(self.path, *args)
 
     def contains(self, commit: str, ref: str) -> bool:
         """Whether ``ref`` contains ``commit``; False when either is missing."""
-        return self._ask_git("merge-base", "--is-ancestor", commit, ref) is not None
+        return _contains(self.path, commit, ref)
 
     def tracked(self) -> Optional[str]:
         """The repo's newest commit as of the last fetch or push."""
         return self._ask_git("rev-parse", "--verify", "--quiet", TRACKING_REF)
 
     def has_own_work(self) -> bool:
-        return not self.contains("HEAD", TRACKING_REF) or bool(
-            gitpkg.status_lines(self.path)
-        )
+        return _has_own_work(self.path)
 
     def stop_if_repo_is_ahead(self, commit: str) -> None:
         """Never fast-forward in a push: after a half-finished push that could
@@ -357,8 +368,9 @@ class _SharedRepo:
             return False
 
 
-def warn_if_newer(git) -> None:
-    """Opening a covered copy: one request to Coop, and the file stays as it is."""
+def update_on_open(git) -> None:
+    """Opening a covered copy: one request to Coop, and a pull if Coop moved. The
+    copy opens whatever happens, and one with work of its own stays as it is."""
     from edsl.coop import Coop
 
     try:
@@ -367,11 +379,18 @@ def warn_if_newer(git) -> None:
     except Exception as exc:
         _warn(f"Coop could not be asked for a newer version of {git.path}: {exc}")
         return
-    if coop_time not in (None, git._last_synced_time(git._read_coop_info())):
-        _warn(
-            f"Coop may have a newer version than {git.path}. To get it, run "
-            f"`ep pull {shlex.quote(str(git.path))}`."
-        )
+    if coop_time in (None, git._last_synced_time(git._read_coop_info())):
+        return
+    problem = ""
+    try:
+        if not _has_own_work(git.worktree_path) and pull(git) is not None:
+            return
+    except Exception as exc:
+        problem = f" It was not brought up to date: {exc}"
+    _warn(
+        f"Coop may have a newer version than {git.path}. To get it, run "
+        f"`ep pull {shlex.quote(str(git.path))}`.{problem}"
+    )
 
 
 def pull(git, expected_parrot_url: Optional[str] = None) -> Optional[dict]:

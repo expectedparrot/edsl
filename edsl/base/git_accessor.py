@@ -171,8 +171,8 @@ class GitBackedClassAccessor:
     def load(self, path, ref: str = "HEAD", sync_coop: bool = True):
         """Load a package at ``ref``. At HEAD with ``sync_coop``, a newer Coop
         version is fetched and committed; git pull and clone must load without
-        that commit, or the local history would no longer fast-forward. For a
-        survey with a shared git repo it only warns (see ``git_catch_up``)."""
+        that commit, or the local history would no longer fast-forward. A survey
+        with a shared git repo is pulled from it instead (see ``git_catch_up``)."""
         path = self._spec.normalize_path(path, for_load=True)
         gitpkg.ensure_git_available()
         worktree = self._open_worktree(path)
@@ -190,7 +190,7 @@ class GitBackedClassAccessor:
             obj.git._after_load(obj)
         obj.git._remember()
         if sync_coop and ref == "HEAD" and git_catch_up.covered_uuid(obj.git):
-            git_catch_up.warn_if_newer(obj.git)
+            git_catch_up.update_on_open(obj.git)
         elif sync_coop and ref == "HEAD":
             obj.git._coop_pull_if_remote_updated(
                 message=f"Coop sync {self._spec.object_type}"
