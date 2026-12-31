@@ -503,6 +503,7 @@ def humanize(ctx):
       ep humanize list
       ep humanize status <humanize_uuid>
       ep humanize paper create <humanize_uuid> -o handout.pdf
+      ep humanize conversation create <humanize_uuid>
       ep humanize responses <humanize_uuid> --output results.ep
       ep surveys check-paths survey.ep --schema web.json --routes routes.json --page-csv screens.csv
       ep humanize preview --survey survey.ep
@@ -511,8 +512,8 @@ def humanize(ctx):
         _output({
             "commands": [
                 "list", "create", "status", "pause", "resume", "responses", "qr",
-                "preview", "check-contacts", "paper",
-                "respondents", "links", "events", "interactions", "assistant",
+                "preview", "check-contacts", "paper", "conversation",
+                "respondents", "links", "expire-links", "reopen-links", "events", "interactions", "assistant",
                 "background", "schedules", "deliveries", "callbacks",
                 "agent-list", "persona-list", "agent-access", "schema", "css", "custom-js-access",
                 "email-access",

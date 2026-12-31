@@ -249,6 +249,8 @@ def test_skills_search_indexes_worked_example_references():
         ("structural causal models", "edsl-simulations"),
         ("SimPy", "edsl-simulations"),
         ("discrete events", "edsl-simulations"),
+        ("take a survey", "edsl-surveys"),
+        ("resume interviews", "edsl-surveys"),
         ("survey quotas", "edsl-shared-state"),
         ("live poll results", "edsl-shared-state"),
         ("compile simulation plans", "edsl-shared-state-rust"),
@@ -386,8 +388,8 @@ def test_directory_catalog_entries_are_unique_and_searchable():
 def test_package_search_recognizes_word_forms_across_research_methods():
     runner = CliRunner()
     for query, expected in (
-        ("forecast", {"Flyvbjerg", "Vorhersage"}),
-        ("forecasts", {"Flyvbjerg", "Vorhersage"}),
+        ("forecast", {"Predict"}),
+        ("forecasts", {"Predict"}),
         ("rank ballots", {"Voting"}),
         ("coded interviews", {"Bewley"}),
         ("review manuscripts", {"Katz"}),
@@ -402,7 +404,7 @@ def test_package_search_recognizes_word_forms_across_research_methods():
 def test_package_search_recovers_supported_partial_matches():
     runner = CliRunner()
     for query, expected in (
-        ("forecasting scoring probabilities", ["Vorhersage"]),
+        ("forecasting scoring probabilities", ["Predict"]),
         ("staff hiring application database", ["Spence"]),
         ("sensitivity analysis", []),  # "price sensitivity" and "conjoint analysis" are separate methods.
     ):

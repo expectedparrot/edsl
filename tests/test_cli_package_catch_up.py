@@ -1603,3 +1603,27 @@ def test_the_json_of_a_good_pull_has_no_warning(package, coop):
     coop.saves(_named("builder"))
     code, out = _ep("pull", package)
     assert code == 0 and out["warnings"] == []
+
+
+def test_a_newer_push_stays_on_top_when_coop_knows_its_own_commit(package, coop, tmp_path):
+    """``in_sync`` names the commit with Coop's survey, which may not be the
+    newest: here a push reached git but not Coop."""
+    other = _clone(coop, tmp_path / "other.ep")
+    known = {"status": "in_sync", "head_sha": _head(coop.repo)}
+    _commit_edit(package, "mine")
+    coop.fail_patches = 1
+    assert _ep("push", package)[0] != 0
+    coop.time += 1  # the same survey was saved again on Coop
+    coop.catch_up = lambda: known
+
+    code, out = _ep("pull", other)
+    assert code == 0 and out["warnings"] == []
+    assert _name(other) == _repo_name(coop) == "mine"
+
+    coop.catch_up = lambda real=CoopState.catch_up: (
+        real(coop) if coop.survey["name"] == "mine" else known
+    )
+    code, out = _ep("push", package)
+    assert code == 0, out
+    assert coop.survey["name"] == _repo_name(coop) == "mine"
+    assert _package_head(package) == _head(coop.repo)

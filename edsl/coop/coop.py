@@ -3953,19 +3953,47 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         *,
         page: int = 1,
         page_size: int = 50,
+        status: Optional[Union[str, List[str]]] = None,
+        updated_since: Optional[Union[str, datetime]] = None,
+        link_expired: Optional[bool] = None,
     ) -> dict:
         """
         Get the paginated respondent list for a human survey.
 
+        Parameters:
+            status: Keep respondents with these response statuses
+                (``not_started``, ``in_progress``, ``completed``), as a list or a
+                comma-separated string.
+            updated_since: Keep respondents with response activity at or after this
+                time, an aware datetime or ISO 8601 string (naive times are UTC).
+                Pass the time of your previous read to get only what changed.
+                Expiring or reopening a link is not response activity.
+            link_expired: Keep respondents whose personal link is expired (True) or
+                isn't (False).
+
         Returns:
             dict: ``{"respondents": [{"agent_index", "respondent_uuid", "url",
-            "response_status"}, ...], "total", "page", "page_size",
-            "total_pages"}``
+            "response_status", "started_at", "completed_at",
+            "last_activity_at", "link_expired_at"}, ...], "total", "page",
+            "page_size", "total_pages"}``. ``link_expired_at`` is when the link was
+            expired. The other timestamps come from the respondent's responses
+            (previews excluded). Each is None until it applies.
         """
+        params: dict = {"page": page, "page_size": page_size}
+        if status:
+            params["status"] = status if isinstance(status, str) else ",".join(status)
+        if updated_since is not None:
+            params["updated_since"] = (
+                updated_since.isoformat()
+                if isinstance(updated_since, datetime)
+                else updated_since
+            )
+        if link_expired is not None:
+            params["link_expired"] = "true" if link_expired else "false"
         response = self._send_server_request(
             uri=f"api/v0/human-surveys/{human_survey_uuid}/respondents",
             method="GET",
-            params={"page": page, "page_size": page_size},
+            params=params,
         )
         self._resolve_server_response(response)
         data = response.json()
@@ -3977,10 +4005,76 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
             "total_pages": data.get("total_pages"),
         }
 
+    def _change_human_survey_respondent_links(
+        self,
+        action: str,
+        human_survey_uuid: Union[str, UUID],
+        respondent_uuids: Optional[Sequence[Union[str, UUID]]],
+        agent_indexes: Optional[Sequence[int]],
+    ) -> dict:
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/respondents/{action}",
+            method="POST",
+            payload={
+                "respondent_uuids": [str(u) for u in respondent_uuids or []],
+                "agent_indexes": [int(i) for i in agent_indexes or []],
+            },
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def expire_human_survey_respondent_links(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        respondent_uuids: Optional[Sequence[Union[str, UUID]]] = None,
+        agent_indexes: Optional[Sequence[int]] = None,
+    ) -> dict:
+        """
+        Expire respondents' personal links, named by respondent uuid or agent index.
+
+        A visit to an expired link shows the survey as closed. A respondent already
+        partway through can still finish. Completed respondents are left unchanged.
+        Nothing changes unless every named respondent belongs to the survey.
+
+        Expiring a link doesn't change its respondent's ``response_status``.
+        Survey emails skip a respondent whose link expired before they started.
+
+        Returns:
+            dict: ``{"changed": [...], "unchanged": [...]}``, each a list of
+            ``{"agent_index", "respondent_uuid", "response_status",
+            "link_expired_at"}``.
+        """
+        return self._change_human_survey_respondent_links(
+            "expire", human_survey_uuid, respondent_uuids, agent_indexes
+        )
+
+    def reopen_human_survey_respondent_links(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        respondent_uuids: Optional[Sequence[Union[str, UUID]]] = None,
+        agent_indexes: Optional[Sequence[int]] = None,
+    ) -> dict:
+        """
+        Reopen expired personal links. Respondents whose links aren't expired are
+        left unchanged.
+
+        Returns:
+            dict: ``{"changed": [...], "unchanged": [...]}`` as for
+            :meth:`expire_human_survey_respondent_links`.
+        """
+        return self._change_human_survey_respondent_links(
+            "reopen", human_survey_uuid, respondent_uuids, agent_indexes
+        )
+
     def _get_all_human_survey_respondents(
         self,
         human_survey_uuid: Union[str, UUID],
         page_size: int = 100,
+        status: Optional[Union[str, List[str]]] = None,
+        updated_since: Optional[Union[str, datetime]] = None,
+        link_expired: Optional[bool] = None,
     ) -> List[dict]:
         """Fetch every respondent record for a human survey, following pagination."""
         respondents: List[dict] = []
@@ -3990,6 +4084,9 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
                 human_survey_uuid=human_survey_uuid,
                 page=page,
                 page_size=page_size,
+                status=status,
+                updated_since=updated_since,
+                link_expired=link_expired,
             )
             batch = content.get("respondents") or []
             respondents.extend(batch)
@@ -6579,6 +6676,86 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
             uri=f"api/v0/human-surveys/{human_survey_uuid}/paper-forms/{form_uuid}",
             method="PATCH",
             payload={"name": name},
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def create_conversation_link(
+        self,
+        human_survey_uuid: str,
+        *,
+        name: Optional[str] = None,
+        live_calls: bool = False,
+        limit: int = 1000,
+        interviewer_model: Optional[str] = None,
+        extractor_model: Optional[str] = None,
+    ) -> dict:
+        """Create a link where an AI interviewer asks the survey's questions.
+
+        Share the returned "url". Anyone with it can start a conversation, and
+        conversations use the survey owner's credits, up to limit credits in
+        total for the link.
+
+        name tells links apart on Collect and in the results. It can have up to
+        100 characters and must be unique within the survey. By default it's
+        based on today's date.
+        Respondents can always type or dictate their replies. Set live_calls to
+        also offer a hands-free call of up to five minutes.
+        interviewer_model asks the questions in writing, and extractor_model
+        turns replies into answers. Both take an Anthropic model name, such as
+        "claude-sonnet-4-6".
+        """
+        payload = {"live_calls": live_calls, "limit": limit}
+        if name is not None:
+            payload["name"] = name
+        for role, model in (
+            ("interviewer", interviewer_model),
+            ("extractor", extractor_model),
+        ):
+            if model is not None:
+                payload[role] = {"service": "anthropic", "name": model}
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/conversation-links",
+            method="POST",
+            payload=payload,
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def list_conversation_links(self, human_survey_uuid: str) -> "list[dict]":
+        """Return the survey's conversation links and their spending, oldest first."""
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/conversation-links",
+            method="GET",
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def update_conversation_link(
+        self,
+        human_survey_uuid: str,
+        link_uuid: str,
+        *,
+        name: Optional[str] = None,
+        active: Optional[bool] = None,
+        live_calls: Optional[bool] = None,
+        limit: Optional[int] = None,
+    ) -> dict:
+        """Change a conversation link. Anything left out stays the same.
+
+        Set active=False to pause the link and active=True to resume it. If the
+        survey changed since the link was created, it can't be resumed: create a
+        new one. limit can't go below what the link has already spent, plus what's
+        held for conversations in progress.
+        """
+        options = dict(name=name, active=active, live_calls=live_calls, limit=limit)
+        payload = {k: v for k, v in options.items() if v is not None}
+        if not payload:
+            raise ValueError("Specify a name, active, live_calls or limit to change.")
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/conversation-links/{link_uuid}",
+            method="PATCH",
+            payload=payload,
         )
         self._resolve_server_response(response)
         return response.json()

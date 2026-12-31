@@ -63,6 +63,8 @@ run `ep skills show NAME --reference SKILL.md`.
 | Task | Skill | Targeted help when needed |
 | --- | --- | --- |
 | Create or edit a survey | `edsl-surveys` | `ep surveys create --help` |
+| Answer a local survey or resume assigned interviews | `edsl-surveys` | `ep surveys take --help`, `ep jobs take --help` |
+| Pretest a questionnaire or assess reliability | `edsl-survey-pretesting` | `ep surveys pretest --help`, `ep results scale --help` |
 | Ask a model or run a saved job | `edsl-run` | `ep run --help` |
 | Import a respondent CSV | `edsl-agent-lists` | `ep agents create --help` |
 | Create a human survey link | `edsl-human-survey` | `ep humanize create --help` |
@@ -102,7 +104,7 @@ Top-level commands available in the CLI:
 | `humanize` | Create and manage human surveys. |
 | `info` | Show version, config, and diagnostics. |
 | `inspect` | Inspect local packages/files or remote objects. |
-| `jobs` | Manage remote jobs. |
+| `jobs` | Build, inspect or take local jobs and manage remote jobs. |
 | `metadata` | Read object metadata. |
 | `models` | List models or create `ModelList` files. |
 | `objects` | Namespace for remote object commands. |
@@ -120,7 +122,7 @@ Top-level commands available in the CLI:
 | `settings` | Show remote EDSL settings and rate-limit diagnostics. |
 | `share` | Share an object with a user. |
 | `shared` | List users an object is shared with. |
-| `surveys` | Create and edit `Survey` objects. |
+| `surveys` | Create, edit and take `Survey` objects. |
 | `unpack` | Unpack a `.ep` package for inspection. |
 | `unshare` | Remove user access to an object. |
 | `unzip` | Alias for `ep unpack`. |
@@ -344,6 +346,21 @@ Use `ep surveys show survey.ep --markdown` to present the questionnaire in a ter
 For an independent judge or other per-question model, use `ep surveys set-question-model survey.ep NAME --service openai --model gpt-4o-mini --system-prompt "Apply the rubric."` and keep the original answer type. Pipe or configure memory for any prior answer the judge needs. Inspect the saved override and rendered prompts with `ep surveys preview-prompt survey.ep NAME --answers '{"q0":"sample answer"}'`. For grouped page directions, check `data.item_order` in `ep surveys show survey.ep`.
 
 Use `ep surveys review survey.ep` only when a local review UI is appropriate for the task.
+
+## Taking A Survey From Study Materials
+
+When you are the respondent, start a private draft and check the study materials as each question arises. The CLI records the answers you supply locally. Use `--respondent human` only for answers supplied by a person.
+
+```bash
+ep surveys take survey.ep --draft work.json --respondent coding-agent
+ep surveys take survey.ep --draft work.json --answers reply.json
+ep surveys take survey.ep --draft work.json -o response.ep
+ep results select response.ep --column 'answer.*'
+```
+
+Read `data.next` for the prompt, instructions and raw answer schema. Repeat the second command with a fresh JSON object keyed by question name until `data.next` is null, then export. If a value fails validation, check `error.details[0].expected` and resubmit the corrected update. Resume with the first command.
+
+Use `ep jobs take jobs.ep` with the same draft options for a saved schedule. Completing one interview advances to the next, so check `data.interview_index` before answering again. Use `--interview-index` on every call to select just one interview. See the [CLI guide](docs/en/latest/cli.mdx#take-a-survey-locally) for a worked example.
 
 ## Creating Model Lists
 

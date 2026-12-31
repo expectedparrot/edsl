@@ -307,6 +307,7 @@ This creates a `human_survey.answer_matched` callback. It fires once per respons
 - a background question produces it (`background_question_completion`);
 - an [offline interview](/en/latest/offline_surveys) containing it syncs (`offline_sync`). The alert is sent then, not when the respondent answered.
 - a scan or photo of a printed sheet containing it is accepted, or approved after review (`paper_scan`). If the survey continues online after the sheet, the alert is sent once the person continues online, or once both parts are in.
+- a conversational survey containing it is completed (`conversation_completion`). Unlike the others, the alert waits for the respondent to finish the conversation, and isn't sent if they leave early.
 
 Later changes don't repeat or retract the alert. Alerts can take up to about a minute to arrive. Webhook events include the `matched_on` value shown in parentheses.
 
@@ -363,7 +364,7 @@ An answer match sends a body like this:
 }
 ```
 
-The `text` field contains the callback name, and `event_type` is the callback type. For a list membership condition, `matched_value` is the matching member. `matched_on` says how the matching answer was recorded (see [Email the owner when an answer matches](#email-the-owner-when-an-answer-matches)). None of its values means the answer is final: to act on final answers, add the condition to a `human_survey.response_submitted` callback instead. Return a 2xx response to acknowledge receipt. The worker retries connection failures, HTTP 408, 429, and 5xx responses up to three times. Deduplicate using `event_id`, also sent in the `Idempotency-Key` header. Each destination retries independently. Redirects count as failed deliveries.
+The `text` field contains the callback name, and `event_type` is the callback type. For a list membership condition, `matched_value` is the matching member. `matched_on` says how the matching answer was recorded (see [Email the owner when an answer matches](#email-the-owner-when-an-answer-matches)). Except for `conversation_completion`, its values don't mean the answer is final. To act on final answers, add the condition to a `human_survey.response_submitted` callback instead. Return a 2xx response to acknowledge receipt. The worker retries connection failures, HTTP 408, 429, and 5xx responses up to three times. Deduplicate using `event_id`, also sent in the `Idempotency-Key` header. Each destination retries independently. Redirects count as failed deliveries.
 
 #### Verify webhook signatures (optional)
 
