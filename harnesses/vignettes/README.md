@@ -53,6 +53,22 @@ python3 harnesses/vignettes/run.py prepare harnesses/vignettes/runs/catalog-prev
 - Harbor's `captured` reward only confirms file collection. **Read `report.md` and `scores.csv` in the output folder for performance.** The grade command rebuilds the original evidence format under `records/`. The original evaluator reopens artifacts, probes behavior, and gives the transcript, observations, and files to its independent Pi judge. The judge awards full or zero credit per criterion. The catalog defines no universal pass threshold.
 - Some checks use Docker to replay submitted programs against controls. Keep the original image and checkout available for grading. Run only trusted catalog code. Keep `runs/` private because it contains prompts, model logs, submitted files, and private grading material.
 
+## Private Harbor Hub uploads
+
+Automatic uploads are local to an opted-in checkout. Put the destination organization name on one line in `harnesses/vignettes/runs/.private-hub`. Keep `HARBOR_API_KEY` in the environment or the checkout's ignored `.env`. After a successful `run.py grade` under that runs directory, the runner publishes the graded job privately and checks ownership, access lists, trial count and mean rubric reward. Use `grade --no-upload` to keep a batch local. Preparing or capturing trials alone never publishes them.
+
+The upload contains visible conversation and tool events, submitted workspace files, grade evidence and Harbor metadata. It excludes native provider sessions, hidden reasoning, setup logs and private catalog files. A credential scan includes nested ZIP packages. Only publish benchmark inputs and submissions suitable for that organization. Keep the per-batch `private-hub.json` receipt private. Changed grades need a fresh batch because Hub archives can be immutable.
+
+Run these commands from `harnesses/vignettes` with the Harbor environment. The first checks the staged files offline. The second publishes or verifies an existing upload. The third downloads and checks every file against the receipt, including older archives where the stored directory differs from the Hub job name.
+
+```sh
+../../../evals/.venv/bin/python private_hub.py --org "$ORG" --dry-run runs/example
+../../../evals/.venv/bin/python private_hub.py --org "$ORG" runs/example
+../../../evals/.venv/bin/python private_hub.py --download runs/restored runs/example
+```
+
+Use `--verify-download` in place of `--download runs/restored` to check the archive in temporary storage.
+
 ## Inspect scores and trajectories
 
 After grading, build the scorecard from one or more non-overlapping batches. Run from the EDSL root. The example combines the 12 authoring cases, two integration cases and remaining 184 cases.
