@@ -581,3 +581,71 @@ def test_take_saved_pydantic_nested_answer(tmp_path):
     invoke(*args, "-o", output)
     rows = invoke("results", "select", output, "--column", "answer.study")
     assert rows["data"]["data"] == [{"answer.study": study}]
+
+
+def test_import_old_pydantic_draft_is_explicit_and_revalidates(tmp_path):
+    from typing import Literal
+    from pydantic import BaseModel
+
+    class Person(BaseModel):
+        role: Literal["Lead", "Contributor"]
+
+    form = Survey(
+        [
+            Question(
+                "pydantic",
+                question_name="person",
+                question_text="Who?",
+                pydantic_model=Person,
+            ),
+            Question("free_text", question_name="why", question_text="Why?"),
+        ]
+    )
+    path = tmp_path / "survey.ep"
+    form.git.save(path, sync_coop=False)
+    old, new = tmp_path / "old.json", tmp_path / "new.json"
+    args = ("surveys", "take", path, "--draft")
+    state = {
+        "format": "edsl.survey-response.v1",
+        "survey_digest": "previous-reader",
+        "respondent": "human",
+        "answers": {"person": {"role": "Other"}},
+    }
+    old.write_text(json.dumps(state))
+    invoke(*args, old, code=5)
+    invoke(*args, new, "--import-draft", old, code=5)
+    assert not new.exists()
+    state["answers"]["person"]["role"] = "Lead"
+    old.write_text(json.dumps(state))
+    before = old.read_bytes()
+    invoke(*args, old, "--import-draft", old, code=2)
+    result = invoke(*args, new, "--import-draft", old)["data"]
+    assert result["next"]["name"] == "why"
+    assert result["respondent"] == "human"
+    assert old.read_bytes() == before
+    assert invoke(*args, new)["data"]["answered"] == ["person"]
+
+
+def test_import_rechecks_completed_rows_in_order(design, tmp_path):
+    args = (
+        "surveys",
+        "take",
+        "survey.ep",
+        "--agents",
+        "people.ep",
+        "--scenarios",
+        "places.ep",
+        "--draft",
+    )
+    invoke(*args, "old.json", "--answers", "-", stdin='{"travel":"Tram"}')
+    old = tmp_path / "old.json"
+    state = json.loads(old.read_text())
+    state["interviews"][0]["travel"] = "invalid"
+    old.write_text(json.dumps(state))
+    invoke(*args, "new.json", "--import-draft", old, code=5)
+    assert not (tmp_path / "new.json").exists()
+    state["interviews"][0]["travel"] = "Tram"
+    old.write_text(json.dumps(state))
+    imported = invoke(*args, "new.json", "--import-draft", old)["data"]
+    assert imported["interview_index"] == 1
+    assert "Lyon" in imported["next"]["question_text"]

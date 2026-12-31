@@ -764,6 +764,17 @@ q = QuestionPydantic(
 )
 ```
 
+Earlier readers could drop nested constraints or reorder required fields.
+If an upgrade changes the survey digest, verify that the original survey,
+respondent and assignment order still match before importing a draft.
+Normal resume requires an exact digest match. An explicit import accepts
+a changed digest and revalidates every answer against the current survey.
+It leaves the original intact and writes a new draft only on success.
+
+```bash
+ep surveys take study.ep --import-draft old.json --draft checked.json
+```
+
 ### QuestionMarkdown
 
 Responses with markdown formatting.
