@@ -191,8 +191,14 @@ class _SharedRepo:
                 f"The git push failed, so Coop was not changed either. Your version is "
                 f"saved in {self.git.path}; push again.\n{exc}"
             ) from exc
-        gitpkg.git(self.path, "update-ref", TRACKING_REF, commit)
-        self.git._pack_archive()
+        try:
+            gitpkg.git(self.path, "update-ref", TRACKING_REF, commit)
+            self.git._pack_archive()
+        except Exception as exc:
+            raise CatchUpError(
+                "The survey's git repo has your version, but Coop does not yet: "
+                f"{self.git.path} could not be written. Push again to finish.\n{exc}"
+            ) from exc
 
     def _ask_git(self, *args: str) -> Optional[str]:
         """The answer of a local git question; None when it is no."""
@@ -286,7 +292,9 @@ class _SharedRepo:
 
     def work_on_both_sides(self) -> str:
         file = shlex.quote(str(self.git.path))
-        backup = shlex.quote(str(self.git.path.with_suffix(".backup.ep")))
+        names = (f".backup{n}.ep" for n in ("", *range(2, 10000)))
+        unused = (self.git.path.with_suffix(name) for name in names)
+        backup = shlex.quote(str(next(path for path in unused if not path.exists())))
         base = self._ask_git("merge-base", "HEAD", TRACKING_REF)
         since = f" --from-ref {base[:12]}" if base else ""
         return (
@@ -295,7 +303,8 @@ class _SharedRepo:
             "To combine them:\n"
             f"1. Move your copy aside: `mv -n {file} {backup}`.\n"
             f"2. Get a fresh one: `ep clone {shlex.quote(self.address)} --path {file}`.\n"
-            f"3. Make your change again in it. `ep surveys diff {backup}{since}` shows it.\n"
+            f"3. Make your change again in it. `ep surveys diff {backup}{since}` shows "
+            "it, except review comments.\n"
             f"4. Run `ep push {file}`."
         )
 
@@ -376,8 +385,15 @@ def pull(git, expected_parrot_url: Optional[str] = None) -> Optional[dict]:
         except OtherAddress:
             return None
         except Exception as exc:
+            repo, problem = None, exc
+        if git._edited():
+            raise CatchUpError(
+                f"This survey has changes that are not saved in {git.path}, so nothing "
+                "was pulled. Save it, or load the file again, then pull."
+            )
+        if repo is None:
             warning = _warn(
-                f"Coop could not be asked for a newer version of {git.path}: {exc}"
+                f"Coop could not be asked for a newer version of {git.path}: {problem}"
             )
             return {
                 "status": "unchanged",
@@ -385,11 +401,6 @@ def pull(git, expected_parrot_url: Optional[str] = None) -> Optional[dict]:
                 "message": "not checked",
                 "warning": warning,
             }
-        if git._edited():
-            raise CatchUpError(
-                f"This survey has changes that are not saved in {git.path}, so nothing "
-                "was pulled. Save it, or load the file again, then pull."
-            )
         if not repo.moved or repo.has_own_work():
             repo.fetch()
             if not repo.moved or repo.has_own_work():
@@ -427,18 +438,19 @@ def push(
     """Push a covered copy that was just saved: to git, then to Coop. None, with
     nothing sent, for any other.
 
-    Nothing is sent until it is sure that git has Coop's version. The survey and
-    its commit are fixed here, whatever happens to the object meanwhile.
+    Nothing is sent until it is sure that git has Coop's version. The survey, its
+    commit and its file are fixed here, whatever happens to the object meanwhile.
     """
     if covered_uuid(git) is None:
         return None
     commit, survey = saved["commit"], copy.deepcopy(git._instance)
+    live, git = git, copy.copy(git)
     details = {key: value for key, value in details.items() if value is not None}
     with _coop_requests(PUSH_LIMIT):
         try:
             repo = _SharedRepo(git, expected_parrot_url)
         except OtherAddress:
-            git._coop_pull_if_remote_updated(expected_parrot_url=expected_parrot_url)
+            live._coop_pull_if_remote_updated(expected_parrot_url=expected_parrot_url)
             return None
         except Exception as exc:
             raise CatchUpError(
@@ -460,17 +472,21 @@ def push(
         repo.stop_if_repo_is_ahead(commit)
         if repo.moved and not git._record_coop_sync_time(repo.time):
             raise CatchUpError(
-                f"{git.path} could not be written, so nothing was sent. Push again."
+                f"{git.path} could not be written, so nothing was sent to Coop. Push again."
             )
-    # Read before the push: the object may be saved to another file meanwhile.
     coop_info = {**git._read_coop_info(), **repo.metadata}
     with _coop_requests(PUSH_LIMIT):
         repo.push(commit)
+    for changed in ("alias_url", "last_updated_ts"):
+        coop_info.pop(changed, None)
     left = ["the survey itself", *(f"--{name}" for name in details)]
+    done = repo.report("ok", f"pushed {BRANCH} to {gitpkg.REMOTE_NAME}", commit)
     result = {
         **saved,
+        "status": done["status"],
+        "message": done["message"],
         "coop_info": coop_info,
-        "git": repo.report("ok", f"pushed {BRANCH} to {gitpkg.REMOTE_NAME}", commit),
+        "git": done,
     }
     with _coop_requests():
         try:
@@ -482,8 +498,6 @@ def push(
                 repo.coop.patch(url_or_uuid=repo.uuid, **details)
         except Exception as exc:
             raise CoopStepError(result, left, exc) from exc
-    for changed in ("alias_url", "last_updated_ts"):
-        result["coop_info"].pop(changed, None)
     result["coop_info"].update(details)
     # The push is done. Coop's new time may belong to somebody else's save, so it
     # is recorded only if git's newest commit is this one and has Coop's version.

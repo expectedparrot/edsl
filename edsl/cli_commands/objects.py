@@ -221,39 +221,55 @@ def register(app: click.Group) -> None:
         """Clone ``remote_url`` into a package and output it; False, writing
         nothing, when the repo has no commits."""
         import shutil
+        import tempfile
+        import warnings
 
         from edsl.base import git_package as gitpkg
 
         object_uuid = gitpkg.uuid_from_remote_url(remote_url)
         save_path = output_path or _safe_clone_name(alias or f"obj-{object_uuid}")
         destination = gitpkg.clone_destination(save_path, package_suffix=".ep")
+        exists = dict(
+            code="USAGE_ERROR",
+            message=f"Destination already exists: {destination}",
+            suggestion="Pass --path to clone somewhere else.",
+            exit_code=EXIT_USAGE,
+        )
         if destination.exists():
-            error(
-                "USAGE_ERROR",
-                f"Destination already exists: {destination}",
-                suggestion="Pass --path to clone somewhere else.",
-                exit_code=EXIT_USAGE,
-            )
-        worktree_path = gitpkg.clone_package(remote_url, destination, package_suffix=".ep")
-        if worktree_path is None:
-            return False
-        try:
-            commit = gitpkg.head_commit(worktree_path)
-            branch = gitpkg.current_branch(worktree_path)
-            origin = gitpkg.remote_url(worktree_path, gitpkg.REMOTE_NAME)
-            obj = load_git_object(destination, sync_coop=False)
-        except BaseException:
-            destination.unlink(missing_ok=True)
-            raise
-        finally:
-            shutil.rmtree(worktree_path, ignore_errors=True)
-        # A clone lacks the record of Coop's time: without this, opening it would
-        # warn of a newer version. The clone is good if this fails.
-        try:
-            warning = (git_catch_up.pull(obj.git) or {}).get("warning")
+            error(**exists)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        # Made in a folder of its own and put in place once, at the end: bringing
+        # it up to date takes a while, and must not replace a file that is new there.
+        with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".") as scratch:
+            made = Path(scratch) / destination.name
+            worktree_path = gitpkg.clone_package(remote_url, made, package_suffix=".ep")
+            if worktree_path is None:
+                return False
+            try:
+                branch = gitpkg.current_branch(worktree_path)
+                origin = gitpkg.remote_url(worktree_path, gitpkg.REMOTE_NAME)
+                obj = load_git_object(made, sync_coop=False)
+            finally:
+                shutil.rmtree(worktree_path, ignore_errors=True)
+            # A clone lacks the record of Coop's time: without this, opening it
+            # would warn of a newer version. The clone is good if this fails.
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")  # it is in the output
+                    warning = (git_catch_up.pull(obj.git) or {}).get("warning")
+            except Exception as exc:
+                warning = f"{made} was cloned, but not brought up to date: {exc}"
+            if warning:
+                warning = warning.replace(str(made), str(destination))
             commit = obj.git.commit
-        except Exception as exc:
-            warning = f"{destination} was cloned, but not brought up to date: {exc}"
+            try:
+                with destination.open("xb") as file:
+                    file.write(made.read_bytes())
+            except FileExistsError:
+                error(**exists)
+            except BaseException:
+                destination.unlink(missing_ok=True)
+                raise
         output(
             {
                 "object_type": type(obj).__name__,
@@ -486,7 +502,7 @@ objects that have no package format, such as prompts. Other regular files
                 error(
                     "COOP_PUSH_ERROR",
                     str(exc),
-                    suggestion="Run the same command again.",
+                    suggestion="Run the same command again. If Coop refused an option, change it.",
                     exit_code=EXIT_REMOTE,
                     details=[jsonable(exc.result)],
                 )

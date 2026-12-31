@@ -1627,3 +1627,96 @@ def test_a_newer_push_stays_on_top_when_coop_knows_its_own_commit(package, coop,
     assert code == 0, out
     assert coop.survey["name"] == _repo_name(coop) == "mine"
     assert _package_head(package) == _head(coop.repo)
+
+
+def test_a_clone_never_replaces_a_file_that_was_put_there_meanwhile(
+    package, coop, tmp_path, monkeypatch
+):
+    """Bringing the clone up to date takes a while: it is written once, at the end."""
+    path, pull = tmp_path / "copy.ep", git_catch_up.pull
+
+    def put_a_file_there(git, *args):
+        path.unlink(missing_ok=True)
+        path.write_bytes(b"somebody's work")
+        return pull(git, *args)
+
+    monkeypatch.setattr(git_catch_up, "pull", put_a_file_there)
+    code, out = _ep("clone", f"file://{coop.repo}", "--path", path)
+    assert path.read_bytes() == b"somebody's work"
+    assert code != 0 and "already exists" in out["error"]["message"]
+    assert [p.name for p in tmp_path.glob(".*")] == []
+
+
+def test_a_clone_that_cannot_be_brought_up_to_date_names_its_own_file(package, coop, tmp_path):
+    coop.route = 503
+    coop.saves(_named("builder"))
+    path = tmp_path / "a copy.ep"
+    code, out = _ep("clone", f"file://{coop.repo}", "--path", path)
+    assert code == 0 and str(path) in out["warnings"][0]
+    assert out["data"]["path"] == str(path)
+    assert out["data"]["commit"] == _package_head(path)
+
+
+def test_saving_elsewhere_early_in_a_push_does_not_break_it(package, coop, tmp_path, monkeypatch):
+    survey = _read(package)
+    survey.name = "mine"
+    make = git_catch_up._SharedRepo.__init__
+
+    def make_then_save_elsewhere(repo, *args):
+        make(repo, *args)
+        survey.git.save(tmp_path / "other.ep")
+
+    monkeypatch.setattr(git_catch_up._SharedRepo, "__init__", make_then_save_elsewhere)
+    survey.git.coop_push()
+    assert coop.survey["name"] == _repo_name(coop) == "mine"
+    assert _package_head(package) == _head(coop.repo)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        Survey.git.load(package)
+
+
+def test_coop_pull_without_network_stops_when_there_are_unsaved_edits(package, coop):
+    survey = _read(package)
+    survey.name = "not saved"
+    coop.down = True
+    with pytest.raises(git_catch_up.CatchUpError, match="not saved"):
+        survey.git.coop_pull()
+
+
+def test_the_way_to_combine_never_names_an_older_backup(package, coop):
+    old = package.with_name("survey.backup.ep")
+    old.write_bytes(b"an older backup")
+    _commit_edit(package, "mine")
+    coop.editor_saves("theirs")
+    message = _ep("pull", package)[1]["error"]["message"]
+    move, clone, diff, _ = re.findall(r"`([^`]+)`", message)
+    subprocess.run(move, shell=True, check=True)
+    assert old.read_bytes() == b"an older backup" and not package.exists()
+    assert _ep(*shlex.split(clone)[1:])[0] == 0
+    assert "mine" in json.dumps(_ep(*shlex.split(diff)[1:])[1])
+
+
+def test_the_receipt_of_a_push_of_a_saved_edit_says_it_was_pushed(package, coop):
+    _commit_edit(package, "mine")
+    code, out = _ep("push", package)
+    assert code == 0 and coop.survey["name"] == "mine"
+    assert out["data"]["message"] == "pushed main to origin"
+    assert out["data"]["result"]["status"] == "ok"
+
+
+def test_a_file_that_cannot_be_written_after_the_git_push_is_told_apart(
+    package, coop, monkeypatch
+):
+    _commit_edit(package, "mine")
+    survey = _read(package)
+    before = coop.survey
+
+    def no_space():
+        raise OSError("no space left")
+
+    monkeypatch.setattr(survey.git.__class__, "_pack_archive", lambda self: no_space())
+    monkeypatch.setattr(survey.git.__class__, "save", lambda self, *a, **k: {
+        "commit": self.commit, "status": "unchanged", "message": "no changes"})
+    with pytest.raises(git_catch_up.CatchUpError, match="git repo has your version") as stopped:
+        survey.git.coop_push()
+    assert "no space left" in str(stopped.value) and coop.survey == before
