@@ -2,7 +2,7 @@
 import { createInterface } from "node:readline";
 import { mkdtempSync } from "node:fs";
 import { relative, resolve } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, VERSION,
 } from "@earendil-works/pi-coding-agent";
@@ -11,8 +11,22 @@ const lines = createInterface({ input: process.stdin, terminal: false })[Symbol.
 const send = message => process.stdout.write(JSON.stringify(message) + "\n");
 const cwd = process.cwd();
 const agentDir = mkdtempSync("/tmp/pi-");
-const tools = ["read", "write", "edit", "bash"];
-const { provider, model: id, limit, traceFiles = [] } = JSON.parse((await lines.next()).value);
+const { provider, model: id, limit, traceFiles = [], builtinTools, customTools = [] } =
+  JSON.parse((await lines.next()).value);
+// Only the trusted runtime supplies commands. Model input stays on stdin.
+// Execute serially so two calls cannot race on the same workspace files.
+const definitions = customTools.map(({name, description, parameters, command}) => ({
+  name, label: name, description, parameters,
+  async execute(_id, args) {
+    const result = spawnSync(command[0], command.slice(1), {
+      input: JSON.stringify(args), encoding: "utf8", maxBuffer: 128 * 1024,
+      timeout: 90000, killSignal: "SIGKILL",
+    });
+    if (result.status !== 0) throw new Error(name + " failed in the sandbox");
+    return {content: [{type: "text", text: result.stdout}], details: {}};
+  },
+}));
+const tools = [...builtinTools, ...definitions.map(t => t.name)];
 const runtime = await ModelRuntime.create({ authPath: agentDir + "/auth.json", modelsPath: null });
 await runtime.setRuntimeApiKey(provider, "modal-injected");
 const model = runtime.getModel(provider, id);
@@ -25,6 +39,11 @@ let calls = 0;
 // environment variables, unrelated files and model reasoning stay out.
 const traced = new Set();
 function actionFor(event) {
+  if (customTools.some(t => t.name === event.toolName && t.trace)) {
+    traced.add(event.toolCallId);
+    const args = JSON.stringify(event.input);
+    return {arguments: args.slice(0, 8192), truncated: args.length > 8192};
+  }
   if (!["read", "write", "edit"].includes(event.toolName)) return;
   const input = event.input;
   const path = relative(cwd, resolve(cwd, input.path));
@@ -51,13 +70,13 @@ const resourceLoader = new DefaultResourceLoader({
   }],
   systemPrompt: "You are a coding agent participating in one EDSL interview. " +
     "Follow the respondent and question instructions. Files persist in /work. " +
-    "Use your tools to complete and verify requested changes. The ep CLI is installed. " +
+    "Use only the available tools to complete the requested work. " +
     "Never read or print credentials. Answer only with a JSON object keyed by the " +
     "question name, containing the raw answer. No markdown.",
 });
 await resourceLoader.reload();
 const { session } = await createAgentSession({
-  cwd, agentDir, model, modelRuntime: runtime, settingsManager, resourceLoader, tools,
+  cwd, agentDir, model, modelRuntime: runtime, settingsManager, resourceLoader, tools, customTools: definitions,
   sessionManager: SessionManager.inMemory(cwd), thinkingLevel: "off",
 });
 session.subscribe(event => {

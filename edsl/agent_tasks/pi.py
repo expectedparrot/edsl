@@ -1,7 +1,22 @@
 """Pi conversation over the sandbox's private JSON channel."""
 
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+
+
+@dataclass(frozen=True)
+class PiTool:
+    """A trusted sandbox command. Receives tool arguments as JSON on stdin."""
+
+    name: str
+    description: str
+    parameters: dict
+    command: tuple[str, ...]
+    trace: bool = False
+
+    def __post_init__(self):
+        if not self.command or not self.command[0].startswith("/"):
+            raise ValueError("Use an absolute executable path in the sandbox")
 
 
 @dataclass(frozen=True)
@@ -9,6 +24,18 @@ class Pi:
     """Connect to a persistent native Pi process on a runtime's JSON channel."""
 
     trace_files: tuple[str, ...] = ()
+    builtin_tools: tuple[str, ...] = ("read", "write", "edit", "bash")
+    custom_tools: tuple[PiTool, ...] = ()
+
+    def __post_init__(self):
+        names = [t.name for t in self.custom_tools]
+        builtins = {"read", "write", "edit", "bash"}
+        if (
+            set(self.builtin_tools) - builtins
+            or set(names) & builtins
+            or len(names) != len(set(names))
+        ):
+            raise ValueError("Invalid or conflicting Pi tool name")
 
     @asynccontextmanager
     async def connect(self, workspace, model, limit, record):
@@ -19,6 +46,8 @@ class Pi:
                     model=model.model,
                     limit=limit,
                     traceFiles=self.trace_files,
+                    builtinTools=self.builtin_tools,
+                    customTools=[asdict(t) for t in self.custom_tools],
                 )
             )
             ready = await channel.receive()

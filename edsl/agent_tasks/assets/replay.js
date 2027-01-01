@@ -104,6 +104,7 @@ function evidence(a,steps) {
     else if (s.access) for (const [name,text] of Object.entries(a.inputs)) pane.append(snippet(name,text));
   } else if(step.kind==="tool") {
     if(!e.action) pane.append(paragraph("The log records the tool name only. Its arguments were not captured.","small"));
+    if(e.action?.arguments) pane.append(snippet("Tool input",e.action.arguments));
     if(e.action?.content!=null) pane.append(snippet("Content sent to the write tool",e.action.content));
     for (const edit of e.action?.edits ?? []) {
       pane.append(snippet("Original text",edit.oldText,"old"),snippet("Replacement text",edit.newText,"new"));

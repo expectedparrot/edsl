@@ -118,3 +118,48 @@ bundled `native.mjs` worker. A different harness can implement `connect` and
 yield a session with `ask(prompt, tools=...)`. The harness must enforce tool
 permissions and limits. See the [protocols](../../edsl/agent_tasks/runner.py)
 and the [offline tests](../../tests/agent_tasks/test_runner.py).
+
+## Research and rank animal facts
+
+[animals.py](animals.py) pairs each animal in `ANIMALS` with its own agent and
+Modal workspace. It uses two Pi tools, with the standard shell and file tools
+disabled. The `web_search` tool calls Anthropic's hosted web search with a
+list of science, wildlife and museum domains. The agent picks five facts from
+at least two pages and cites search result IDs. The `rank_facts` tool submits
+one private EDSL `QuestionRank` job per animal to Expected Parrot. A separate
+Claude Haiku 4.5 call judges interest for a general audience. One is best.
+
+Use a parent environment file with `ANTHROPIC_API_KEY` for Pi and search and
+`EXPECTED_PARROT_API_KEY` for production EP. The controller reads those two
+keys. Each sandbox gets a scoped `/work/.env` with placeholders. Modal injects
+the corresponding real key only on requests to the matching API. Other parent
+settings stay local. The explicit `ep_remote_jobs=True` option also allows
+HTTPS to storage.googleapis.com for EP's signed transfers, without injecting
+any authorization headers there.
+
+With this branch installed and Modal authenticated, start with one animal.
+Reuse that directory to run the rest, or omit `--limit` to start all ten.
+Replace the environment path with your own. The default is `.env` in the
+invoking directory.
+
+```sh
+python examples/agent_tasks/animals.py examples/agent_tasks/runs/animals --env-file .env_backup --limit 1
+python examples/agent_tasks/animals.py examples/agent_tasks/runs/animals --env-file .env_backup --concurrency 4
+```
+
+Open `facts.html` for the ranking and sources or `facts.csv` for one row per
+fact. Each row includes the EP job UUID. The report uses the actual ranking
+returned by EP. The agent's final summary and tool history are in
+`interviews.ep` and `replay.html`. The batch packages retain failed attempts.
+Rerunning a saved directory reuses finished animals by name. To review a specific claim, pass `--feedback review.json` with a JSON
+object mapping animals to new research instructions, such as
+`{"Sea otter": "Focus on sea otters. Exclude studies of freshwater species."}`.
+The script repeats research and remote ranking for changed instructions,
+preserves earlier batches, and rebuilds the report. Use a fresh directory to
+repeat the whole experiment.
+
+The script validates source IDs and the rank permutation. Check original
+sources before publication. Search summaries may miss qualifications, and
+the ranks reflect one model's judgment. Budget separately for Modal,
+Anthropic model and web search calls, and EP credits. The outer Results cost
+estimate covers Pi's own model calls only.

@@ -84,12 +84,15 @@ class ModalSandbox:
     env_file: Path | None = None
     ep_secret: str | None = None
     enable_ep: bool = False
+    ep_remote_jobs: bool = False
 
     def _credentials(self, modal, provider):
         from dotenv import dotenv_values
 
         if provider not in ("openai", "anthropic"):
             raise ValueError("Use openai or anthropic")
+        if self.ep_remote_jobs and not self.enable_ep:
+            raise ValueError("Set enable_ep to allow EP job transfers")
         if self.ep_secret and not self.enable_ep:
             raise ValueError("Set enable_ep to use an Expected Parrot secret")
         values = {}
@@ -118,6 +121,10 @@ class ModalSandbox:
             )
             for domain, secret, headers in self._credentials(modal, provider)
         ]
+        if self.ep_remote_jobs:
+            # EP returns signed URLs for job uploads and result downloads.
+            # Never send the EP Authorization header to the object store.
+            routes.append(modal.OutboundRoute.https(domains=["storage.googleapis.com"]))
         policy = modal.OutboundPolicy(
             allow_tls_decryption=True,
             routes=[*routes, modal.OutboundRoute.any().block()],
