@@ -280,11 +280,13 @@ def test_installed_results_skill_queries(tmp_path, engine):
     inference = "edsl-results-inference"
     _install("--target", tmp_path, "--skill", database, "--skill", inference)
 
-    def queries(skill):
-        content = (tmp_path / skill / "SKILL.md").read_text(encoding="utf-8")
+    def queries(skill, reference="SKILL.md"):
+        content = (tmp_path / skill / reference).read_text(encoding="utf-8")
         return re.findall(r"```sql\n(.*?)\n```", content, re.S)
 
     results = sample_results()
+    for row in results:
+        row.agent.traits["respondent_id"] = 42
     results[0]["raw_model_response"].update({
         "preference_cost": 0.25,
         "preference_response_metadata": {"failure": {"code": "TEST"}},
@@ -296,6 +298,8 @@ def test_installed_results_skill_queries(tmp_path, engine):
         costs, failures = [db.sql(sql).to_dicts() for sql in queries(inference)]
         assert [(r["cache_status"], r["recorded_usd"]) for r in costs] == [("unknown", 0.25)]
         assert [(r["code"], r["events"]) for r in failures] == [("TEST", 1)]
+        id_check, = queries(database, "references/multiple-surveys.md")
+        assert db.sql(id_check).to_list() == [("results", 42, 2)]
 
 
 def test_process_guide_runs_from_installed_skill(tmp_path):

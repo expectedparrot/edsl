@@ -54,11 +54,11 @@ class Dimensions:
         self.tables = {key: [] for key in _DIMENSIONS}
         self.ids = {}
 
-    def add_set(self, key, results, full):
+    def add_set(self, key, results, interview_count, full):
         self.tables["result_sets"].append(
             (
                 key,
-                len(results),
+                interview_count,
                 results.name if full else None,
                 getattr(results, "_job_uuid", None) if full else None,
             )
@@ -265,15 +265,18 @@ class Execution:
         calls = _count(metadata.get("provider_calls_attempted"))
         if flag == "Not Applicable" or reply == "Not Applicable":
             return
-        if (
-            status in ("skipped", "blocked")
-            and calls == 0
-            and flag is not True
-            and reply is None
-        ):
-            return
         cost = raw.get(f"{name}_cost")
         usage = _token_counts(raw, name, metadata)
+        # Direct and functional answers carry zero-valued billing placeholders.
+        # Keep cache hits, real replies and positive usage or price evidence.
+        if (
+            calls == 0
+            and flag is not True
+            and reply is None
+            and not any(usage)
+            and not (_known_usd(cost) and cost > 0)
+        ):
+            return
         if not (
             calls
             or reply is not None

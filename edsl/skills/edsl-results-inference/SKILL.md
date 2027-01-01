@@ -16,7 +16,7 @@ Check `status`, `warnings` and query truncation. The schema includes a runnable 
 
 ## Compare inference costs and token usage by model
 
-`inference_calls` has one row per interview and question with inference evidence. A row may cover retries, a cache hit or zero provider attempts. Use `provider_calls_attempted` and `retry_count` where recorded. Missing evidence leaves gaps. Start from `interviews` or `responses` when you need a broader denominator.
+`inference_calls` has one row per interview and question with inference evidence. A row may cover retries or a cache hit. Local answers with zero provider attempts and only zero-valued usage and cost fields stay in `responses`. Use `provider_calls_attempted` and `retry_count` where recorded. Missing evidence leaves gaps. Start from `interviews` or `responses` when you need a broader denominator.
 
 ```sql
 SELECT result_set_id, model, question_type, cache_status,

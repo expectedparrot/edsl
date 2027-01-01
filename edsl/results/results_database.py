@@ -83,8 +83,9 @@ class ResultsDatabase:
                 names = [field[0] for field in cursor.description]
                 rows = cursor.fetchall()
             finally:
-                # Schema inspection needs connection-local PRAGMAs between queries.
-                db.set_authorizer(None)
+                # Python 3.10 treats None as a callback that denies the next
+                # statement. Restore access for schema inspection between queries.
+                db.set_authorizer(lambda *_: sqlite3.SQLITE_OK)
         return Results._sql_dataset(names, rows, transpose, transpose_by)
 
     def to_database(self, filename, *, format=None):

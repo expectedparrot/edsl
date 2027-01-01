@@ -71,7 +71,7 @@ class Selector:
         self.items_in_order = []  # Tracks column order for consistent output
 
     @classmethod
-    def from_cache_manager(cls, cache_manager) -> "Selector":
+    def from_cache_manager(cls, cache_manager, *, row_cache=None) -> "Selector":
         """
         Create a Selector from a DataTypeCacheManager (simplified constructor).
 
@@ -82,6 +82,8 @@ class Selector:
         Args:
             cache_manager: A DataTypeCacheManager instance that provides access to
                           all the data and metadata needed by the Selector
+            row_cache: Optionally fetch values from a subset while resolving
+                       column names against the complete source.
 
         Returns:
             Selector: A new Selector instance configured with data from the cache manager
@@ -97,7 +99,7 @@ class Selector:
             known_data_types=cache_manager.results.known_data_types,
             data_type_to_keys=cache_manager.data_type_to_keys,
             key_to_data_type=cache_manager.key_to_data_type,
-            fetch_list_func=cache_manager.fetch_list,
+            fetch_list_func=(cache_manager if row_cache is None else row_cache).fetch_list,
             columns=cache_manager.columns,
             survey=cache_manager.results.survey,
         )

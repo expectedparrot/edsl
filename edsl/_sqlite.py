@@ -92,8 +92,12 @@ def execute_read_only(database, statement):
     ):
         database.execute(f"SELECT * FROM {module}('[]') LIMIT 0")
     database.set_authorizer(_read_only)
-    _check_quoted_columns(database, statement)
-    cursor = database.execute(statement)
+    try:
+        _check_quoted_columns(database, statement)
+        cursor = database.execute(statement)
+    except sqlite3.Warning as exc:
+        # Python 3.10 raises Warning for multiple statements. Match 3.11+.
+        raise sqlite3.ProgrammingError(str(exc)) from exc
     if cursor.description is None:
         raise ValueError("The query must return a table.")
     names = [item[0] for item in cursor.description]

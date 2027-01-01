@@ -138,9 +138,17 @@ class _Table:
             child.write(db, child_name, counts, used_names, parent=name)
 
 
-def _records(results, columns):
-    if columns and results:
-        dataset = results.select(*columns)
+def _records(source, rows, columns, root):
+    if columns and source:
+        from .results_selector import Selector
+
+        selector = Selector.from_cache_manager(
+            source._cache_manager, row_cache=rows._cache_manager
+        )
+        dataset = selector.select(*columns)
+        if not rows:
+            for key in dataset.keys():
+                root.fields.setdefault((key,), None)
         selected = {
             key.removeprefix("answer.")
             for key in dataset.keys()
@@ -153,15 +161,17 @@ def _records(results, columns):
             for group in DEFAULT_GROUPS
             for key, value in result.sub_dicts[group].items()
         }
-        for result in results
+        for result in rows
     )
     return records, set() if columns else None
 
 
-def populate_database(db, results, *, columns=(), extra_fields=None):
+def populate_database(db, results, *, columns=(), extra_fields=None, subset=None):
     """Build the same tables and views for queries, inspection and export."""
     from .results import Results
 
+    if subset is not None and isinstance(results, Mapping):
+        raise ValueError("A row subset requires a single Results source.")
     sets = results if isinstance(results, Mapping) else {"results": results}
     if not sets:
         raise ValueError("Supply at least one named Results object.")
@@ -188,12 +198,14 @@ def populate_database(db, results, *, columns=(), extra_fields=None):
             raise ValueError("Use a nonblank string name for each Results object.")
         if not source.completed:
             raise ValueError(f"Results {key!r} is still running.")
-        analysis.dimensions.add_set(key, source, not columns)
-        if not columns:
+        rows = source if subset is None else subset
+        analysis.dimensions.add_set(key, source, len(rows), not columns)
+        # Unlinked history entries may belong to excluded interviews.
+        if not columns and subset is None:
             analysis.execution.history(key, source)
-        records, selected = _records(source, columns)
+        records, selected = _records(source, rows, columns, root)
         survey = {q.question_name: q for q in getattr(source.survey, "questions", ())}
-        for result, record in zip(source, records, strict=True):
+        for result, record in zip(rows, records, strict=True):
             if extra_fields:
                 record.update(extra_fields(result))
             if links:
@@ -214,7 +226,7 @@ def populate_database(db, results, *, columns=(), extra_fields=None):
     return counts
 
 
-def export_database(results, filename, *, columns=(), format=None):
+def export_database(results, filename, *, columns=(), format=None, subset=None):
     path = Path(filename)
     engine = format or path.suffix.lower().lstrip(".")
     if engine not in {"sqlite", "duckdb"}:
@@ -234,7 +246,7 @@ def export_database(results, filename, *, columns=(), format=None):
     with TemporaryDirectory(dir=path.parent) as directory:
         temporary = Path(directory) / "results.db"
         with closing(connect(str(temporary))) as db:
-            counts = populate_database(db, results, columns=columns)
+            counts = populate_database(db, results, columns=columns, subset=subset)
         temporary.chmod(0o600)
         os.link(temporary, path)
     return counts

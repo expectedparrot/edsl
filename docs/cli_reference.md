@@ -651,6 +651,8 @@ In Python, use `results.to_database("visits.sqlite")`. It returns the same table
 
 The default interview fields are agent, scenario, model, iteration and answer. **Full databases can also contain sensitive prompts, raw provider replies and exception messages.** Use `--column` (Python `columns=[...]`) to restrict fields before sharing. Explicit selections keep the selected fields, their nested data and selected answer metadata. The separate agent, scenario, model and execution tables stay empty. For multiple sets, selectors apply to each source. Filters and limits apply to interviews before expansion. The export builds its tables in memory and uses the shapes observed in those interviews.
 
+Column names resolve against the full input, so requested columns remain available even when a filter or limit returns no rows. A full export keeps source details and task history when every interview is retained. When any interviews are excluded, the export omits unlinked task history because it may describe excluded interviews.
+
 - `interviews` contains one row per Result. Its `_id` is local to the export.
 - Each observed list creates a table. For example, `answer.tags` becomes `answer__tags`. Each row has its own `_id`, a `_parent_id` pointing to the immediate parent's `_id`, a zero-based `_index` and the item in `value`. Duplicates keep their positions.
 - Dictionaries add dotted columns such as `"value.city"`. A list inside a visit record becomes `answer__visits__tags`. Directly nested arrays use the suffix `__items`. Name collisions get numbered suffixes starting at `_2`.

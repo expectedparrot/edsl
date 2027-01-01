@@ -52,6 +52,10 @@ def test_snapshot_lifetime_and_read_only(engine):
     with session as db:
         source[0].answer["picks"].reverse()
         assert db.sql(query).to_list() == ["red", "blue"]
+        if engine == "sqlite":
+            with pytest.raises(sqlite3.OperationalError, match="no such column"):
+                db.sql("SELECT missing_column FROM interviews")
+            assert db.schema()["tables"]["interviews"]["row_count"] == 1
         for statement in (
             "DELETE FROM interviews",
             "SELECT 1; SELECT 2",
@@ -65,6 +69,66 @@ def test_snapshot_lifetime_and_read_only(engine):
         session.sql(query)
     with session as db:
         assert db.sql(query).to_list() == ["blue", "red"]
+
+
+@pytest.mark.parametrize(
+    "options, count, history",
+    [
+        (["--limit", "2"], 2, 1),
+        (["--filter", "iteration.iteration == 0"], 2, 1),
+        (["--limit", "1"], 1, 0),
+    ],
+)
+def test_cli_source_details(tmp_path, monkeypatch, options, count, history):
+    from click.testing import CliRunner
+    from edsl.__main__ import app
+
+    results = picks()
+    results.append(picks()[0])
+    results.name = "pilot"
+    results._job_uuid = "job-id"
+    exceptions = InterviewExceptionCollection()
+    exceptions["picks"] = [
+        InterviewExceptionEntry(exception=ValueError("retry"), invigilator=None)
+    ]
+    results.task_history.total_interviews.append(SimpleNamespace(exceptions=exceptions))
+    source = tmp_path / "input.ep"
+    source.touch()
+    monkeypatch.setattr(
+        "edsl.cli_commands.results.load_results_object", lambda *a, **kw: results
+    )
+    path = tmp_path / "output.sqlite"
+    result = CliRunner().invoke(
+        app, ["results", "export", str(source), *options, "-o", str(path)]
+    )
+    assert result.exit_code == 0, result.output
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute(
+            "SELECT source_name, job_uuid, interview_count FROM result_sets"
+        ).fetchall() == [("pilot", "job-id", count)]
+        assert db.execute("SELECT COUNT(*) FROM exceptions").fetchone() == (history,)
+
+
+def test_local_answers_do_not_count_as_model_calls(engine):
+    results = picks(
+        cache_used_dict={"picks": False, "cached": True, "free": False},
+        raw_model_response={
+            "picks_response_metadata": {"provider_calls_attempted": 0},
+            "picks_raw_model_response": None,
+            "picks_cost": 0,
+            "picks_input_tokens": 0,
+            "picks_output_tokens": 0,
+            "cached_response_metadata": {"provider_calls_attempted": 0},
+            "cached_cost": 0,
+            "free_response_metadata": {"provider_calls_attempted": 1},
+            "free_cost": 0,
+        },
+    )
+    with results.database(engine=engine) as db:
+        assert db.sql("SELECT COUNT(*) AS n FROM responses").to_list() == [1]
+        assert db.sql(
+            "SELECT question_name, cache_status, cost_usd FROM inference_calls ORDER BY 1"
+        ).to_list() == [("cached", "cached", 0.0), ("free", "fresh", 0.0)]
 
 
 def test_multi_survey_session_and_file(engine, tmp_path):

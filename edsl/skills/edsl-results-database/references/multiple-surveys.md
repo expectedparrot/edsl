@@ -50,7 +50,9 @@ Interview, agent, scenario and model IDs are local to the database. Agents remai
 SELECT result_set_id, "agent.respondent_id" AS respondent_id, COUNT(*) AS interviews
 FROM interviews
 GROUP BY result_set_id, "agent.respondent_id"
-HAVING "agent.respondent_id" IS NULL OR TRIM("agent.respondent_id") = '' OR COUNT(*) > 1
+HAVING "agent.respondent_id" IS NULL
+    OR TRIM(CAST("agent.respondent_id" AS VARCHAR)) = ''
+    OR COUNT(*) > 1
 ```
 
 Repeated IDs can reflect multiple models, scenarios or iterations. Establish the intended pairing keys first. Count unmatched IDs on both sides before reporting paired results. Generated agent names and row order cannot establish identity.

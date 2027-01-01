@@ -198,6 +198,48 @@ def test_cli_database_export(tmp_path):
         assert db.execute("SELECT value FROM answer__trips").fetchall() == []
 
 
+@pytest.mark.parametrize(
+    "options, expected",
+    [
+        (["--limit", "1"], [(None,)]),
+        (["--limit", "0"], []),
+        (["--filter", "iteration.iteration == 8"], []),
+        (["--filter", "iteration.iteration == 1"], [('["rail"]',)]),
+    ],
+)
+def test_cli_projection_resolves_before_filter_and_limit(tmp_path, options, expected):
+    rows = interviews([], ["rail"])
+    del rows[0].answer["trips"]
+    source = tmp_path / "input.ep"
+    rows.git.save(source, sync_coop=False)
+    path = tmp_path / "output.sqlite"
+    result = CliRunner().invoke(
+        app,
+        [
+            "results",
+            "export",
+            str(source),
+            "--column",
+            "answer.trips",
+            *options,
+            "-o",
+            str(path),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    with closing(sqlite3.connect(path)) as db:
+        assert (
+            db.execute('SELECT "answer.trips" FROM interviews').fetchall() == expected
+        )
+        assert [col[1] for col in db.execute("PRAGMA table_info(interviews)")] == [
+            "_id",
+            "answer.trips",
+        ]
+        assert db.execute("SELECT COUNT(*) FROM responses").fetchone() == (
+            sum(row[0] is not None for row in expected),
+        )
+
+
 @pytest.mark.parametrize("engine", ["sqlite", "duckdb"])
 def test_question_views(engine, tmp_path):
     driver = sqlite3 if engine == "sqlite" else pytest.importorskip("duckdb")

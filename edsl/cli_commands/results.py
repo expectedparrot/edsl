@@ -658,15 +658,19 @@ def register(results_group: click.Group) -> None:
                 error("USAGE_ERROR", "Choose either --sheet-name or --sheet-by.", exit_code=EXIT_USAGE)
             filtered = results_obj.filter(filter_expr) if filter_expr else results_obj
             if export_format in {"sqlite", "duckdb"}:
+                from edsl.results.relational import export_database
                 from edsl.results.relational_views import VIEW_NAMES
 
                 if long_rows or headers:
                     error("USAGE_ERROR", "Database exports do not support --long, --field or --header.",
                           "Use --column to select the fields to normalize.", exit_code=EXIT_USAGE)
-                if limit is not None:
+                if limit is not None and limit < len(filtered):
                     filtered = filtered[:limit]
                 try:
-                    counts = filtered.to_database(path, columns=column, format=export_format)
+                    counts = export_database(
+                        results_obj, path, columns=column, format=export_format,
+                        subset=filtered if len(filtered) < len(results_obj) else None,
+                    )
                 except ModuleNotFoundError as exc:
                     if exc.name != "duckdb":
                         raise
