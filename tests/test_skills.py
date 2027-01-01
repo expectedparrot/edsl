@@ -186,6 +186,36 @@ def test_installed_interactive_page_embeds_only_grouped_data(tmp_path):
     assert embedded == [["007", "Tea, </script>", 12], ["008", "Coffee", 3]]
 
 
+def test_interactive_page_export_keeps_answers_without_a_period(tmp_path, monkeypatch):
+    from edsl import Results
+    from edsl.__main__ import app
+
+    name = "edsl-interactive-html-pages"
+    _install("--target", tmp_path, "--skill", name)
+    skill = tmp_path / name
+    guide = (skill / "SKILL.md").read_text(encoding="utf-8")
+    command = guide.split("ep results sql results.ep --query ", 1)[1].split("```", 1)[0]
+
+    monkeypatch.chdir(tmp_path)
+    results = Results.example()
+    for row, period in zip(results, [None, "", "morning", "   "]):
+        row.scenario["period"] = period
+    results.git.save(tmp_path / "results.ep", sync_coop=False)
+    result = CliRunner().invoke(
+        app, ["results", "sql", "results.ep", "--query", *shlex.split(command)]
+    )
+    assert result.exit_code == 0, result.output
+    receipt = json.loads(result.output)
+    assert receipt["status"] == "ok" and not receipt["warnings"], result.output
+
+    builder = runpy.run_path(str(skill / "scripts" / "answer_shares.py"))
+    assert builder["read_counts"](tmp_path / "counts.csv") == [
+        ["(Missing period)", "Great", 1],
+        ["(Missing period)", "OK", 2],
+        ["morning", "Terrible", 1],
+    ]
+
+
 def test_interactive_page_sorts_compares_and_exports_offline(tmp_path):
     import csv
     import os

@@ -37,7 +37,7 @@ For saved Results, inspect the fields and outcomes first. This example uses one 
 ep validate --file results.ep
 ep results sql results.ep --describe
 ep results outcomes results.ep --question how_feeling
-ep results sql results.ep --query "SELECT [scenario.period] AS segment,
+ep results sql results.ep --query "SELECT coalesce(nullif(trim([scenario.period]), ''), '(Missing period)') AS segment,
   [answer.how_feeling] AS answer, COUNT(*) AS n
   FROM self WHERE trim([answer.how_feeling]) <> ''
   GROUP BY 1, 2 ORDER BY 1, 2" -o counts.csv
@@ -47,10 +47,12 @@ Run with the Python interpreter that has EDSL installed (see `ep info` → `data
 
 ```bash
 python build_page.py counts.csv mood.html --title "How are respondents feeling?" \
-  --group-label "Time of day" --note "Example study · One response per interview, excluding blanks."
+  --group-label "Time of day" --note "Example study · One response per interview, excluding blank answers."
 ```
 
-The input CSV contains `segment,answer,n`. Omit subtotal rows and label missing groups explicitly. The default view pools counts. To open with a heatmap, add `--compare` to the build command. Each column uses its own denominator. Use this option only when groups share the same answer choices and an absent count means zero. A group with zero responses shows dashes. If choices varied by respondent, compute eligible bases per cell and distinguish unavailable options from zero selections.
+The input CSV contains `segment,answer,n`. Omit subtotal rows. The query groups null and blank periods under `(Missing period)` so valid answers still count toward the overall total. Choose a label distinct from the recorded periods.
+
+The default view pools counts. To open with a heatmap, add `--compare` to the build command. Each column uses its own denominator. Use this option only when groups share the same answer choices and an absent count means zero. A group with zero responses shows dashes. If choices varied by respondent, compute eligible bases per cell and distinguish unavailable options from zero selections.
 
 Searching the starter hides answer labels and preserves the original percentages. Download CSV follows the visible answers in sort order, with counts, denominators and unrounded shares from 0 to 1. For a custom record table, export all filtered rows across pages. Quote CSV fields and guard against spreadsheet formulas in untrusted text.
 
