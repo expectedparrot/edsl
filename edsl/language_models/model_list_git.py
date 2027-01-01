@@ -178,7 +178,7 @@ def _render_model_list_package_html(
             }
         )
 
-    models = manifest.get("n_models", len(rows))
+    models = len(rows)
     providers = len({row.get("service") for row in rows if row.get("service")})
     return render_collection_html(
         embedded=embedded,

@@ -23,6 +23,7 @@ from edsl import (
     Survey,
 )
 from edsl.__main__ import app
+from edsl.base import git_package as gitpkg
 from edsl.base.collection_html_renderer import render_collection_html
 from edsl.collections import Collection
 
@@ -408,3 +409,15 @@ def test_embedded_transcript_downloads_only_the_interview_on_screen():
         frame.get_by_role("button", name="Transcript", exact=True).click()
         expect(frame.locator("#transcript-content")).to_contain_text("from Ben")
         assert download(page, frame) == ["Ben"]
+
+
+def test_embedded_model_list_without_a_count(tmp_path):
+    package = tmp_path / "models.ep"
+    models = ModelList([Model("test")])
+    models.git.save(package)
+    tree = models.git.worktree_path
+    manifest = json.loads((tree / "manifest.json").read_text(encoding="utf-8"))
+    (tree / "manifest.json").write_text(json.dumps({**manifest, "n_models": None}))
+    gitpkg.commit_paths(tree, "manifest.json", message="No count")
+    gitpkg.pack_package_archive(tree, package, package_suffix=".ep")
+    assert "1 model · 1 provider" in _open(package, tmp_path, "--embedded")
