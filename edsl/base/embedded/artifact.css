@@ -250,5 +250,6 @@ body:has(> main) { padding: 0; }
 main { background: var(--panel); padding: var(--pad); }
 main h1 { margin: 0; font-family: var(--font-sans); }
 main h2 { font: 600 16px/1.4 var(--font-sans); }
+main summary em { color: var(--error); }
 main time, main .sub { color: var(--muted); overflow-wrap: anywhere; }
 main nav, main article { border-color: var(--line); }

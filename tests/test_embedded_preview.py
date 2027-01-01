@@ -421,3 +421,22 @@ def test_embedded_model_list_without_a_count(tmp_path):
     gitpkg.commit_paths(tree, "manifest.json", message="No count")
     gitpkg.pack_package_archive(tree, package, package_suffix=".ep")
     assert "1 model · 1 provider" in _open(package, tmp_path, "--embedded")
+
+
+def test_embedded_session_failure_is_readable_in_dark_mode():
+    data = ResearchAgentSession.example().to_dict()
+    data["messages"].append(
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [{"name": "Bash", "output": "no", "is_error": True}],
+        }
+    )
+    html = ResearchAgentSession.from_dict(data).to_html(embedded=True)
+    with _preview(html) as (page, frame, expect):
+        page.locator("iframe").evaluate(
+            "f => f.contentWindow.postMessage({type: 'ep-preview-theme', dark: true}, '*')"
+        )
+        expect(frame.locator("html")).to_have_class("dark")
+        # --error in dark mode, on --panel: about 8:1.
+        expect(frame.locator("summary em")).to_have_css("color", "rgb(252, 165, 165)")
