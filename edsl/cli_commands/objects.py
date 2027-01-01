@@ -11,6 +11,7 @@ import shlex
 
 import click
 
+from edsl.base import git_catch_up
 from edsl.base.coop_accessor import UNSET
 from edsl.cli_shared import (
     cli_object_type,
@@ -219,33 +220,57 @@ def register(app: click.Group) -> None:
     def _git_clone(remote_url: str, output_path, *, source: str, alias=None) -> bool:
         """Clone ``remote_url`` into a package and output it; False, writing
         nothing, when the repo has no commits."""
+        import os
         import shutil
+        import tempfile
+        import warnings
 
         from edsl.base import git_package as gitpkg
 
         object_uuid = gitpkg.uuid_from_remote_url(remote_url)
         save_path = output_path or _safe_clone_name(alias or f"obj-{object_uuid}")
         destination = gitpkg.clone_destination(save_path, package_suffix=".ep")
+        exists = dict(
+            code="USAGE_ERROR",
+            message=f"Destination already exists: {destination}",
+            suggestion="Pass --path to clone somewhere else.",
+            exit_code=EXIT_USAGE,
+        )
         if destination.exists():
-            error(
-                "USAGE_ERROR",
-                f"Destination already exists: {destination}",
-                suggestion="Pass --path to clone somewhere else.",
-                exit_code=EXIT_USAGE,
-            )
-        worktree_path = gitpkg.clone_package(remote_url, destination, package_suffix=".ep")
-        if worktree_path is None:
-            return False
-        try:
-            commit = gitpkg.head_commit(worktree_path)
-            branch = gitpkg.current_branch(worktree_path)
-            origin = gitpkg.remote_url(worktree_path, gitpkg.REMOTE_NAME)
-            obj = load_git_object(destination, sync_coop=False)
-        except BaseException:
-            destination.unlink(missing_ok=True)
-            raise
-        finally:
-            shutil.rmtree(worktree_path, ignore_errors=True)
+            error(**exists)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        # Made in a folder of its own and put in place once, at the end: bringing
+        # it up to date takes a while, and must not replace a file that is new there.
+        with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".") as scratch:
+            made = Path(scratch) / destination.name
+            worktree_path = gitpkg.clone_package(remote_url, made, package_suffix=".ep")
+            if worktree_path is None:
+                return False
+            try:
+                branch = gitpkg.current_branch(worktree_path)
+                origin = gitpkg.remote_url(worktree_path, gitpkg.REMOTE_NAME)
+                obj = load_git_object(made, sync_coop=False)
+            finally:
+                shutil.rmtree(worktree_path, ignore_errors=True)
+            # A clone lacks the record of Coop's time: without this, opening it
+            # would warn of a newer version. The clone is good if this fails.
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")  # it is in the output
+                    warning = (git_catch_up.pull(obj.git) or {}).get("warning")
+            except Exception as exc:
+                warning = f"{made} was cloned, but not brought up to date: {exc}"
+            if warning:
+                warning = warning.replace(str(made), str(destination))
+            commit = obj.git.commit
+            try:
+                os.link(made, destination)
+            except FileExistsError:
+                error(**exists)
+            except OSError:  # no hard links on this disk
+                if destination.exists():
+                    error(**exists)
+                made.replace(destination)
         output(
             {
                 "object_type": type(obj).__name__,
@@ -257,7 +282,8 @@ def register(app: click.Group) -> None:
                 "coop_info": obj.git._read_coop_info(),
                 "commit": commit,
                 "branch": branch,
-            }
+            },
+            warnings=[warning] if warning else None,
         )
         return True
 
@@ -433,7 +459,11 @@ objects that have no package format, such as prompts. Other regular files
                     exit_code=EXIT_USAGE,
                 )
 
-            obj = load_git_object(source_path)
+            obj = load_git_object(source_path, sync_coop=False)
+            if hasattr(obj, "git") and git_catch_up.covered_uuid(obj.git) is None:
+                obj.git._coop_pull_if_remote_updated(
+                    message=f"Coop sync {obj.git._spec.object_type}"
+                )
             if type(obj).__name__ in LOCAL_ONLY_GIT_OBJECTS:
                 error(
                     "UNSUPPORTED_OBJECT",
@@ -469,6 +499,16 @@ objects that have no package format, such as prompts. Other regular files
                     exit_code=EXIT_REMOTE,
                     details=[jsonable(exc.result)],
                 )
+            except git_catch_up.CoopStepError as exc:
+                error(
+                    "COOP_PUSH_ERROR",
+                    str(exc),
+                    suggestion="Run the same command again. If Coop refused an option, change it.",
+                    exit_code=EXIT_REMOTE,
+                    details=[jsonable(exc.result)],
+                )
+            except git_catch_up.CatchUpError as exc:
+                error("PUSH_STOPPED", str(exc), exit_code=EXIT_REMOTE)
 
             output(
                 {
@@ -477,7 +517,12 @@ objects that have no package format, such as prompts. Other regular files
                     "path": str(obj.git.path) if getattr(obj.git, "path", None) else None,
                     "operation": "patch" if had_coop_info else "push",
                     "coop_info": info.get("coop_info"),
-                    "remote_url": obj.git.remotes().get(info["git"]["remote"]) if "git" in info else None,
+                    "remote_url": (
+                        info["git"].get("remote_url")
+                        or obj.git.remotes().get(info["git"]["remote"])
+                        if "git" in info
+                        else None
+                    ),
                     "commit": info.get("commit"),
                     "branch": info.get("branch"),
                     "message": info.get("message"),
@@ -634,7 +679,8 @@ objects that have no package format, such as prompts. Other regular files
         """Update a git-backed package from its git repo, then from Coop.
 
         Fast-forwards from origin if the package has one, then fetches the
-        Coop object if Coop has a newer version than the package records.
+        Coop object if Coop has a newer version than the package records. A
+        survey with a git repo gets Coop's newer version through that repo.
         """
         source_path = Path(object_path)
         try:
@@ -664,6 +710,10 @@ objects that have no package format, such as prompts. Other regular files
             if type(obj).__name__ == "FileTree" and binding:
                 info = obj.git.coop_pull()
                 changed = obj.git.commit != before
+            elif pulled := git_catch_up.pull(obj.git):
+                git_info = info = pulled
+                binding = obj.git._read_coop_info()
+                changed = obj.git.commit != before
             else:
                 git_info = obj.git.pull(remote=gitpkg.REMOTE_NAME) if has_origin else None
                 if _object_has_coop_info(obj):
@@ -683,11 +733,14 @@ objects that have no package format, such as prompts. Other regular files
                     "branch": obj.git.current_branch,
                     "git": git_info,
                     "result": info,
-                }
+                },
+                warnings=[info["warning"]] if info and "warning" in info else None,
             )
 
         except SystemExit:
             raise
+        except git_catch_up.CatchUpError as e:
+            error("PULL_ERROR", str(e), exit_code=EXIT_REMOTE)
         except Exception as e:
             error(
                 "PULL_ERROR",

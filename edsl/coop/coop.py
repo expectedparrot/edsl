@@ -5,6 +5,7 @@ from contextvars import ContextVar
 import json
 import os
 import requests
+import sys
 import time
 from datetime import datetime
 
@@ -83,6 +84,25 @@ def noninteractive_requests():
         yield
     finally:
         _interactive_prompts.reset(token)
+
+
+_requests_end_at = ContextVar("coop_requests_end_at", default=None)
+
+
+@contextmanager
+def request_deadline(seconds: float):
+    """Give all Coop requests in the block one time limit together."""
+    token = _requests_end_at.set(time.monotonic() + seconds)
+    try:
+        yield
+    finally:
+        _requests_end_at.reset(token)
+
+
+def time_left() -> Optional[float]:
+    """Seconds until the ``request_deadline``, never 0; None without one."""
+    end = _requests_end_at.get()
+    return None if end is None else max(end - time.monotonic(), 0.001)
 
 
 class JobRunExpense(TypedDict):
@@ -309,6 +329,8 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
             timeout = max(
                 60, 2 * (len(payload.get("json_string", "")) // (1024 * 1024))
             )
+        if time_left() is not None:
+            timeout = time_left()
 
         # Log the outgoing request
         self._logger.info(f"Sending {method} request to {url}")
@@ -599,7 +621,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
 
             elif "Authorization" in message:
                 self._logger.error(f"Authorization error: {message}")
-                print(message)
+                print(message, file=None if _interactive_prompts.get() else sys.stderr)
                 message = "Please provide an Expected Parrot API key."
 
             self._logger.error(f"Server response error: {message}")
@@ -1291,7 +1313,8 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         self,
         url_or_uuid: Union[str, UUID],
         expected_object_type: Optional[ObjectType] = None,
-    ) -> EDSLObject:
+        raw: bool = False,
+    ) -> Union[EDSLObject, dict]:
         """
         Retrieve an EDSL object from the Expected Parrot cloud service.
 
@@ -1306,6 +1329,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
                 - Alias URL (e.g., "https://expectedparrot.com/content/username/my-survey")
             expected_object_type (ObjectType, optional): If provided, validates that the
                 retrieved object is of the expected type (e.g., "survey", "agent")
+            raw (bool): Return the JSON as Coop stores it, without building an object
 
         Returns:
             EDSLObject: The retrieved object as its original EDSL class instance
@@ -1355,7 +1379,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
 
             # Use pull method for new format objects
             if is_new_format:
-                return self.pull(obj_uuid, expected_object_type)
+                return self.pull(obj_uuid, expected_object_type, raw)
 
         # Handle UUID-based retrieval or legacy alias objects
         if obj_uuid:
@@ -1375,7 +1399,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         json_string = response.json().get("json_string")
         if "load_from:" in json_string[0:12]:
             load_link = json_string.split("load_from:")[1]
-            object_data = requests.get(load_link)
+            object_data = requests.get(load_link, timeout=time_left())
             self._resolve_gcs_response(object_data)
             json_string = object_data.text
         object_type = response.json().get("object_type")
@@ -1387,6 +1411,8 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
             )
         edsl_class = ObjectRegistry.get_edsl_class_by_object_type(object_type)
         content = json.loads(json_string)
+        if raw:
+            return content
         if object_type == "file_tree" and content.get("file_tree_format") == 2:
             from edsl.file_trees.asset_transport import receive
             return receive(content, self, obj_uuid or response.json()["uuid"])
@@ -3927,19 +3953,47 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         *,
         page: int = 1,
         page_size: int = 50,
+        status: Optional[Union[str, List[str]]] = None,
+        updated_since: Optional[Union[str, datetime]] = None,
+        link_expired: Optional[bool] = None,
     ) -> dict:
         """
         Get the paginated respondent list for a human survey.
 
+        Parameters:
+            status: Keep respondents with these response statuses
+                (``not_started``, ``in_progress``, ``completed``), as a list or a
+                comma-separated string.
+            updated_since: Keep respondents with response activity at or after this
+                time, an aware datetime or ISO 8601 string (naive times are UTC).
+                Pass the time of your previous read to get only what changed.
+                Expiring or reopening a link is not response activity.
+            link_expired: Keep respondents whose personal link is expired (True) or
+                isn't (False).
+
         Returns:
             dict: ``{"respondents": [{"agent_index", "respondent_uuid", "url",
-            "response_status"}, ...], "total", "page", "page_size",
-            "total_pages"}``
+            "response_status", "started_at", "completed_at",
+            "last_activity_at", "link_expired_at"}, ...], "total", "page",
+            "page_size", "total_pages"}``. ``link_expired_at`` is when the link was
+            expired. The other timestamps come from the respondent's responses
+            (previews excluded). Each is None until it applies.
         """
+        params: dict = {"page": page, "page_size": page_size}
+        if status:
+            params["status"] = status if isinstance(status, str) else ",".join(status)
+        if updated_since is not None:
+            params["updated_since"] = (
+                updated_since.isoformat()
+                if isinstance(updated_since, datetime)
+                else updated_since
+            )
+        if link_expired is not None:
+            params["link_expired"] = "true" if link_expired else "false"
         response = self._send_server_request(
             uri=f"api/v0/human-surveys/{human_survey_uuid}/respondents",
             method="GET",
-            params={"page": page, "page_size": page_size},
+            params=params,
         )
         self._resolve_server_response(response)
         data = response.json()
@@ -3951,10 +4005,76 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
             "total_pages": data.get("total_pages"),
         }
 
+    def _change_human_survey_respondent_links(
+        self,
+        action: str,
+        human_survey_uuid: Union[str, UUID],
+        respondent_uuids: Optional[Sequence[Union[str, UUID]]],
+        agent_indexes: Optional[Sequence[int]],
+    ) -> dict:
+        response = self._send_server_request(
+            uri=f"api/v0/human-surveys/{human_survey_uuid}/respondents/{action}",
+            method="POST",
+            payload={
+                "respondent_uuids": [str(u) for u in respondent_uuids or []],
+                "agent_indexes": [int(i) for i in agent_indexes or []],
+            },
+        )
+        self._resolve_server_response(response)
+        return response.json()
+
+    def expire_human_survey_respondent_links(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        respondent_uuids: Optional[Sequence[Union[str, UUID]]] = None,
+        agent_indexes: Optional[Sequence[int]] = None,
+    ) -> dict:
+        """
+        Expire respondents' personal links, named by respondent uuid or agent index.
+
+        A visit to an expired link shows the survey as closed. A respondent already
+        partway through can still finish. Completed respondents are left unchanged.
+        Nothing changes unless every named respondent belongs to the survey.
+
+        Expiring a link doesn't change its respondent's ``response_status``.
+        Survey emails skip a respondent whose link expired before they started.
+
+        Returns:
+            dict: ``{"changed": [...], "unchanged": [...]}``, each a list of
+            ``{"agent_index", "respondent_uuid", "response_status",
+            "link_expired_at"}``.
+        """
+        return self._change_human_survey_respondent_links(
+            "expire", human_survey_uuid, respondent_uuids, agent_indexes
+        )
+
+    def reopen_human_survey_respondent_links(
+        self,
+        human_survey_uuid: Union[str, UUID],
+        *,
+        respondent_uuids: Optional[Sequence[Union[str, UUID]]] = None,
+        agent_indexes: Optional[Sequence[int]] = None,
+    ) -> dict:
+        """
+        Reopen expired personal links. Respondents whose links aren't expired are
+        left unchanged.
+
+        Returns:
+            dict: ``{"changed": [...], "unchanged": [...]}`` as for
+            :meth:`expire_human_survey_respondent_links`.
+        """
+        return self._change_human_survey_respondent_links(
+            "reopen", human_survey_uuid, respondent_uuids, agent_indexes
+        )
+
     def _get_all_human_survey_respondents(
         self,
         human_survey_uuid: Union[str, UUID],
         page_size: int = 100,
+        status: Optional[Union[str, List[str]]] = None,
+        updated_since: Optional[Union[str, datetime]] = None,
+        link_expired: Optional[bool] = None,
     ) -> List[dict]:
         """Fetch every respondent record for a human survey, following pagination."""
         respondents: List[dict] = []
@@ -3964,6 +4084,9 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
                 human_survey_uuid=human_survey_uuid,
                 page=page,
                 page_size=page_size,
+                status=status,
+                updated_since=updated_since,
+                link_expired=link_expired,
             )
             batch = content.get("respondents") or []
             respondents.extend(batch)
@@ -7751,6 +7874,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         self,
         url_or_uuid: Optional[Union[str, UUID]] = None,
         expected_object_type: Optional[ObjectType] = None,
+        raw: bool = False,
     ) -> dict:
         """
         Generate a signed URL for pulling an object directly from Google Cloud Storage.
@@ -7766,6 +7890,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
                 - Alias URL (e.g., "https://expectedparrot.com/content/username/my-survey")
             expected_object_type (ObjectType, optional): If provided, validates that the
                 retrieved object is of the expected type (e.g., "survey", "agent")
+            raw (bool): Return the JSON as Coop stores it, without building an object
 
         Returns:
             dict: A response containing the signed_url for direct download
@@ -7810,7 +7935,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
 
             # Use get method for old format objects
             if not is_new_format:
-                return self.get(url_or_uuid, expected_object_type)
+                return self.get(url_or_uuid, expected_object_type, raw)
 
         # Send the request to the API endpoint with the resolved UUID
         response = self._send_server_request(
@@ -7842,17 +7967,19 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
             )
 
         if signed_url == "":  # it is in old format
-            return self.get(url_or_uuid, expected_object_type)
+            return self.get(url_or_uuid, expected_object_type, raw)
 
         try:
-            response = requests.get(signed_url)
+            response = requests.get(signed_url, timeout=time_left())
 
             self._resolve_gcs_response(response)
 
         except Exception:
-            return self.get(url_or_uuid, expected_object_type)
+            return self.get(url_or_uuid, expected_object_type, raw)
 
         object_dict = response.json()
+        if raw:
+            return object_dict
         resolved_type = expected_object_type or server_object_type or object_dict.get("edsl_class_name")
         if resolved_type in ("file_tree", "FileTree") and object_dict.get("file_tree_format") == 2:
             from edsl.file_trees.asset_transport import receive

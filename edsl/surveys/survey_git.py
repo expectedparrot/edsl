@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -159,7 +160,7 @@ def _read_questions_at_ref(path: Path, ref: str) -> list[dict]:
     manifest = _load_manifest_at_ref(path, ref)
     return [
         gitpkg.read_json_at_ref(path, f"questions/{question_id}.json", ref, error_cls=SurveyGitError)
-        for question_id in manifest.get("question_order", [])
+        for question_id in _manifest_question_ids(manifest)
     ]
 
 
@@ -243,9 +244,22 @@ def _load_manifest_at_ref(path: Path, ref: str) -> dict:
     return manifest
 
 
+def _is_question_id(value) -> bool:
+    """An id becomes a file name, and the package may be anyone's, so it must be
+    a single plain name."""
+    return isinstance(value, str) and re.fullmatch(r"[\w.-]+", value) is not None
+
+
+def _manifest_question_ids(manifest: dict) -> list[str]:
+    ids = list(manifest.get("question_order", []))
+    for question_id in ids:
+        if not _is_question_id(question_id):
+            raise SurveyError(f"Invalid question id in manifest: {question_id!r}")
+    return ids
+
+
 def _load_existing_order(path: Path) -> list[str]:
-    manifest = gitpkg.read_manifest_file(path)
-    return list(manifest.get("question_order", []))
+    return _manifest_question_ids(gitpkg.read_manifest_file(path))
 
 
 def _load_existing_package_state(path: Path) -> tuple[list[str], dict[str, dict]]:
@@ -405,9 +419,38 @@ def _write_metadata(path: Path, survey_dict: dict) -> None:
         target.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
 
 
+def renew_empty_memory_plan(survey: "Survey") -> None:
+    """An empty plan keeps the old wording of a question that was edited, and
+    loading makes a new one: the next push of the untouched copy would then commit
+    that difference."""
+    if not survey.memory_plan:
+        from .memory.memory_plan import MemoryPlan
+
+        survey.memory_plan = MemoryPlan(survey)
+
+
+def _own_files(path: Path) -> list[str]:
+    """The files edsl itself writes in a survey package."""
+    metadata = (
+        "memory_plan", "rule_collection", "question_groups", "state_steps", "name",
+        "questions_to_randomize", "options_to_pin", "scale_direction_randomization",
+        "question_sampling", "question_order",
+    )
+    names = ["manifest.json", "coop_info.json"]
+    names += [f"questions/{question_id}.json" for question_id in _load_existing_order(path)]
+    names += [f"metadata/{name}.json" for name in metadata]
+    return [name for name in names if (path / name).is_file()]
+
+
 def _refresh_instance_from_loaded(instance: "Survey", loaded: "Survey") -> None:
     accessor = instance.__dict__.get("_survey_git_accessor")
+    for key in [key for key in instance.__dict__ if key.startswith("_cached_")]:
+        del instance.__dict__[key]  # made from the old questions
     instance.__dict__.update(loaded.__dict__)
+    # The editor, navigator, exporter and memory plan point at their survey.
+    for value in instance.__dict__.values():
+        if getattr(value, "__dict__", {}).get("survey") is loaded:
+            value.survey = instance
     if accessor is not None:
         instance.__dict__["_survey_git_accessor"] = accessor
 
@@ -441,7 +484,7 @@ def _validate_package(path: Path) -> list[str]:
         question_order = []
     seen: set[str] = set()
     for question_id in question_order:
-        if not isinstance(question_id, str):
+        if not _is_question_id(question_id):
             errors.append(f"invalid question id in manifest: {question_id!r}")
             continue
         if question_id in seen:

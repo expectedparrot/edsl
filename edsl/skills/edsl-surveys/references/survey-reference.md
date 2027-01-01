@@ -737,22 +737,48 @@ q = QuestionFunctional(
 
 ### QuestionPydantic
 
-Use custom Pydantic models as response schemas.
+Use a Pydantic model for structured answers, including nested records.
+The saved question carries its JSON Schema, including local definitions,
+enums and constraints. Direct answer validation checks the schema and keeps
+the supplied JSON. Python-only validators run on the original model in memory.
+Express constraints needed after saving in JSON Schema or check them separately.
 
 ```python
 from edsl import QuestionPydantic
 from pydantic import BaseModel
 
+class Affiliation(BaseModel):
+    organization: str
+    role: str
+
 class PersonInfo(BaseModel):
     name: str
     age: int
     occupation: str
+    affiliations: list[Affiliation]
 
 q = QuestionPydantic(
     question_name="person",
-    question_text="Describe a person:",
+    question_text="Describe the person and their affiliations.",
     pydantic_model=PersonInfo
 )
+```
+
+An explicit `additionalProperties: false` beside a root `$ref` rejects all
+fields unless that root also declares them. Some older EDSL versions added
+this restriction to recursive models. If it was unintended, regenerate the
+question from the original Pydantic class and save a new package. Loading a
+schema preserves its written constraints.
+
+Earlier readers could drop nested constraints or reorder required fields.
+If an upgrade changes the survey digest, verify that the original survey,
+respondent and assignment order still match before importing a draft.
+Normal resume requires an exact digest match. An explicit import accepts
+a changed digest and revalidates every answer against the current survey.
+It leaves the original intact and writes a new draft only on success.
+
+```bash
+ep surveys take study.ep --import-draft old.json --draft checked.json
 ```
 
 ### QuestionMarkdown

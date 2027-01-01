@@ -10,7 +10,9 @@ from typing import Optional
 
 import click
 
-from edsl.cli_commands.jobs import _wait_for_remote_job, checked_assignment_summary
+from edsl.cli_commands.jobs import (
+    _wait_for_remote_job, apply_file_tree, checked_assignment_summary, file_tree_option,
+)
 from edsl.cli_shared import (
     EXIT_ERROR,
     EXIT_USAGE,
@@ -37,6 +39,7 @@ def register(app: click.Group) -> None:
     @click.option("--question", "-q", default=None, help="Question text.")
     @click.option("--agents", "--agent-list", "--agent_list", "--personas", "--persona-list", "--persona_list",
                   "agent_list", help="Use a saved AgentList (.ep or JSON) or a CSV with one respondent per row. CSV columns become traits.")
+    @file_tree_option
     @click.option("--scenarios", "--scenario-list", "--scenario_list", "scenario_list", help="Use a saved ScenarioList (.ep or JSON) or a CSV with one scenario per row.")
     @click.option("--models", "--model-list", "--model_list", "model_list", help="Run with every entry in a saved ModelList (.ep or JSON), including its saved settings.")
     @click.option("--model", "-m", default=None, help="Construct one model by name. Use --models FILE for a saved panel.")
@@ -66,7 +69,7 @@ def register(app: click.Group) -> None:
     @click.option("--save", default=None, help="Save Results JSON to file.")
     @click.option("--output", "-o", "output_path", default=None, help="Save Results to a file or .ep package.")
     @click.argument("input_path", required=False, type=click.Path(exists=True))
-    def run(jobs, survey, json_data, question, agent_list, scenario_list,
+    def run(jobs, survey, json_data, question, agent_list, scenario_list, file_tree,
             model_list, model, service, base_url, api_key_env, qtype, options, name, progress, background,
             wait, poll_interval, timeout, task_timeout, remote_inference_description,
             remote_inference_results_visibility, results_description, fresh,
@@ -80,6 +83,7 @@ def register(app: click.Group) -> None:
 
         \b
         Examples:
+          ep run --question "Review {{ scenario.file_tree }}" --file-tree paper.ep --model MODEL_ID --results_description "Paper review" -o review.ep
           ep run --question "What is 2+2?" --model gpt-4o --output results.ep
           ep run --question "Pick one." --type multiple_choice --options '["A","B"]' --name choice --output results.ep
           ep run --question "Rate your interest in {{ scenario.item }}." --type linear_scale --options '[1,2,3,4,5]' --name interest --agents people.csv --scenarios items.csv --models readers.ep --local -o ratings.ep
@@ -90,7 +94,6 @@ def register(app: click.Group) -> None:
           ep run --jobs jobs.ep --task-timeout 900 --output results.ep
           cat jobs.json | ep run --output results.json
         """
-        from edsl.jobs import Jobs
         from edsl.agents import AgentList as AgentListClass
         from edsl.scenarios import ScenarioList as ScenarioListClass
         from edsl.language_models import Model as ModelClass
@@ -170,7 +173,9 @@ def register(app: click.Group) -> None:
                         f"--agent_list requires AgentList, got {type(agents_obj).__name__}"
                     )
                 job.agents = agents_obj
-            if scenario_list:
+            if file_tree:
+                apply_file_tree(job, file_tree, scenario_list)
+            elif scenario_list:
                 scenarios_obj = load_list_input(scenario_list, ScenarioListClass, require_csv_rows=True)
                 if not isinstance(scenarios_obj, ScenarioListClass):
                     raise TypeError(

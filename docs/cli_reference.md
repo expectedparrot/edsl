@@ -378,6 +378,25 @@ For direct export without a draft, supply one object for a single interview or a
 echo '[{"count":20},{"count":28}]' | ep jobs take jobs.ep --answers - --respondent coding-agent -o responses.ep
 ```
 
+## Ask about a manuscript and figures
+
+Put the manuscript and figures in a dedicated folder. Check every file before capture. A remote job includes the whole snapshot, even files hidden in the write-up or absent from its links. A question that renders `{{ scenario.file_tree }}` gets named text sections and numbered binary attachments. Use a model that accepts the image formats in the tree.
+
+```bash
+ep file-trees create packet -o paper.ep -m "Paper and one figure"
+ep surveys create --question-type free_text --question-name review --question-text 'Assess the method in {{ scenario.file_tree }}' -o survey.ep
+ep jobs build --survey survey.ep --file-tree paper.ep -o review.ep
+ep jobs preview-prompt review.ep review --expect-files 1
+```
+
+Inspect `data.user_prompt` and `data.attachments` locally. The example expects one image. For a single question, you can also run directly once sharing and inference are authorized.
+
+```bash
+ep run --question 'Assess the method in {{ scenario.file_tree }}' --name review --file-tree paper.ep --model MODEL_ID --results_description "Methods review" -o results.ep
+```
+
+Both commands use the local committed snapshot as a single scenario with the key `file_tree`. This replaces any saved scenarios for that run. Use `--scenarios` instead for a ScenarioList. Use a separate output path to preserve the original package.
+
 ## Rehearse a saved job
 
 A researcher assigns 16 employees to two versions of a survey. One version shows four activities, the other five. Each employee should report only a count. Check the saved schedule and look up an interview index for each arm.
@@ -453,6 +472,11 @@ edsl humanize schema set <human_survey_uuid> --clear-javascript rating
 edsl humanize custom-js-access
 edsl humanize email-access
 edsl humanize respondents <human_survey_uuid> --page 1 --page_size 50
+edsl humanize respondents <human_survey_uuid> --all --status in_progress,completed
+edsl humanize respondents <human_survey_uuid> --updated-since 2026-06-01T12:00:00Z
+edsl humanize respondents <human_survey_uuid> --link-expired
+edsl humanize expire-links <human_survey_uuid> --agent-index 3 --agent-index 5
+edsl humanize reopen-links <human_survey_uuid> --respondent <respondent_uuid>
 edsl humanize events <human_survey_uuid> --limit 50
 edsl humanize events <human_survey_uuid> --all --output events.jsonl
 edsl humanize events <human_survey_uuid> --all --after <next_cursor> --output new.jsonl
@@ -471,6 +495,7 @@ edsl humanize deliveries wait <human_survey_uuid> <delivery_uuid> --timeout 60
 edsl humanize schedules create-one-time <human_survey_uuid> --name "Invite" --run_at 2026-07-05T12:00:00Z
 edsl humanize schedules create-cron <human_survey_uuid> --name "Weekly" --cron_expression "0 9 * * MON" --timezone America/New_York --max_jobs 4
 edsl humanize callbacks create <human_survey_uuid> --name "Transcript" --type human_survey_respondent.completed
+edsl humanize callbacks create <human_survey_uuid> --name "Started" --type human_survey_respondent.started --webhook-url https://example.org/hooks/survey
 edsl humanize callbacks list <human_survey_uuid>
 edsl humanize prolific list <human_survey_uuid>
 edsl humanize prolific get <human_survey_uuid> <study_id>
