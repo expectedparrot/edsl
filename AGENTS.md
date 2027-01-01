@@ -72,6 +72,8 @@ run `ep skills show NAME --reference SKILL.md`.
 | Compare categorical predictions or raters | `edsl-results-classification` | `ep results classification --help`, `ep results agreement --help` |
 | Calibrate or diagnose survey weights | `edsl-results-weighting` | `ep results rake --help`, `ep results weights --help` |
 | Summarize or export saved answers | `edsl-results` | `ep results select --help` |
+| Query nested answers or combine surveys in SQLite or DuckDB | `edsl-results-database` | `ep results sql --help`, `ep results export --help` |
+| Analyze recorded inference costs and failures by model | `edsl-results-inference` | `ep results cost --help`, `ep results sql --help` |
 
 Use help to resolve missing flags, schemas before constructing serialized JSON,
 and `ep schema list` when choosing an unfamiliar question type. Once the needed

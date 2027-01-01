@@ -593,6 +593,172 @@ Pass the Results file positionally or with `--file` to `columns`, `select`, `hea
 
 `edsl results columns` and `edsl results select` accept `.ep`, `.json`, and `.json.gz` Results files.
 
+### Query nested answers in memory
+
+Run `python examples/relational_results.py` for a self-contained example with no saved file or model calls. To analyze your own Results, run a read-only SQLite query directly against the package. For example, count how many interviews ranked each option first.
+
+```bash
+ep results sql visits.ep --relational --describe
+ep results sql visits.ep --relational --query "SELECT question_name, option, COUNT(*) AS first_place FROM rankings WHERE rank = 1 GROUP BY 1, 2 ORDER BY 1, 3 DESC, 2"
+```
+
+The description includes `data.tables` with column types, counts and keys, `data.views` with their join fields, and runnable SQL in `data.examples`. Each nested table also has an `example_query` joining it to its immediate parent. Use the same selection for discovery and querying. For example, `--column answer.preference` only loads that answer and its metadata. An additional `--table roster roster.csv` stays flat and can be joined to `interviews`.
+
+In Python, `database_schema()` returns the same dictionary as the CLI's `data`. The query returns an EDSL Dataset.
+
+```python
+schema = results.database_schema()
+first_choices = results.sql(schema["examples"]["first_choices"], shape="relational")
+print(first_choices.to_dicts())
+```
+
+Each of those calls builds a fresh in-memory database. Relational queries use `interviews` and retain qualified names such as `"agent.name"`. The default SQL shape still queries `self`.
+
+#### Reuse a snapshot for several queries
+
+Open a session to build the database once. Source edits appear the next time you enter the context. The connection closes at the end of the block and the returned Datasets remain available. Pass `engine="duckdb"` for DuckDB.
+
+```python
+with results.database() as db:
+    examples = db.schema()["examples"]
+    inventory = db.sql(examples["question_inventory"])
+    costs = db.sql(examples["inference_costs"])
+```
+
+For comparing related surveys, waves or model runs, supply one name per Results object. The names become `result_set_id` values in the database.
+
+```python
+from edsl.results import ResultsDatabase
+
+study = ResultsDatabase({"pilot": pilot_results, "main": main_results})
+with study as db:
+    print(db.sql("SELECT result_set_id, interview_count FROM result_sets").to_dicts())
+    print(db.sql(db.schema()["examples"]["question_inventory"]).to_dicts())
+
+study.to_database("study.sqlite")
+```
+
+The last line builds a new file from the sources. Use a fresh path each time. The suffix selects the file format independently of the session engine. Each set has its own questions and agents, even when names match. Check question wording and options before pooling answers. To follow people across surveys, join on a shared respondent identifier you collected. Keep separate files when access or retention rules differ.
+
+### Explore Results in a single offline HTML file
+
+Follow [one interview through the explorer](en/latest/guides/results_database.mdx) to see where each answer appears and run the sample queries.
+
+Open the exported file directly in a modern browser. It includes the SQLite database, the sql.js WebAssembly runtime and the interface. It works without a server or internet connection. Try `python examples/results_explorer.py` for a synthetic two-wave travel survey.
+
+```bash
+ep results export visits.ep --column 'answer.*' -o visits.html
+```
+
+Choose a question in **Survey overview**. For categorical questions, rankings, checkboxes and simple lists, select a bar to filter the response rows. Percentages count distinct interviews against non-null answers to that question version. An interview can select several options. For rankings, the chart counts first choices. Select **View SQL** to inspect the query. For other answer structures, inspect the recorded rows and their related tables.
+
+Select a table or view in the sidebar to query it. Expand **Columns and joins** for field types and links. The **SQL editor** runs one SQLite SELECT or WITH query at a time. Press Ctrl+Enter or Command+Enter to run. Queries see all embedded sets. Sorting, search and CSV download apply to the current preview, capped at 2,000 rows and possibly fewer for wide records. For larger analyses, download the full SQLite snapshot or use the CLI.
+
+```python
+results.to_explorer("visits.html", title="Travel survey", columns=["answer.*"])
+
+from edsl.results import ResultsDatabase
+
+study = ResultsDatabase({"pilot": pilot_results, "main": main_results}, columns=["answer.*"])
+study.to_explorer("waves.html", title="Survey waves")
+```
+
+An open SQLite session can also save its current snapshot with `db.to_explorer("session.html")`. For DuckDB, call `to_explorer` outside the session to build a SQLite snapshot from the sources. Choose a new filename each time. The browser loads the database into memory.
+
+**Anyone with the page can extract the whole embedded database.** Without explicit column selections, it can include prompts, raw replies, exception text and agent details. Review free text and question metadata even in an answers-only export. The interface's search and filters only affect the display.
+
+### Export nested answers to SQLite or DuckDB
+
+[How Results become SQL tables](en/latest/guides/results_database.mdx) explains when an answer gets a column or a child table and how to count two independent lists.
+
+```bash
+ep results export visits.ep -o visits.sqlite
+ep results export visits.ep --column agent.name --column 'answer.*' -o visits.duckdb
+```
+
+In Python, use `results.to_database("visits.sqlite")`. It returns the same table counts that the CLI reports in `data.tables`. Use a new destination each time. SQLite is built in. DuckDB requires the optional `duckdb` Python package in the environment running the export.
+
+The default interview fields are agent, scenario, model, iteration and answer. **Full databases can also contain sensitive prompts, raw provider replies and exception messages.** Use `--column` (Python `columns=[...]`) to restrict fields before sharing. Explicit selections keep the selected fields, their nested data and selected answer metadata. The separate agent, scenario, model and execution tables stay empty. For multiple sets, selectors apply to each source. Filters and limits apply to interviews before expansion. The export builds its tables in memory and uses the shapes observed in those interviews.
+
+Column names resolve against the full input, so requested columns remain available even when a filter or limit returns no rows. A full export keeps source details and task history when every interview is retained. When any interviews are excluded, the export omits unlinked task history because it may describe excluded interviews.
+
+- `interviews` contains one row per Result. Its `_id` is local to the export.
+- Each observed list creates a table. For example, `answer.tags` becomes `answer__tags`. Each row has its own `_id`, a `_parent_id` pointing to the immediate parent's `_id`, a zero-based `_index` and the item in `value`. Duplicates keep their positions.
+- Dictionaries add dotted columns such as `"value.city"`. A list inside a visit record becomes `answer__visits__tags`. Directly nested arrays use the suffix `__items`. Name collisions get numbered suffixes starting at `_2`.
+- The parent keeps structured values as JSON text. An empty list gives `[]` and zero children. A null or missing field gives SQL NULL. Incompatible types in the same column use JSON text for each non-null cell.
+
+For example, count interviews mentioning each mode of transport, even if a person listed it twice.
+
+```sql
+SELECT value AS mode, COUNT(DISTINCT _parent_id) AS interviews
+FROM answer__tags
+GROUP BY value
+ORDER BY interviews DESC, mode;
+```
+
+To keep a visit with no tags, join its tags with a left join.
+
+```sql
+SELECT i."agent.name", v."value.city", v."value.score", t.value AS tag
+FROM interviews i
+JOIN answer__visits v ON v._parent_id = i._id
+LEFT JOIN answer__visits__tags t ON t._parent_id = v._id
+ORDER BY i._id, v._index, t._index;
+```
+
+Run [the local example](../examples/relational_results.py) with `python examples/relational_results.py visits.sqlite` to create a sample database. It also shows how to count two independent lists without multiplying their rows.
+
+#### Question metadata and SQL views
+
+Use `responses` to look up any selected answer by `interview_id` and `question_id`. An explicit null has a row with SQL NULL in `answer_json`. An absent answer key has no row. The nullable `presented` flag records exposure separately. When the flag is NULL, presentation is unknown.
+
+Join `questions` by `question_id` for the question type, text, options, labels and matrix definitions. Each distinct version among exported answers has its own ID, even if the name is the same. Stored interview metadata takes precedence over the survey. Where available, the recorded menu supplies the option order. The `question_options` table has one row per option with its position and optional label. The presence of an option alone does not establish exposure.
+
+The CLI lists the following views in `data.views`. All include `result_set_id`, `interview_id`, `question_id`, `question_name` and `question_type`. Positions in the views and `question_options` start at one. The generic list tables retain zero-based indexes.
+
+| View | Question types | What each row represents |
+| --- | --- | --- |
+| `rankings` | Rank | One ranked `option` with `rank` and optional `choice_value` |
+| `selections` | Checkbox, checkbox with other, Top K | One selected `option` in saved order |
+| `allocations` | Budget, demand, distribution | An `option` and numeric `allocation` in budget units, quantity or probability |
+| `matrix_responses` | Matrix, matrix with text, checkbox matrix, side by side | One choice or entry per `item`, with `column_name`, `field_name`, `numeric_value` and `text` where applicable |
+| `interview_turns` | Interview, group discussion | One `turn` with `speaker`, newline-joined `text` and available stage, kind, round and private audience metadata |
+| `inference_calls` | Any with recorded inference evidence | One interview and question with model, token counts, cost, cache status, attempts and validation status |
+
+#### Agents, scenarios and inference details
+
+In a full database, join `interviews` to `agents`, `scenarios` and `models` by `agent_id`, `scenario_id` and `model_id`. The same keys lead to `agent_traits`, `scenario_fields` and `model_parameters`. Use the model on `inference_calls` to account for a question-specific override.
+
+Join `prompts`, `raw_responses`, `validations` and `inference_usage` on **both** `interview_id` and `question_id`. A failed task may have evidence without an answer. In `exceptions`, entries from task history have a `result_set_id` and `history_index`. Their interview and question IDs are NULL because the history can contain only failed interviews.
+
+For example, compare recorded costs by model while keeping `fresh`, `cached` and `unknown` records separate.
+
+```sql
+SELECT result_set_id, model, question_type, cache_status,
+       COUNT(*) AS records, COUNT(cost_usd) AS priced,
+       AVG(cost_usd) AS mean_recorded_usd
+FROM inference_calls
+GROUP BY result_set_id, model, question_type, cache_status;
+```
+
+Missing prices and token counts are NULL. The view keeps `output_tokens` and `thinking_tokens` separate. When saved counts are absent, provider usage supplies the fallback, with known reasoning tokens subtracted from the completion total. A single record can cover multiple attempts. Recorded prices alone do not establish what was billed.
+
+#### Combining answer views
+
+For example, find how much each person budgeted for their first choice in the travel example.
+
+```sql
+SELECT i."agent.name", r.option, a.allocation
+FROM rankings r
+JOIN allocations a USING (interview_id, option)
+JOIN interviews i ON i._id = r.interview_id
+WHERE r.question_name = 'preference' AND r.rank = 1
+  AND a.question_name = 'spending'
+ORDER BY i._id;
+```
+
+The views read the exported `response_items` and `transcript_turns` tables. Empty selections produce no item rows. Use `responses.answer_json` to inspect the original structure, including empty arrays and non-text content. Export again to refresh the snapshot after editing Results.
+
 ## Live Tests
 
 ```bash

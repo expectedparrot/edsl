@@ -149,6 +149,8 @@ Inspect prompts and raw responses when diagnosing validation failures. Report mi
 
 ## Filter, export, and reshape
 
+See [How Results become SQL tables](/en/latest/guides/results_database) to explore a survey offline, find nested answers and count interviews without double-counting list items.
+
 Filter a Results object before selecting columns when you need to preserve its study context. Use a Dataset or pandas DataFrame for grouping and reshaping. Export to CSV with `results.select(...).to_csv("answers.csv")` or use the [CLI Guide](/en/latest/cli) for bounded previews and file exports.
 
 Use [Dataset](/en/latest/dataset) for tabular transformations. Put record identifiers and treatment labels in scenarios before execution; they remain available in results even if they are not inserted into question text. [Human validation](/en/latest/research/human_validation#match-predictions-to-reviewed-labels) demonstrates matching external labels by record identifier and checking for duplicate matches.

@@ -59,6 +59,7 @@
         "pages": [
           "en/latest/guides/survey_logic",
           "en/latest/guides/importing_data",
+          "en/latest/guides/results_database",
           "en/latest/guides/experimental_conditions",
           "en/latest/guides/survey_randomization",
           "en/latest/guides/randomization_visual_tutorial",

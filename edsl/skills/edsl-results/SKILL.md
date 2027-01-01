@@ -18,6 +18,8 @@ SQL JSON previews default to 20 rows. In scripts, use `--all-rows` and check `da
 
 With `ep results select`, repeat `--column` for aligned fields. `--limit` restricts returned rows. To set a CSV heading, use `ep results export results.ep --field answer.rating Rating -o report.csv`. For mixed forms, pair `[answer.NAME]` with `[question_type.NAME_question_type]` on each row.
 
+- For nested answers, SQLite or DuckDB exports and multi-survey sessions, see `edsl:edsl-results-database`. Start with `ep results sql results.ep --relational --describe`. Full databases can include sensitive prompts, replies and exception text. Use explicit `--column` selections before sharing.
+- For SQL analysis of recorded prices, token counts, retries and failed calls, see `edsl:edsl-results-inference`.
 - For grouped or weighted percentages use `ep results rate --help`. `--all-options` includes unused choices. Add `--among-offered` for respondent-specific menus.
 - For recorded display, add `--exposure NAME` to `ep results sql`. Keep unknown `[presented.NAME]` separate from false, regardless of the answer.
 - For Humanize events use `ep results event-summary` with full downloads. For coverage, failures and denominators see `edsl:edsl-results-validation`.

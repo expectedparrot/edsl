@@ -580,6 +580,11 @@ class DataOperationsBase:
             cursor = conn.execute(query)
             col_names = [desc[0] for desc in cursor.description]
             rows = cursor.fetchall()
+        return self._sql_dataset(col_names, rows, transpose, transpose_by)
+
+    @staticmethod
+    def _sql_dataset(col_names, rows, transpose, transpose_by):
+        """Format query results consistently for all SQL shapes."""
         from .dataset import Dataset
 
         if transpose or transpose_by:
