@@ -227,6 +227,8 @@ function activateView(view) {
   document.getElementById("transcript-panel").hidden = !transcript;
   document.getElementById("table-tab").classList.toggle("active", !transcript);
   document.getElementById("transcript-tab").classList.toggle("active", transcript);
+  const download = document.getElementById("download-csv");
+  if (download) download.title = transcript ? "Download this interview as CSV" : "Download visible rows as CSV";
 }
 
 function renderTranscript() {
@@ -446,10 +448,22 @@ function csvCell(value, column, row) {
   return `"${string.replaceAll('"', '""')}"`;
 }
 
+// The Transcript tab shows one interview, with every answer: the table's
+// search and column choice do not apply there.
+function onTranscript() {
+  return !document.getElementById("transcript-panel").hidden;
+}
+
+function shownRows() {
+  if (!onTranscript()) return filteredRows();
+  const shown = DATA.transcript_rows[state.transcriptIndex];
+  return (DATA.rows || []).filter(row => shown && row["#"] === shown.index);
+}
+
 function shownCsv() {
-  const columns = DATA.columns.filter(column => state.visibleColumns.has(column));
+  const columns = DATA.columns.filter(column => onTranscript() || state.visibleColumns.has(column));
   const header = columns.map(value => csvCell(value, "", {})).join(",");
-  const body = filteredRows().map(row =>
+  const body = shownRows().map(row =>
     columns.map(column => csvCell(row[column], column, row)).join(",")
   );
   return [header, ...body].join("\n");

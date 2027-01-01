@@ -1,5 +1,6 @@
 """Package previews should work offline in an opaque frame."""
 
+import csv
 import json
 import os
 from contextlib import contextmanager
@@ -350,3 +351,60 @@ def test_embedded_copy_uses_automatic_methods_when_available(tmp_path):
         button.click()
         assert frame.evaluate("window.selectionCopy === window.copied")
         expect(frame.get_by_role("dialog")).to_be_hidden()
+
+
+def test_embedded_transcript_downloads_only_the_interview_on_screen():
+    names = ["Ana", "Ben", "Chloe"]
+    html = render_collection_html(
+        embedded=True,
+        title="Survey results",
+        subtitle="",
+        facts=[],
+        columns=["#", "agent.name", "answer.q"],
+        rows=[
+            {"#": i, "agent.name": name, "answer.q": f"from {name}"}
+            for i, name in enumerate(names, 1)
+        ],
+        raw={},
+        transcript_rows=[
+            {
+                "index": i,
+                "label": name,
+                "agent": {"name": name},
+                "questions": [{"name": "q", "text": "Q", "answer": f"from {name}"}],
+            }
+            for i, name in enumerate(names, 1)
+        ],
+    )
+
+    def download(page, frame, has_answer=True):
+        with page.expect_download() as saved:
+            frame.locator("#download-csv").click()
+        with open(saved.value.path(), encoding="utf-8", newline="") as file:
+            rows = list(csv.DictReader(file))
+        assert all(("answer.q" in row) is has_answer for row in rows)
+        return [row["agent.name"] for row in rows]
+
+    with _preview(html) as (page, frame, expect):
+        button = frame.locator("#download-csv")
+        frame.get_by_text("File details", exact=True).click()
+        assert download(page, frame) == names
+        # The table's search must not change which interview is saved.
+        frame.get_by_role("searchbox").fill("Ana")
+        assert download(page, frame) == ["Ana"]
+        frame.get_by_role("button", name="Transcript", exact=True).click()
+        expect(button).to_have_attribute("title", "Download this interview as CSV")
+        assert download(page, frame) == ["Ana"]
+        frame.get_by_role("button", name="Next agent").click()
+        expect(frame.locator("#transcript-content")).to_contain_text("from Ben")
+        assert download(page, frame) == ["Ben"]
+        frame.get_by_role("button", name="Table", exact=True).click()
+        expect(button).to_have_attribute("title", "Download visible rows as CSV")
+        assert download(page, frame) == ["Ana"]
+        # A column hidden in the table is still on screen in the transcript.
+        frame.get_by_role("button", name="Columns", exact=True).click()
+        frame.locator('[data-column="answer.q"]').uncheck()
+        assert download(page, frame, has_answer=False) == ["Ana"]
+        frame.get_by_role("button", name="Transcript", exact=True).click()
+        expect(frame.locator("#transcript-content")).to_contain_text("from Ben")
+        assert download(page, frame) == ["Ben"]
