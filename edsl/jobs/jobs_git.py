@@ -343,13 +343,13 @@ def _read_job_from_tree(path: Path) -> "Jobs":
 
 
 def _read_embedded_survey(path: Path):
-    from edsl.surveys import Survey
+    from edsl.surveys import Survey, survey_git
 
     manifest = _read_json_file(path / "manifest.json")
     survey_dict = {
         "questions": [
             _read_json_file(path / "questions" / f"{question_id}.json")
-            for question_id in manifest.get("question_order", [])
+            for question_id in survey_git._manifest_question_ids(manifest)
         ],
         "memory_plan": _read_optional_json_file(
             path / "metadata" / "memory_plan.json", {}

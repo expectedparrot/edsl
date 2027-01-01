@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import warnings
@@ -718,8 +721,15 @@ def _read_safe_config_structure(text: str) -> dict:
 
 
 def _build_safe_config(structure: dict) -> str:
-    """Render the minimal, command-free config from ``_read_safe_config_structure``."""
-    out = [f"[core]\n\trepositoryformatversion = {structure['rfv']}\n\tbare = false\n"]
+    """Render the minimal, command-free config from ``_read_safe_config_structure``.
+
+    ``useReplaceRefs``: a package can carry ``refs/replace``, which would show
+    other content under a commit's id. ``fileMode``: unpacking an ``.ep`` drops
+    the executable bit, which is not a change."""
+    out = [
+        f"[core]\n\trepositoryformatversion = {structure['rfv']}\n\tbare = false\n"
+        "\tuseReplaceRefs = false\n\tfileMode = false\n"
+    ]
     if structure["extensions"]:
         out.append(
             "[extensions]\n"
@@ -763,10 +773,12 @@ def _sanitize_package_git(worktree: Path) -> None:
     #   config.worktree      -> per-worktree config (command-valued keys)
     #   worktrees/           -> linked-worktree metadata (its own config/hooks)
     #   objects/info/alternates -> alternate object stores
+    #   info/grafts          -> shows commits with other parents
     redirects = [
         git_dir / "commondir",
         git_dir / "config.worktree",
         git_dir / "objects" / "info" / "alternates",
+        git_dir / "info" / "grafts",
     ]
     for target in redirects:
         if target.is_file() or target.is_symlink():
@@ -840,11 +852,32 @@ def git(
     capture: bool = False,
     error_cls: Type[Exception] = GitPackageError,
     env: Optional[dict[str, str]] = None,
+    timeout: Optional[float] = None,
 ) -> str:
-    completed = run_git(["git", "-C", str(path), *args], error_cls=error_cls, env=env)
+    completed = run_git(
+        ["git", "-C", str(path), *args], error_cls=error_cls, env=env, timeout=timeout
+    )
     if capture:
         return completed.stdout
     return ""
+
+
+@functools.lru_cache(maxsize=256)
+def _filters_off(*where: str) -> tuple[str, ...]:
+    """Options that switch off every filter in the machine's git config (such as
+    Git LFS), which a package's ``.gitattributes`` could name. ``where`` is
+    ``-C <path>`` or nothing."""
+    listed = subprocess.run(
+        ["git", *where, "config", "-z", "--name-only", "--get-regexp", r"^filter\."],
+        text=True,
+        capture_output=True,
+    ).stdout
+    drivers = sorted({name.rpartition(".")[0] for name in listed.split("\0") if name})
+    settings = ("clean=", "smudge=", "process=", "required=false")
+    return tuple(
+        option for driver in drivers for setting in settings
+        for option in ("-c", f"{driver}.{setting}")
+    )
 
 
 def run_git(
@@ -852,6 +885,7 @@ def run_git(
     *,
     error_cls: Type[Exception] = GitPackageError,
     env: Optional[dict[str, str]] = None,
+    timeout: Optional[float] = None,
 ) -> subprocess.CompletedProcess:
     auth_config_path = env.get("EDSL_GIT_AUTH_CONFIG") if env else None
     # Defense in depth on every git invocation, so even a config/hook that
@@ -886,16 +920,23 @@ def run_git(
             "maintenance.autoDetach=false",
             "-c",
             "gc.autoDetach=false",
+            *_filters_off(*(command[1:3] if command[1] == "-C" else ())),
             *command[1:],
         ]
     try:
-        return subprocess.run(
+        run = subprocess.run if timeout is None else _run_with_time_limit
+        return run(
             exec_command,
             check=True,
             text=True,
             capture_output=True,
             env={**os.environ, **env} if env else None,
+            **({} if timeout is None else {"timeout": timeout}),
         )
+    except subprocess.TimeoutExpired as exc:
+        raise error_cls(
+            command=command, stderr=f"Stopped after {timeout:.0f} seconds."
+        ) from exc
     except subprocess.CalledProcessError as exc:
         raise error_cls(
             command=command, stderr=exc.stderr or "", stdout=exc.stdout or ""
@@ -906,6 +947,31 @@ def run_git(
                 Path(auth_config_path).unlink()
             except FileNotFoundError:
                 pass
+
+
+def _run_with_time_limit(command, *, timeout, check, capture_output, **kwargs):
+    """``subprocess.run`` whose time limit also ends the command's children.
+    Git talks to a server through a child, which would keep the output open. In
+    a session of its own it has no terminal to ask for a password either."""
+    with subprocess.Popen(
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+        **kwargs,
+    ) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except BaseException:
+            process.kill()
+            if hasattr(os, "killpg"):
+                with contextlib.suppress(OSError):  # its children have ended too
+                    os.killpg(process.pid, signal.SIGKILL)
+            raise
+    completed = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+    completed.check_returncode()
+    return completed
 
 
 def _display_git_command(command: list[str]) -> str:
@@ -931,7 +997,6 @@ def git_url_host(url: str) -> str:
 def coop_git_host() -> Optional[str]:
     """``scheme://host[:port]`` of Expected Parrot's git host, as Coop reports it;
     None when Coop can't be asked or reports none."""
-    import contextlib
     import sys
 
     from edsl.coop import Coop
@@ -997,6 +1062,16 @@ def read_manifest_file(path: Path) -> dict:
 def write_manifest_dict(path: Path, manifest: dict) -> None:
     (path / "manifest.json").write_text(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+    )
+
+
+def holds_only_plain_files(path: Path, ref: str) -> bool:
+    """Whether ``ref`` has no symlink, submodule or other special entry."""
+    entries = git(path, "ls-tree", "-r", "-z", "--full-tree", ref, capture=True)
+    return all(
+        entry.split(" ", 1)[0] in ("100644", "100755")
+        for entry in entries.split("\0")
+        if entry
     )
 
 
