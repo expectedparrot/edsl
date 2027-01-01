@@ -1,0 +1,120 @@
+# Sandboxed agent interviews
+
+A `QuestionAgentTask` gives an agent tools for one question. Each interview
+has its own workspace and conversation, including across ordinary questions
+and validation retries. For example, [sales.py](sales.py) pairs two sales
+desks with different data. Each writes `report.md`, answers a multiple-choice
+question with tools disabled, and revises the report only if the answer is Yes.
+
+## Run the example
+
+Use a checkout of this branch with EDSL installed. Install the optional
+Modal SDK with `python -m pip install modal==1.7.1` and authenticate with Modal.
+The example expects a Modal Secret named `anthropic-api-key` containing
+`ANTHROPIC_API_KEY`. Running it starts two billable sandboxes and calls
+Anthropic. Choose a new output directory.
+
+```sh
+python examples/agent_tasks/sales.py examples/agent_tasks/runs/demo
+ep validate --file examples/agent_tasks/runs/demo/interviews.ep
+```
+
+Open `replay.html` in that directory. Replay steps through questions, tool
+calls, rejected responses, corrections, and accepted files. Compare agents
+shows their timelines and file changes side by side. To reopen the data
+without starting another run, use the saved Results.
+
+```python
+from edsl import Results
+
+results = Results.git.load("examples/agent_tasks/runs/demo/interviews.ep", sync_coop=False)
+row = results[0]
+print(row.agent_session["status"], row.answer)
+print(row.agent_files("draft")["report.md"])
+if row.answer["revise"] is not None:
+    print(row.agent_files("revise")["report.md"])
+results.export_agent_replay("another-replay.html")
+```
+
+## Build a job
+
+```python
+from edsl import FileTree, Model, QuestionAgentTask, Scenario, Survey
+from edsl.agent_tasks import AgentRuntime, ModalSandbox, Pi
+
+task = QuestionAgentTask(
+    question_name="check",
+    question_text="Read data.csv. Write the sum of x to total.txt and summarize it.",
+    files="project",
+    outputs=["total.txt"],
+)
+scenario = Scenario({"project": FileTree({"data.csv": "x\n12\n18\n30\n"})})
+job = Survey([task]).by(scenario).by(Model("claude-haiku-4-5", service_name="anthropic"))
+runtime = AgentRuntime(
+    sandbox=ModalSandbox(model_secret="anthropic-api-key"),
+    harness=Pi(trace_files=("data.csv", "total.txt")),
+    max_tool_calls=12,
+    timeout=180,
+)
+results = job.run(agent_runtime=runtime, max_concurrency=2, stop_on_exception=True)
+print(results[0].agent_files("check")["total.txt"])
+```
+
+- `files` names one scenario FileTree for the whole interview. Declare it
+  once or use the same field throughout. EDSL copies it once at startup.
+  Without it the workspace starts empty. Every task has access to the whole
+  workspace. `outputs` selects required files to collect after the task.
+  An already existing file satisfies this requirement. To validate content,
+  pass `checks={"check": callable}` to AgentRuntime. The callable receives
+  the output FileTree and may raise ValueError with feedback for the agent.
+  Never execute untrusted output on the controller.
+- `job.run_async(agent_runtime=runtime)` is the async equivalent. Interviews
+  run in assignment order with up to four concurrent sandboxes by default.
+  Each iteration gets a fresh sandbox. Within an interview one model handles
+  all turns. The model ID and service select a Pi model. Pi controls sampling.
+- The local controller handles assignment, rendering, answer validation,
+  routing and Results. Pi runs inside Modal and calls the model provider.
+  Survey and Jobs packages carry no runtime configuration. Supply the runtime
+  explicitly on every run. No EDSL response cache, background submission or
+  job offload is used. Use fixed question order, direct-response questions
+  and ordinary skip rules. The agent retains the full conversation, regardless
+  of survey memory settings.
+- A bad answer or missing output gets one correction in the same conversation
+  unless `skip_retry=True`. By default, failures retain prior answers, accepted
+  snapshots and a failure event. Inspect `row.agent_session["status"]`.
+  Use `stop_on_exception=True` to raise and cancel other interviews.
+- `results.compute_job_cost()` sums reported Pi model cost estimates in USD.
+  It excludes sandbox charges and any calls made by code inside the sandbox.
+  `row.agent_session["estimated_model_cost_usd"]` is null when usage is missing.
+  Tool and time limits do not impose a dollar cap.
+
+## Credentials, files and other runtimes
+
+The Modal adapter supports Anthropic and OpenAI. Use a named Modal Secret or
+`ModalSandbox(env_file=Path("agent.env"))`. Only the selected service key is
+read for authentication. To allow requests to Expected Parrot, set
+`enable_ep=True` with `ep_secret` or include `EXPECTED_PARROT_API_KEY` in that
+file. Modal replaces placeholder headers on outbound HTTPS requests to the
+selected domains and blocks other destinations. The controller's Modal token
+and environment file stay outside the workspace. Use narrowly scoped accounts.
+The agent can use the services you authorize.
+
+Review inputs before uploading them. Project files and model-visible text can
+reach the model provider. Results retain the input scenario, responses, event
+log and accepted output files. Replay includes the text of saved outputs.
+Pi only records read/write/edit previews for paths in `trace_files`, which
+defaults to empty. Shell arguments and shell output are omitted. Treat both
+Results and the standalone HTML as sensitive.
+
+The default image includes Node, Pi and the `ep` CLI. Extend it with
+`edsl.agent_tasks.modal.agent_image().apt_install(...)` and pass the resulting
+image to `ModalSandbox(image=...)`. Modal runs the agent as an unprivileged
+worker with a five-minute sandbox lifetime and a 4 MiB limit per snapshot.
+
+For another runtime, pass an async context manager factory to `sandbox`.
+It receives the assigned model and yields a workspace with `put` and `get`.
+Pi additionally needs `open_agent()`, a bidirectional JSON channel to the
+bundled `native.mjs` worker. A different harness can implement `connect` and
+yield a session with `ask(prompt, tools=...)`. The harness must enforce tool
+permissions and limits. See the [protocols](../../edsl/agent_tasks/runner.py)
+and the [offline tests](../../tests/agent_tasks/test_runner.py).

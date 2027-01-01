@@ -566,6 +566,20 @@ class Result(Base, UserDict):
         return self.data["answer"]
 
     @property
+    def agent_session(self):
+        """Recorded steps and file snapshots, or None for an ordinary interview."""
+        return self.metadata.get("agent_session")
+
+    def agent_files(self, question_name: str):
+        """Restore the accepted FileTree at the end of a task."""
+        from edsl.file_trees import FileTree
+
+        snapshots = (self.agent_session or {}).get("files", {})
+        if question_name not in snapshots:
+            raise KeyError(f"No agent snapshot for {question_name!r}")
+        return FileTree.from_dict(snapshots[question_name])
+
+    @property
     def metadata(self) -> dict[str, Any]:
         """Return arbitrary JSON-compatible metadata for this result."""
         return self.data["metadata"]

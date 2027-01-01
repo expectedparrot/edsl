@@ -77,6 +77,7 @@ _EXPORT_TO_MODULE = {
     "Evaluation": "evaluations",
     "EvaluationPlan": "evaluations",
     # questions
+    "QuestionAgentTask": "questions",
     "QuestionFreeText": "questions",
     "QuestionEdit": "questions",
     "QuestionGroupDiscussion": "questions",

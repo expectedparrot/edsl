@@ -17,6 +17,7 @@ from edsl.cli_shared import (
     private_output,
     read_json_file,
 )
+from edsl.interviews.direct import has_dynamic_options
 from edsl.questions.exceptions import QuestionAnswerValidationError
 
 _REPORT_COLUMNS = (
@@ -51,15 +52,6 @@ def _read_menus(path, survey):
     if unknown:
         error("USAGE_ERROR", f"Unknown questions in --displayed-options: {sorted(unknown)}.", exit_code=EXIT_USAGE)
     return menus
-
-
-def has_dynamic_options(question):
-    from edsl.questions.question_base_gen_mixin import TemplateRenderer
-
-    declared = getattr(question, "question_options", None)
-    return isinstance(declared, (str, dict)) or (
-        isinstance(declared, list) and any(TemplateRenderer.has_jinja_syntax(v) for v in declared)
-    )
 
 
 def menu_contract_guidance(path, questions):

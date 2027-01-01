@@ -164,6 +164,7 @@ question_purpose = {
     "multiple_choice": "When options are known and limited",
     "multiple_choice_with_other": "When options are known but you want to allow for custom responses",
     "checkbox_with_other": "When multiple options can be selected and custom responses are allowed",
+    "agent_task": "Perform work and collect files in a sandboxed interview",
     "free_text": "When options are unknown or unlimited",
     "edit": "When respondents should revise supplied text",
     "checkbox": "When multiple options can be selected",

@@ -10,6 +10,7 @@ from ..base import Base
 from .jobs_runner_status import JobsRunnerStatus
 
 if TYPE_CHECKING:
+    from ..agent_tasks import AgentRuntime
     from ..questions.question_base import QuestionBase
     from ..surveys import Survey
     from ..buckets import BucketCollection
@@ -91,6 +92,7 @@ class RunEnvironment:
     )
     key_lookup: Optional["KeyLookup"] = None
     jobs_runner_status: Optional["JobsRunnerStatus"] = None
+    agent_runtime: Optional["AgentRuntime"] = None
 
 
 @dataclass

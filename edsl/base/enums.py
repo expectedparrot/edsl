@@ -18,6 +18,7 @@ class QuestionType(EnumWithChecks):
 
     MULTIPLE_CHOICE = "multiple_choice"
     YES_NO = "yes_no"
+    AGENT_TASK = "agent_task"
     FREE_TEXT = "free_text"
     URL = "url"
     RANK = "rank"
