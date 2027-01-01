@@ -79,3 +79,12 @@
 .roleturn span {color:var(--accent);font-weight:600}
 .roleturn small {font-size:13px;color:var(--muted);overflow-wrap:anywhere}
 @media(max-width:650px){.roleturn{grid-template-columns:1fr 1fr}.roleturn small{grid-column:1/-1}}
+
+.forkpanel {padding:18px 22px;margin:0 0 16px}
+.forkbase {font-size:14px;color:var(--muted);overflow-wrap:anywhere}
+.forkgrid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));gap:12px;margin-top:16px}
+.forkpath {display:grid;gap:2px;align-content:start;justify-items:start;text-align:left;white-space:normal;overflow-wrap:anywhere;background:#ecf5ef;color:var(--ink);border:1px solid transparent;border-radius:9px;padding:14px}
+.forkpath strong {font-size:21px;line-height:1.25;max-width:100%}
+.forkpath .cap {color:var(--accent);margin-bottom:6px;max-width:100%}
+.forkpath .small {margin:0}
+.forkpath:hover {border-color:#327859}

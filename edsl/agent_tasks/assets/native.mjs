@@ -11,7 +11,7 @@ const lines = createInterface({ input: process.stdin, terminal: false })[Symbol.
 const send = message => process.stdout.write(JSON.stringify(message) + "\n");
 const cwd = process.cwd();
 const agentDir = mkdtempSync("/tmp/pi-");
-const { provider, model: id, limit, traceFiles = [], builtinTools, customTools = [] } =
+const { provider, model: id, limit, traceFiles = [], resume, builtinTools, customTools = [] } =
   JSON.parse((await lines.next()).value);
 // Only the trusted runtime supplies commands. Model input stays on stdin.
 // Execute serially so two calls cannot race on the same workspace files.
@@ -75,9 +75,14 @@ const resourceLoader = new DefaultResourceLoader({
     "question name, containing the raw answer. No markdown.",
 });
 await resourceLoader.reload();
+const sessionManager = SessionManager.inMemory(cwd);
+if (resume !== undefined) {
+  const messages = JSON.parse(Buffer.from(resume, "base64").toString("utf8"));
+  for (const message of messages) sessionManager.appendMessage(message);
+}
 const { session } = await createAgentSession({
   cwd, agentDir, model, modelRuntime: runtime, settingsManager, resourceLoader, tools, customTools: definitions,
-  sessionManager: SessionManager.inMemory(cwd), thinkingLevel: "off",
+  sessionManager, thinkingLevel: "off",
 });
 session.subscribe(event => {
   if (event.type === "tool_execution_end") {
@@ -102,6 +107,17 @@ try {
     const line = await lines.next();
     if (line.done) break;
     const turn = JSON.parse(line.value);
+    if (turn.checkpoint) {
+      // Restore messages as history. Replaying a tool call could repeat an
+      // external side effect, such as submitting a paid job.
+      const state = Buffer.from(JSON.stringify(session.messages)).toString("base64");
+      if (state.length > 960 * 1024) {
+        send({type:"error", message:"Pi checkpoint exceeds channel limit"});
+      } else {
+        send({type:"checkpoint", state});
+      }
+      continue;
+    }
     const active = turn.tools ? tools : [];
     session.setActiveToolsByName(active);
     if (session.getActiveToolNames().sort().join() !== [...active].sort().join())

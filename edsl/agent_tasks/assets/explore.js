@@ -148,13 +148,21 @@ function render() {
   const models = [...new Set(agents.map(a=>a.model).filter(Boolean))];
   const where = [...new Set(agents.map(a=>a.harness+" / "+a.sandbox))].join(", ");
   byId("context").textContent = [where,...models].join("   /   ");
-  const retries = stages.flatMap(s=>s.events).filter(e=>e.event==="rejected").length;
-  byId("summary").textContent = [count(agents.length,"agent"),count(stages.flatMap(calls).length,"model call"),
-    count(stages.flatMap(tools).length,"tool call"), retries + (retries===1 ? " rejected reply" : " rejected replies")].join("   ·   ");
+  const seen = new Set();
+  const unique = agents.flatMap(a=>{
+    if (!a.fork) return a.stages;
+    const key = a.fork.checkpoint_id ?? a.fork.parent;
+    const repeat = seen.has(key);
+    seen.add(key);
+    return a.stages.filter(s=>!repeat || !s.shared);
+  });
+  const retries = unique.flatMap(s=>s.events).filter(e=>e.event==="rejected").length;
+  byId("summary").textContent = [count(agents.length,seen.size ? "path" : "agent"),count(unique.flatMap(calls).length,"model call"),
+    count(unique.flatMap(tools).length,"tool call"), retries + (retries===1 ? " rejected reply" : " rejected replies")].join("   ·   ");
   chart(agents,names);
   byId("questions").replaceChildren(...names.map((n,i)=>{
     const button=choose(n,(i+1)+"  "+title(n),"");
-    const failures=stages.filter(s=>s.name===n).flatMap(s=>s.events).filter(e=>e.event==="rejected").length;
+    const failures=unique.filter(s=>s.name===n).flatMap(s=>s.events).filter(e=>e.event==="rejected").length;
     if (failures) button.append(make("span","retry",failures+" rejected"));
     return button;
   }));

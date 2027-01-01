@@ -37,6 +37,83 @@ results.export_agent_replay("another-replay.html")
 ```
 
 
+## Fork one interview into several continuations
+
+Choose a point in the survey where the agent has made a commitment. Run
+everything through that question once. Then vary what happens next.
+
+```python
+from edsl import Model
+from edsl.agent_tasks import AgentRuntime, ModalSandbox
+from pathlib import Path
+from examples.agent_tasks.fork_bakery import bakery
+
+runtime = AgentRuntime(sandbox=ModalSandbox(env_file=Path(".env")))
+experiment = runtime.fork(
+    after="plan",
+    branches={
+        "control": {"bulletin": "No change."},
+        "crowd": {"bulletin": "Expect 35 additional customers."},
+        "closure": {"bulletin": "Expect 35 fewer customers."},
+    },
+)
+job = bakery().by(Model("claude-haiku-4-5", service_name="anthropic"))
+results = job.run(agent_runtime=experiment, max_concurrency=3)
+results.select("scenario.fork_parent", "scenario.branch", "answer.quantity")
+```
+
+[The runnable example](fork_bakery.py) asks the agent to choose production
+from sales data, write its plan and invent a bakery name. After the fork,
+the next question uses `{{ scenario.bulletin }}`. Each continuation can
+read the original working notes and recall the name. Try two branches with
+the same bulletin to measure variation without changing the intervention.
+
+```sh
+python examples/agent_tasks/fork_bakery.py examples/agent_tasks/runs/new-bakery --env-file .env
+ep results select --file examples/agent_tasks/runs/new-bakery/results.ep --column scenario.branch --column answer.quantity
+```
+
+This example starts four billable sandboxes. Open `replay.html` to compare
+the outcomes and jump to the first question after the fork.
+
+### Fork semantics
+
+- Configure one fork per run. The original runtime and survey are unchanged.
+  Each assignment and iteration gets its own prefix. The controller applies
+  the named scenario changes after accepting the specified answer and before
+  evaluating the next routing rule. Existing scenario values can be replaced,
+  except for the FileTrees that seed roles. Use new fields if both the old and
+  new values should appear in Results. Give a pre-fork question or rule only
+  fields available before the fork.
+- The controller closes the original sandboxes and creates a clean sandbox for
+  each role when a branch next needs it. Pi restores its conversation, including
+  tool results. Tools from the shared portion are never re-executed. Files
+  preserve their contents, directories and executable flags. Treat external
+  services as shared. Side effects such as remote jobs are outside the snapshot.
+- The Modal adapter copies regular files under `/work`, including unsubmitted
+  notes. It excludes processes, installed packages outside that directory,
+  open handles and random generator state. Stop background writers before the
+  fork. Links and special files fail the checkpoint. The workspace budget
+  defaults to 4 MiB including path overhead. The Pi conversation limit is
+  960 KiB after base64 encoding. The temporary copies travel through the
+  controller's memory. Results contain ordinary recorded events, declared
+  snapshots and trace previews. They cannot restart a closed session.
+- Each branch inherits the remaining tool budget. The prefix and each
+  continuation have separate timeouts. `max_concurrency` bounds active
+  interviews and continuations together. One continuation may use multiple
+  role sandboxes. A custom workspace must implement `await checkpoint()`
+  returning a FileTree. A custom harness session must implement
+  `await checkpoint()` returning copyable state and its harness must accept
+  `connect(..., resume=state)`.
+- Results use assignment order then branch declaration order. The two reserved
+  fields `scenario.fork_parent` and `scenario.branch` identify pairs in a run.
+  Branch labels are added only to Results. A path ending before the fork
+  contributes a single row with a null branch. A failed continuation retains
+  earlier answers without discarding its siblings unless fail-fast is enabled.
+  Each record shows the full path. Shared model cost is divided equally across
+  branches so the full Results total counts it once. Raw event counts overlap
+  before the fork. Group the rows by parent when analyzing treatment effects.
+
 ## Private roles and explicit file handoffs
 
 A survey can describe interactions among several participants. Use the same

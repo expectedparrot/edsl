@@ -12,7 +12,7 @@ function sequence(a) {
   if (Object.keys(a.inputs).length)
     steps.push({kind:"input",label:"Starting files", t:null});
   for(const s of a.stages) {
-    steps.push({kind:"question", label:stageTitle(s), t:s.start, s});
+    steps.push({kind:"question", label:(s.shared ? "Shared · " : "") + stageTitle(s), t:s.start, s});
     for (const e of s.events) {
       const step = {kind:e.event, s, e, t:e.elapsed};
       if (e.event==="tool") {
@@ -69,9 +69,9 @@ function overview(a, steps, pane) {
     count(a.stages.flatMap(tools).length,"tool call")];
   const roles = new Set(a.stages.map(s=>s.role));
   if (roles.size > 1) summary.push(count(roles.size, "role"));
-  if (a.cost != null) summary.push("$"+a.cost.toFixed(4)+" estimated model cost");
+  if (a.cost != null) summary.push("$"+a.cost.toFixed(4)+(a.fork ? " allocated cost" : " estimated model cost"));
   pane.append(paragraph(summary.join(" · "), "synopsis"));
-  if (updated && final.state==="Unchanged")
+  if (!a.fork && updated && final.state==="Unchanged")
     pane.append(paragraph("The agent submitted a revision answer, but the two saved snapshots are identical.","note"));
   if (roles.size > 1) pane.append(roleMap(a, steps));
   else if (!a.inputs || !Object.keys(a.inputs).length)
@@ -85,6 +85,7 @@ function overview(a, steps, pane) {
     link.onclick=()=>jump(index);
     block.append(link);
     transfers(s, block);
+    if (s.shared) block.append(make("span","small"," · Shared before fork"));
     if (s.prompt) block.append(paragraph(s.prompt,"instruction"));
     for(const r of s.events.filter(x=>x.event==="rejected")) {
       const note=make("div","note");
@@ -224,4 +225,54 @@ document.addEventListener("keydown",e=>{
     e.preventDefault();jump(position+(e.key==="ArrowLeft"?-1:1));
   }
 });
+function forkSummary() {
+  const groups = new Map();
+  INTERVIEWS.forEach((a,i)=>{
+    if (!a.fork) return;
+    const id = a.fork.checkpoint_id ?? a.fork.parent;
+    if (!groups.has(id)) groups.set(id,[]);
+    groups.get(id).push({a,i});
+  });
+  if (!groups.size) return;
+  byId("compareMode").textContent = "Compare paths";
+  const root = byId("forks");
+  root.hidden = false;
+  for (const rows of groups.values()) {
+    const first = rows[0].a;
+    const parent = first.stages.find(s=>s.name===first.fork.after);
+    const panel = make("section","panel forkpanel");
+    const head = make("div","spread");
+    head.append(make("strong","","Shared through “"+title(first.fork.after)+"”"),
+      make("span","small","Interview "+(first.fork.parent+1)+" · "+count(rows.length,"continuation")));
+    panel.append(head);
+    if (parent) {
+      const details = [display(parent.answer),...parent.files.map(f=>f.path+" = "+(f.text ?? "Binary").trim())];
+      panel.append(make("div","forkbase",details.filter(Boolean).map(x=>x.slice(0,90)).join("   ·   ")));
+    }
+    const list = make("div","forkgrid");
+    for (const {a,i} of rows) {
+      const after = a.stages.filter(s=>!s.shared);
+      const last = after.at(-1);
+      const item = make("button","forkpath");
+      const value = a.error ? "Failed" : last ? display(last.answer) ?? "No answer" : "End of survey";
+      item.append(make("span","cap",a.fork.branch+"  ↗"),
+        make("strong","",value.slice(0,100)),
+        make("span","small",a.error || (last ? title(last.name) : "Skipped")));
+      const files = after.flatMap(s=>s.files);
+      if (files.length) {
+        const f = files.at(-1);
+        item.append(make("span","small",f.path+" · "+f.state));
+      }
+      item.onclick=()=>{
+        mode(true);
+        showPerson(i);
+        if (after.length) jump(sequence(a).findIndex(step=>step.s===after[0]));
+      };
+      list.append(item);
+    }
+    panel.append(list);
+    root.append(panel);
+  }
+}
+forkSummary();
 showPerson(0);

@@ -62,6 +62,40 @@ with os.fdopen(os.open(parts[-1], flags, 0o600, dir_fd=fd), 'wb') as out:
 """
 
 
+# A fork copies /work, including scratch files never selected as Results.
+# Run in isolation as the worker. Read by directory descriptor and reject
+# links and special files rather than following or silently dropping them.
+_CHECKPOINT = """
+import base64, json, os, stat, sys
+remaining = int(sys.argv[1])
+files, directories, executables = {}, [], []
+for root, dirs, paths, fd in os.fwalk(".", follow_symlinks=False, onerror=sys.exit):
+    for name in dirs + paths:
+        path = os.path.relpath(os.path.join(root, name), ".")
+        remaining -= len(path.encode()) + 64
+        if remaining < 0:
+            sys.exit(3)
+        mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
+        if stat.S_ISDIR(mode):
+            directories.append(path)
+            continue
+        if not stat.S_ISREG(mode):
+            sys.exit(2)
+        handle = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+        with os.fdopen(handle, "rb") as stream:
+            if not stat.S_ISREG(os.fstat(handle).st_mode):
+                sys.exit(2)
+            data = stream.read(remaining + 1)
+        remaining -= len(data)
+        if remaining < 0:
+            sys.exit(3)
+        files[path] = {"base64": base64.b64encode(data).decode("ascii")}
+        if mode & stat.S_IXUSR:
+            executables.append(path)
+print(json.dumps(dict(files=files, directories=directories, executables=executables)))
+"""
+
+
 def agent_image():
     import modal
 
@@ -207,6 +241,18 @@ class _Workspace:
         if files.executables:
             await self._setup("chmod", "u+x", "--", *files.executables)
         await self._setup("chown", "-R", "worker:worker", _WORK)
+
+    async def checkpoint(self):
+        code, data, _ = await self._exec(
+            *_WORKER, "python3", "-IS", "-c", _CHECKPOINT, str(self.limits.max_bytes)
+        )
+        if code == 3:
+            raise ValueError("Workspace exceeds the fork checkpoint byte limit")
+        if code:
+            raise ValueError(
+                "Fork requires a readable workspace with regular files and directories only"
+            )
+        return FileTree.from_dict(json.loads(data))
 
     async def deliver(self, files):
         """Create fresh input files without touching the live agent's other files."""

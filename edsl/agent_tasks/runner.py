@@ -2,10 +2,13 @@
 
 import asyncio
 from contextlib import AsyncExitStack
+from copy import deepcopy
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 import json
 import re
 from time import monotonic
+from uuid import uuid4
 from typing import AsyncContextManager, Callable, Protocol
 
 from edsl.file_trees import FileTree
@@ -33,6 +36,12 @@ class Harness(Protocol):
 
 
 @dataclass(frozen=True)
+class _Fork:
+    after: str
+    branches: dict
+
+
+@dataclass(frozen=True)
 class AgentRuntime:
     """Trusted, run-only configuration. A sandbox factory takes the assigned model."""
 
@@ -41,6 +50,43 @@ class AgentRuntime:
     max_tool_calls: int = 20
     timeout: float = 300
     checks: dict[str, Callable[[FileTree], None]] = field(default_factory=dict)
+
+    _fork: _Fork | None = field(default=None, repr=False)
+
+    def fork(self, *, after: str, branches: Mapping[str, Mapping]):
+        """Run a shared prefix once, then continue with each scenario patch.
+
+        Branch names are recorded as scenario.branch, outside the prompts.
+        Each branch inherits the prefix's answers, conversation and workspace.
+        """
+        if self._fork is not None:
+            raise ValueError("Only one fork point per run is supported")
+        if not isinstance(after, str) or not after:
+            raise ValueError("Specify a question name for the fork")
+        if not isinstance(branches, Mapping) or len(branches) < 2:
+            raise ValueError("Provide at least two named branches")
+        patches = {}
+        for label, values in branches.items():
+            if (
+                not isinstance(label, str)
+                or not label.strip()
+                or not isinstance(values, Mapping)
+            ):
+                raise ValueError(
+                    "Each branch needs a name and a mapping of scenario fields"
+                )
+            if any(
+                not isinstance(k, str)
+                or not k.isidentifier()
+                or k.startswith("_")
+                or k in ("branch", "fork_parent")
+                for k in values
+            ):
+                raise ValueError(
+                    "Use public scenario fields other than branch and fork_parent"
+                )
+            patches[label] = deepcopy(dict(values))
+        return replace(self, _fork=_Fork(after, patches))
 
     def __post_init__(self):
         if (
@@ -76,6 +122,7 @@ class _Recording:
         self.snapshots = {}
         self.costs = {}
         self.question = None
+        self.fork = None
         self.role = "main"
         self.tools = 0
         self.limit = runtime.max_tool_calls
@@ -118,6 +165,7 @@ class _Recording:
         calls = [c for e in self.events for c in e.get("calls", ())]
         return dict(
             status=self.events[-1]["event"],
+            **({"fork": self.fork} if self.fork else {}),
             events=self.events,
             files=self.snapshots,
             model_calls=len(calls),
@@ -219,11 +267,62 @@ def _seed_with_inputs(seed, incoming):
     )
 
 
-async def _one(interview, model, seeds, runtime, parameters):
+@dataclass
+class _Checkpoint:
+    """Transient controller state. Never attach a checkpoint to a Result."""
+
+    log: _Recording
+    answers: dict
+    attributes: dict
+    roles: dict
+    checkpoint_id: str = field(default_factory=lambda: str(uuid4()))
+
+    def continuation(self, label, plan, index):
+        log = deepcopy(self.log)
+        # Wall time spent waiting for a concurrency slot isn't interview time.
+        log.start = monotonic() - log.events[-1]["elapsed"]
+        # Each row includes the prefix for replay. Allocate its actual charges
+        # equally so summing the Results counts each model call exactly once.
+        log.fork = dict(
+            parent=index,
+            checkpoint_id=self.checkpoint_id,
+            branch=label,
+            after=plan.after,
+            branches=len(plan.branches),
+            shared_cost_usd=sum(log.costs.values()),
+            shared_tool_calls=log.tools,
+        )
+        log.costs = {k: v / len(plan.branches) for k, v in log.costs.items()}
+        log.record("fork", **log.fork)
+        return log, deepcopy(self.answers), deepcopy(self.attributes)
+
+
+async def _checkpoint(log, answers, attributes, sessions):
+    roles = {}
+    for role, (_, workspace, session, initial) in sessions.items():
+        if not hasattr(workspace, "checkpoint") or not hasattr(session, "checkpoint"):
+            raise TypeError(
+                "Forking requires checkpoint() on the workspace and harness session"
+            )
+        roles[role] = await workspace.checkpoint(), await session.checkpoint(), initial
+    log.record("checkpoint")
+    return _Checkpoint(log, answers, attributes, roles)
+
+
+async def _one(interview, model, seeds, runtime, parameters, parent=None, label=None):
+    from edsl.scenarios import Scenario
+
     survey = interview.survey
-    log = _Recording(runtime, model, interview.index, seeds.get("main", FileTree()))
-    answers = {}
-    attributes = survey.question_to_attributes()
+    plan = runtime._fork
+    if parent is None:
+        log = _Recording(runtime, model, interview.index, seeds.get("main", FileTree()))
+        answers = {}
+        attributes = survey.question_to_attributes()
+    else:
+        log, answers, attributes = parent.continuation(label, plan, interview.index)
+        interview = replace(
+            interview, scenario=interview.scenario + Scenario(plan.branches[label])
+        )
 
     async def conduct():
         from edsl.agents import Agent
@@ -233,7 +332,10 @@ async def _one(interview, model, seeds, runtime, parameters):
         async with AsyncExitStack() as stack:
             sessions = {}
             context = interview.route_context()
-            current = survey.next_question(answers=context)
+            context.update({f"{k}.answer": v for k, v in answers.items()})
+            current = survey.next_question(
+                plan.after if parent else None, answers=context
+            )
             while current != EndOfSurvey:
                 name = log.question = current.question_name
                 if name in answers:
@@ -249,12 +351,23 @@ async def _one(interview, model, seeds, runtime, parameters):
                         if role == "main"
                         else replace(interview, agent=Agent(name=role))
                     )
-                    files = _seed_with_inputs(seeds.get(role, FileTree()), incoming)
+                    options = {}
+                    limit = runtime.max_tool_calls
+                    if parent and role in parent.roles:
+                        snapshot, state, files = parent.roles[role]
+                        seed = _seed_with_inputs(deepcopy(snapshot), incoming)
+                        options["resume"] = deepcopy(state)
+                    else:
+                        files = seed = _seed_with_inputs(
+                            seeds.get(role, FileTree()), incoming
+                        )
+                    if parent:
+                        limit -= log.tools
                     workspace = await stack.enter_async_context(runtime.sandbox(model))
-                    await workspace.put(files)
+                    await workspace.put(seed)
                     session = await stack.enter_async_context(
                         runtime.harness.connect(
-                            workspace, model, runtime.max_tool_calls, log.record
+                            workspace, model, limit, log.record, **options
                         )
                     )
                     sessions[role] = actor, workspace, session, files
@@ -281,11 +394,13 @@ async def _one(interview, model, seeds, runtime, parameters):
                     runtime,
                     not parameters.skip_retry,
                 )
+                if plan and parent is None and name == plan.after:
+                    return await _checkpoint(log, answers, attributes, sessions)
                 context[f"{name}.answer"] = answers[name]
                 current = survey.next_question(current, context)
 
     try:
-        await asyncio.wait_for(conduct(), timeout=runtime.timeout)
+        checkpoint = await asyncio.wait_for(conduct(), timeout=runtime.timeout)
     except Exception as exc:
         log.record("failed", error=type(exc).__name__)
         if parameters.stop_on_exception or parameters.raise_validation_errors:
@@ -298,10 +413,17 @@ async def _one(interview, model, seeds, runtime, parameters):
                 RuntimeWarning,
             )
     else:
+        if checkpoint is not None:
+            return checkpoint
         log.record("finished")
+    scenario = interview.scenario
+    if plan:
+        scenario = scenario + Scenario(
+            {"branch": label, "fork_parent": interview.index}
+        )
     return Result(
         agent=interview.agent,
-        scenario=interview.scenario,
+        scenario=scenario,
         model=model,
         iteration=interview.iteration,
         survey=survey,
@@ -372,6 +494,19 @@ async def run_agents(job, config):
     if runtime.checks.keys() - tasks.keys():
         raise ValueError("Output checks must refer to agent tasks")
     seeds = _plan(survey, job.scenarios)
+    plan = runtime._fork
+    if plan:
+        if plan.after not in survey.question_names[:-1]:
+            raise ValueError("Fork after an existing question with a follow-up")
+        for scenario in job.scenarios or [{}]:
+            if {"branch", "fork_parent"}.intersection(scenario):
+                raise ValueError(
+                    "Forking reserves scenario.branch and scenario.fork_parent"
+                )
+        if any(
+            set(patch).intersection(seeds.values()) for patch in plan.branches.values()
+        ):
+            raise ValueError("Forks cannot replace a role's initial FileTree")
     limit = params.max_concurrency if params.max_concurrency is not None else 4
     if any(type(n) is not int or n < 1 for n in (limit, params.n)):
         raise ValueError("Expected positive integer n and max_concurrency")
@@ -385,6 +520,11 @@ async def run_agents(job, config):
         for i in job.generate_interviews()
     )
     rows = {}
+    slots = asyncio.Semaphore(limit)
+
+    async def execute(*args):
+        async with slots:
+            return await _one(*args)
 
     async def worker():
         for index, (item, iteration) in assignments:
@@ -399,13 +539,29 @@ async def run_agents(job, config):
                 True,
             )
             files = {role: item.scenario[key] for role, key in seeds.items()}
-            rows[index] = await _one(interview, item.model, files, runtime, params)
+            args = (interview, item.model, files, runtime, params)
+            prefix = await execute(*args)
+            if isinstance(prefix, _Checkpoint):
+                rows[index] = await _gather(
+                    execute(*args, prefix, label) for label in plan.branches
+                )
+            else:
+                # The route ended or failed before the fork. Keep the one
+                # observed trajectory rather than fabricating branch results.
+                rows[index] = [prefix]
 
-    workers = [asyncio.create_task(worker()) for _ in range(min(limit, count))]
+    await _gather(worker() for _ in range(min(limit, count)))
+    return Results(
+        survey=survey, data=[row for i in range(len(rows)) for row in rows[i]]
+    )
+
+
+async def _gather(coroutines):
+    """Cancel and close sibling sessions on fail-fast, including nested forks."""
+    tasks = [asyncio.create_task(c) for c in coroutines]
     try:
-        await asyncio.gather(*workers)
+        return await asyncio.gather(*tasks)
     finally:
-        for task in workers:
+        for task in tasks:
             task.cancel()
-        await asyncio.gather(*workers, return_exceptions=True)
-    return Results(survey=survey, data=[rows[i] for i in range(len(rows))])
+        await asyncio.gather(*tasks, return_exceptions=True)

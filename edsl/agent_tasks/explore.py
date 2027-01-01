@@ -42,10 +42,15 @@ def _interview(result, label):
     answers, attributes = result.answer, result.data["question_to_attributes"]
     stages = []
     previous = {"main": dict(start.get("inputs", {}))}
-    ready_by_role = {e.get("role", "main"): e for e in events if e["event"] == "ready"}
+    ready_by_role = {}
+    shared = bool(session.get("fork"))
     roles = {}
 
     for i, event in enumerate(events):
+        if event["event"] == "ready":
+            ready_by_role[event.get("role", "main")] = event
+        if event["event"] == "fork":
+            shared = False
         if event["event"] != "question":
             continue
         name = event["question"]
@@ -64,7 +69,7 @@ def _interview(result, label):
         for row in events[i + 1 :]:
             if row["event"] in ("question", "finished"):
                 break
-            if row["event"] != "ready":
+            if row["event"] not in ("ready", "checkpoint", "fork"):
                 group.append(row)
         stop = group[-1]["elapsed"] if group else event["elapsed"]
         files = []
@@ -74,6 +79,7 @@ def _interview(result, label):
             dict(
                 name=name,
                 role=role,
+                shared=shared,
                 ready=ready_by_role.get(role, {}),
                 deliveries=deliveries,
                 start=event["elapsed"],
@@ -91,6 +97,7 @@ def _interview(result, label):
     )
     return dict(
         name=label,
+        fork=session.get("fork"),
         error=end.get("error"),
         cost=session.get("estimated_model_cost_usd"),
         status=status,
@@ -112,6 +119,9 @@ def export_replay(results, output):
             raise ValueError("Replay requires agent session recordings")
         name = row.agent.name
         label = f"{name} · {i + 1}" if name else f"Interview {i + 1}"
+        fork = row.agent_session.get("fork")
+        if fork:
+            label = f"{fork['branch']} · {fork['parent'] + 1}"
         agents.append(_interview(row, label))
     if not agents:
         raise ValueError("No interviews to replay")
@@ -141,6 +151,7 @@ BODY = """
     <div><h1>Interview explorer</h1><div class="subtitle" id="context"></div></div>
   </div>
 </header>
+<section id="forks" hidden aria-label="Branch outcomes"></section>
 <div class="spread modes">
   <nav id="modes" aria-label="View">
     <button id="replayMode" aria-pressed="true">Replay</button>

@@ -38,7 +38,7 @@ class Pi:
             raise ValueError("Invalid or conflicting Pi tool name")
 
     @asynccontextmanager
-    async def connect(self, workspace, model, limit, record):
+    async def connect(self, workspace, model, limit, record, *, resume=None):
         async with workspace.open_agent() as channel:
             await channel.send(
                 dict(
@@ -48,6 +48,7 @@ class Pi:
                     traceFiles=self.trace_files,
                     builtinTools=self.builtin_tools,
                     customTools=[asdict(t) for t in self.custom_tools],
+                    **({"resume": resume} if resume is not None else {}),
                 )
             )
             ready = await channel.receive()
@@ -66,6 +67,17 @@ class _NativeSession:
     def __init__(self, channel, record):
         self.channel = channel
         self.record = record
+
+    async def checkpoint(self):
+        # The opaque transcript is only passed to sibling Pi processes. Never
+        # send it to the event recorder, a Results object or a public artifact.
+        await self.channel.send({"checkpoint": True})
+        response = await self.channel.receive()
+        if response.get("type") != "checkpoint" or not isinstance(
+            response.get("state"), str
+        ):
+            raise RuntimeError("Could not checkpoint Pi conversation")
+        return response["state"]
 
     async def ask(self, prompt, *, tools):
         # The channel only carries questions and observations. It cannot
