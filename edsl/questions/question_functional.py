@@ -152,6 +152,7 @@ class QuestionFunctional(QuestionBase):
 
         self.requires_loop = requires_loop
 
+        self.unsafe = bool(unsafe)
         if unsafe:
             self.func = func
         else:
@@ -183,6 +184,9 @@ class QuestionFunctional(QuestionBase):
         if not self.activated:
             raise QuestionErrors("Function not activated. Please activate it first.")
         try:
+            # The restricted function reads data off the scenario and traits
+            # (including prior answers piped into the scenario) but cannot call a
+            # rich object's I/O methods - see utilities.restricted_python.
             result = {"answer": self.func(scenario, agent_traits), "comment": None}
             # Validate the result using the Pydantic model
             return self.create_response_model()(**result).model_dump()
