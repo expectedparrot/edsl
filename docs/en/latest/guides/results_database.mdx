@@ -1,0 +1,138 @@
+---
+title: "How Results become SQL tables"
+description: "Follow one commute through the offline explorer, then query interviews and journey legs in SQLite or DuckDB."
+---
+
+Why is there an `answer__journey` table but no `answer__commute` table?
+Each interview has **one usual commute** and can have **several journey legs**.
+EDSL stores the usual mode in a column and gives each leg a row of its own.
+
+## Follow one interview
+
+The commuting example contains two [Results](/en/latest/results) objects, Spring and Autumn, with 120 synthetic interviews each. To try it from the EDSL repository with EDSL installed, run the following command. It makes no model calls.
+
+```bash
+python examples/results_explorer.py
+```
+
+Open `commute.html` in a browser. In **Survey overview**, choose the Spring `commute` question. Click the **Train** bar to see the interviews behind the count. **View SQL** shows the query behind the chart.
+
+Here are three entries from the first Spring interview's `answer` dictionary.
+
+```json
+{
+  "commute": "Train",
+  "other_modes": [],
+  "journey": [
+    {"mode": "Walking", "minutes": 7},
+    {"mode": "Train", "minutes": 19}
+  ]
+}
+```
+
+Select `interviews` in the sidebar. Each row represents one interview. These are four columns from the first row.
+
+| `_id` | `result_set_id` | `answer.commute` | `answer.other_modes` |
+| --- | --- | --- | --- |
+| 1 | Spring | Train | `[]` |
+
+Now select `answer__journey`. Both legs point to interview 1 through `_parent_id`. The zero-based `_index` preserves the order of the trip.
+
+| `_id` | `_parent_id` | `_index` | `value.mode` | `value.minutes` |
+| --- | --- | --- | --- | --- |
+| 1 | 1 | 0 | Walking | 7 |
+| 2 | 1 | 1 | Train | 19 |
+
+The interview row also keeps the whole list in `answer.journey` as JSON. Each leg keeps its own JSON in `value`. The dotted columns let you work with modes and minutes directly in SQL.
+
+## Predict which tables you will see
+
+EDSL looks at the **values in the exported interviews**. Each distinct list path gets one shared child table. A question's type alone cannot tell you how many tables it will produce.
+
+| Saved value | Where to find it |
+| --- | --- |
+| A string, number or boolean | A column on the current row, such as `answer.commute` |
+| A dictionary | JSON on the current row and dotted columns for its fields |
+| A list of strings | A child table such as `answer__improvements` with one `value` per item |
+| A list of dictionaries | A child table such as `answer__journey` with columns for each item's fields |
+| A list inside a dictionary on each leg | A further table such as `answer__journey__stops`, linked to the leg's `_id` |
+
+The first interview's `other_modes` is an empty list. It creates **zero rows** for this interview in `answer__other_modes`. The parent keeps `[]`, so you can distinguish an empty list from SQL `NULL`. If no exported interview contains a list at that path, there is no child table for it.
+
+You can also look up a question without knowing its answer shape. The `responses` table has one row per saved answer key per interview. For this interview, `journey` has one row in `responses` and two in `answer__journey`. Join `responses.question_id` to `questions.question_id` for the wording, type and options.
+
+Some question types have dedicated views. For instance, `answer__priorities` stores the ordered items for the ranking question, while the `rankings` view labels the first choice with `rank = 1`.
+
+## Count interviews or journey legs
+
+Run each query separately in the explorer's **SQL editor**. Double quotes keep a dotted column name together. Single quotes mark a text value such as `'Spring'`.
+
+### How many Spring interviews reported each usual mode?
+
+```sql
+SELECT "answer.commute" AS mode, COUNT(*) AS interviews
+FROM interviews
+WHERE result_set_id = 'Spring'
+GROUP BY "answer.commute"
+ORDER BY interviews DESC, mode
+```
+
+The six counts sum to 120 interviews. Train leads with 50, followed by Car (31), Bus (18), Bicycle (9), Ferry (7) and Walking (5).
+
+### What was the first interview's route?
+
+```sql
+SELECT i."answer.commute" AS usual_mode,
+       leg._index AS position_in_trip,
+       leg."value.mode" AS leg_mode,
+       leg."value.minutes" AS minutes
+FROM interviews AS i
+JOIN answer__journey AS leg ON leg._parent_id = i._id
+WHERE i._id = 1
+ORDER BY leg._index
+```
+
+The usual mode is Train on both rows. The walk and train ride total 26 minutes. After this join, `COUNT(*)` counts legs. Use `COUNT(DISTINCT i._id)` to count interviews with at least one leg. Use a `LEFT JOIN` to keep interviews with no legs.
+
+### How many legs and suggestions did each interview contain?
+
+The first interview has two legs and three suggested improvements. Joining both child tables directly would pair every leg with every suggestion and produce six rows. Count each list separately to keep one row per interview.
+
+```sql
+SELECT i._id AS interview_id,
+       (SELECT COUNT(*) FROM answer__journey AS j
+        WHERE j._parent_id = i._id) AS legs,
+       (SELECT COUNT(*) FROM answer__improvements AS s
+        WHERE s._parent_id = i._id) AS suggestions
+FROM interviews AS i
+WHERE i.result_set_id = 'Spring'
+ORDER BY i._id
+```
+
+## Explore your own Results
+
+For an ordinary one-row-per-interview query, `ep results sql` provides the flat `self` table. Use `--relational --describe` to discover child tables, join keys and example queries for your data. Choose a fresh filename for each export.
+
+```bash
+ep results sql results.ep --relational --describe
+ep results export results.ep --column 'answer.*' -o answers.html
+ep results export results.ep --column 'answer.*' -o answers.sqlite
+ep results export results.ep --column 'answer.*' -o answers.duckdb
+```
+
+The HTML file embeds SQLite and runs offline. A DuckDB export requires the optional `duckdb` Python package. **Anyone with the HTML file can extract the entire embedded database.** Review the selected fields, free text and question metadata before sharing. Browser filters only change what is displayed.
+
+In Python, combine named `Results` objects in one database to compare waves or surveys. From the repository root, reuse the example's `wave` function or substitute your own two `Results` objects.
+
+```python
+from edsl.results import ResultsDatabase
+from examples.results_explorer import wave
+
+spring = wave(1, [40, 24, 16, 10, 6, 4])
+autumn = wave(2, [28, 22, 14, 20, 11, 5])
+study = ResultsDatabase({"Spring": spring, "Autumn": autumn}, columns=["answer.*"])
+study.to_explorer("waves.html")
+study.to_database("waves.sqlite")
+```
+
+Use `result_set_id` to select a wave. Interview IDs are local to the export. If two surveys use the same question name, check the wording and options in `questions` before pooling answers.

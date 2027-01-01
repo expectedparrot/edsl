@@ -642,6 +642,8 @@ The last line builds a new file from the sources. Use a fresh path each time. Th
 
 ### Explore Results in a single offline HTML file
 
+Follow [one interview through the explorer](en/latest/guides/results_database.mdx) to see where each answer appears and run the sample queries.
+
 Open the exported file directly in a modern browser. It includes the SQLite database, the sql.js WebAssembly runtime and the interface. It works without a server or internet connection. Try `python examples/results_explorer.py` for a synthetic two-wave travel survey.
 
 ```bash
@@ -666,6 +668,8 @@ An open SQLite session can also save its current snapshot with `db.to_explorer("
 **Anyone with the page can extract the whole embedded database.** Without explicit column selections, it can include prompts, raw replies, exception text and agent details. Review free text and question metadata even in an answers-only export. The interface's search and filters only affect the display.
 
 ### Export nested answers to SQLite or DuckDB
+
+[How Results become SQL tables](en/latest/guides/results_database.mdx) explains when an answer gets a column or a child table and how to count two independent lists.
 
 ```bash
 ep results export visits.ep -o visits.sqlite
