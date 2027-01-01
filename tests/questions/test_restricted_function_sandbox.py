@@ -12,11 +12,12 @@ everything else is dropped. So an I/O method is simply not present to call - the
 attempt fails with an ordinary error - and there is no shared object to mutate.
 """
 
+import datetime
 import os
 
 import pytest
 
-from edsl import Scenario
+from edsl import Agent, QuestionMultipleChoice, Scenario
 from edsl.prompts import Prompt
 from edsl.questions.question_functional import QuestionFunctional
 from edsl.utilities.restricted_python import (
@@ -82,12 +83,8 @@ def test_question_and_trait_data_is_readable():
 
 
 def test_agent_traits_are_readable():
-    class Agent:
-        def __init__(self):
-            self.traits = {"age": 30}
-            self.name = "bob"
-
-    assert _run("def f(q, a):\n    return a.traits['age']\n", object(), Agent()) == 30
+    agent = Agent(name="bob", traits={"age": 30})
+    assert _run("def f(q, a):\n    return a.traits['age']\n", None, agent) == 30
 
 
 def test_distinct_int_and_str_keys_are_preserved():
@@ -183,3 +180,75 @@ def test_no_file_is_written_by_any_io_attempt(tmp_path):
 def test_dunder_item_access_is_denied():
     with pytest.raises(FunctionAForbiddenAttributeException):
         _run("def f(s, t):\n    return s['__class__']\n", {}, None)
+
+
+# --------------------------------------------------------------------------- #
+# Real EDSL objects read the same as they did before isolation.
+# --------------------------------------------------------------------------- #
+RESERVED = ["answer", "question_text", "question_name", "traits", "comment", "name"]
+
+
+@pytest.mark.parametrize("key", RESERVED)
+def test_scenario_column_names_do_not_change_how_it_is_read(key):
+    s = Scenario({key: "v", "other": "KEEP"})
+    src = f"def f(s, t):\n    return [s['{key}'], s['other'], s.other]\n"
+    assert _run(src, s, {}) == ["v", "KEEP", "KEEP"]
+
+
+@pytest.mark.parametrize("trait", ["answer", "question_text", "question_name"])
+def test_agent_trait_names_do_not_change_how_it_is_read(trait):
+    agent = Agent(name="bob", traits={trait: "v", "age": 30})
+    src = "def f(self, s):\n    return [self.traits['age'], self.age, self.name]\n"
+    assert _run(src, agent, {}) == [30, 30, "bob"]
+
+
+def test_real_question_fields_and_prior_answer():
+    q = QuestionMultipleChoice(
+        question_name="q0", question_text="Pick", question_options=["a", "b"]
+    )
+    src = "def f(q, t):\n    return [q.question_type, q.question_options, q.question_name]\n"
+    assert _run(src, q, {}) == ["multiple_choice", ["a", "b"], "q0"]
+    q.answer = "a"
+    src = "def f(s, t):\n    return [s['q0'].answer, s['q0']['answer']]\n"
+    assert _run(src, Scenario({"q0": q}), {}) == ["a", "a"]
+
+
+def test_dynamic_traits_and_direct_answer_from_source():
+    agent = Agent(
+        traits={"age": 1},
+        dynamic_traits_function_source_code=(
+            "def dyn(question):\n    return {'seen': question.question_name}\n"
+        ),
+        dynamic_traits_function_name="dyn",
+    )
+    q = QuestionMultipleChoice(
+        question_name="q0", question_text="Pick", question_options=["a", "b"]
+    )
+    assert agent.traits_manager.get_traits(q) == {"seen": "q0"}
+
+    agent = Agent(traits={"age": 30, "answer": "x"})
+    agent.direct_answering.initialize_from_source_code(
+        "def a(self, question, scenario):\n"
+        "    return [self.traits['age'], question.question_options[1], scenario['k']]\n",
+        "a",
+    )
+    assert agent.answer_question_directly(q, Scenario({"k": 5})) == [30, "b", 5]
+
+
+def test_value_types_survive():
+    day = datetime.date(2027, 1, 1)
+    s = Scenario({"d": day, "t": (1, 2), "n": {"deep": [1]}})
+    src = "def f(s, t):\n    return [s['d'].year, s['t'], s['n']['deep'][0]]\n"
+    assert _run(src, s, {}) == [2027, (1, 2), 1]
+
+
+@pytest.mark.parametrize("name", ["save", "push", "to_dict", "from_dict", "data"])
+def test_real_objects_expose_no_methods(name):
+    q = QuestionMultipleChoice(
+        question_name="q0", question_text="Pick", question_options=["a", "b"]
+    )
+    objects = [Scenario({"a": 1}), Agent(traits={"a": 1}), q]
+    for obj in objects:
+        for access in (f"o.{name}()", f"o['{name}']()"):
+            with pytest.raises(Exception):
+                _run(f"def f(o, t):\n    return {access}\n", obj, {})

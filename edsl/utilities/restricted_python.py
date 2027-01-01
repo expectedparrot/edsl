@@ -1,3 +1,9 @@
+import datetime
+import decimal
+import numbers
+import uuid
+from collections.abc import Mapping, Sequence, Set
+
 from RestrictedPython import compile_restricted, safe_globals
 from RestrictedPython.Guards import (
     safe_builtins,
@@ -52,22 +58,33 @@ SAFE_ACCESS_TYPES = frozenset(
         complex,
         range,
         type(None),
+        # Immutable values with no I/O methods.
+        datetime.date,
+        datetime.datetime,
+        datetime.time,
+        datetime.timedelta,
+        decimal.Decimal,
+        uuid.UUID,
     }
 )
 
 # Read-only container methods that stay callable on the views below.
 SAFE_OBJECT_METHODS = frozenset({"get", "keys", "values", "items"})
 
-# Data fields lifted off a prior-answer question and an agent. Only these are
-# exposed to restricted code, and only as plain data.
-_ANSWER_FIELDS = (
-    "answer",
-    "comment",
+# Data fields read off a question and an agent, besides a question's own ``data``
+# and an agent's traits. Values are copied as plain data; callables are skipped.
+_QUESTION_FIELDS = (
     "question_name",
     "question_text",
+    "question_type",
+    "question_options",
+    "answer",
+    "comment",
     "generated_tokens",
 )
-_AGENT_FIELDS = ("name",)
+_AGENT_FIELDS = ("name", "instruction", "codebook", "traits_presentation_template")
+
+_MAX_DEPTH = 50
 
 _SENSITIVE_KEYS = frozenset(
     {
@@ -89,6 +106,17 @@ _SENSITIVE_KEYS = frozenset(
         "__setattr__",
     }
 )
+
+
+class PlainRecord(dict):
+    """A plain-data copy of a mapping whose keys also read as attributes, as they
+    do on a Scenario (``scenario.age`` and ``scenario["age"]``)."""
+
+    def __getattr__(self, name):
+        try:
+            return self[name]
+        except KeyError:
+            raise AttributeError(name)
 
 
 class ReadOnlyData:
@@ -135,116 +163,87 @@ class ReadOnlyData:
         return f"ReadOnlyData({object.__getattribute__(self, '_fields')!r})"
 
 
-def _plain_key(k):
-    """A dict key as a plain built-in, preserving distinct int/str keys."""
-    if type(k) in (str, int, float, bool):
-        return k
-    if isinstance(k, str):
-        return str.__getitem__(k, slice(None))
-    if isinstance(k, (bool, int, float)):
-        return type(k).__base__(k) if type(k).__base__ in (int, float) else k
-    return repr(k)
+def _plain_scalar(obj):
+    """``(True, value)`` with ``obj`` as an exact built-in, or ``(False, None)``."""
+    if type(obj) in SAFE_ACCESS_TYPES and not isinstance(
+        obj, (dict, list, tuple, set, frozenset, bytearray)
+    ):
+        return True, obj
+    if isinstance(obj, str):
+        return True, str.__getitem__(obj, slice(None))
+    if isinstance(obj, (bytes, bytearray)):
+        return True, bytes(obj)
+    # Covers int/float subclasses and numpy scalars.
+    if isinstance(obj, numbers.Integral):
+        return True, int(obj)
+    if isinstance(obj, numbers.Real):
+        return True, float(obj)
+    return False, None
+
+
+def _plain_key(key):
+    """A mapping key as plain data, keeping distinct keys (1 and "1") distinct."""
+    if isinstance(key, tuple):
+        return tuple(_plain_key(k) for k in key)
+    ok, value = _plain_scalar(key)
+    return value if ok else repr(key)
 
 
 def to_plain_data(obj, _depth=0):
     """An isolated copy of ``obj`` built only from plain data and inert views.
 
-    Mappings/sequences are copied, prior-answer questions and agents become
-    read-only ``ReadOnlyData`` views, built-in subclasses (e.g. Prompt(str)) are
-    reduced to their base type, and anything else (FileStore, live objects) is
-    dropped. Depth-limited to stop cycles and pathological nesting.
+    The type is decided by class, never by which attributes an object answers to:
+    Scenario and Agent resolve their own keys and traits as attributes, so a
+    column or trait named ``answer`` would otherwise change how they are read.
     """
-    if _depth > 25:
-        return None
-    if obj is None:
-        return None
-    t = type(obj)
-    if t in (bool, int, float, str, bytes):
-        return obj
-    # Built-in scalar subclasses -> exact base type (no subclass methods ride in).
-    if isinstance(obj, bool):
-        return bool(obj)
-    if isinstance(obj, int):
-        return int(obj)
-    if isinstance(obj, float):
-        return float(obj)
-    if isinstance(obj, str):
-        return str.__getitem__(obj, slice(None))
-    if isinstance(obj, (bytes, bytearray)):
-        return bytes(obj)
-    # Mapping-like (dict, Scenario, AgentTraits, UserDict, ...).
-    if _is_mapping(obj):
+    if _depth > _MAX_DEPTH:
+        raise ValueError("Data passed to a restricted function is nested too deeply.")
+    ok, value = _plain_scalar(obj)
+    if ok:
+        return value
+
+    from ..agents import Agent
+    from ..questions.question_base import QuestionBase
+
+    depth = _depth + 1
+    if isinstance(obj, Mapping):
+        copied = {_plain_key(k): to_plain_data(obj[k], depth) for k in obj}
+        return copied if type(obj) is dict else PlainRecord(copied)
+    if isinstance(obj, tuple):
+        return tuple(to_plain_data(v, depth) for v in obj)
+    if isinstance(obj, Set):
+        items = [to_plain_data(v, depth) for v in obj]
         try:
-            return {
-                _plain_key(k): to_plain_data(v, _depth + 1)
-                for k, v in dict(obj).items()
-            }
-        except Exception:
-            return None
-    if isinstance(obj, (list, tuple, set, frozenset)):
-        return [to_plain_data(v, _depth + 1) for v in obj]
-    # A prior-answer question: expose only its data fields.
-    if _looks_like_answer(obj):
-        return ReadOnlyData(
-            {
-                name: to_plain_data(getattr(obj, name), _depth + 1)
-                for name in _ANSWER_FIELDS
-                if _has_plain_attr(obj, name)
-            }
-        )
-    # An agent: expose its traits and name, nothing callable.
-    if _looks_like_agent(obj):
-        fields = {
-            name: to_plain_data(getattr(obj, name), _depth + 1)
-            for name in _AGENT_FIELDS
-            if _has_plain_attr(obj, name)
-        }
-        fields["traits"] = to_plain_data(getattr(obj, "traits", {}), _depth + 1)
+            return set(items)
+        except TypeError:  # an element became an unhashable copy
+            return items
+    if isinstance(obj, Sequence):
+        return [to_plain_data(v, depth) for v in obj]
+    if isinstance(obj, Agent):
+        traits = to_plain_data(dict(obj.traits), depth)
+        # Traits also read as attributes of an agent; its own fields win.
+        fields = {**traits, **_plain_fields(obj, _AGENT_FIELDS, depth)}
+        fields["traits"] = traits
         return ReadOnlyData(fields)
-    # Anything else (FileStore, unknown objects) is dropped, never handed in.
-    return None
+    if isinstance(obj, QuestionBase):
+        fields = to_plain_data(dict(obj.data), depth)
+        fields.update(_plain_fields(obj, _QUESTION_FIELDS, depth))
+        return ReadOnlyData(fields)
+    # Any other object carrying an answer, e.g. a stand-in for a prior question.
+    fields = _plain_fields(obj, _QUESTION_FIELDS, depth)
+    return ReadOnlyData(fields) if fields else None
 
 
-def _is_mapping(obj):
-    items = getattr(type(obj), "items", None)
-    keys = getattr(type(obj), "keys", None)
-    return callable(items) and callable(keys) and not _looks_like_answer(obj)
-
-
-def _looks_like_answer(obj):
-    # A prior answer piped into the scenario, or the current question handed to a
-    # dynamic-traits function. Inclusive on purpose: anything carrying answer- or
-    # question-shaped data is exposed as a read-only view of its data fields only
-    # (no methods, no shared state), so a false positive is still safe and a false
-    # negative would silently drop a prior answer the function needs. Checked on
-    # the instance - these are per-instance attributes. Mappings are handled
-    # first, so a dict-like value never reaches here.
-    return (
-        _safe_hasattr(obj, "answer")
-        or _safe_hasattr(obj, "question_name")
-        or _safe_hasattr(obj, "question_text")
-    )
-
-
-def _looks_like_agent(obj):
-    # Reached only after mapping and question checks, so anything left carrying
-    # ``traits`` is an agent-like object; expose its traits and name only.
-    return _safe_hasattr(obj, "traits")
-
-
-def _safe_hasattr(obj, name):
-    try:
-        getattr(obj, name)
-        return True
-    except Exception:
-        return False
-
-
-def _has_plain_attr(obj, name):
-    try:
-        return not callable(getattr(obj, name))
-    except Exception:
-        return False
+def _plain_fields(obj, names, depth):
+    fields = {}
+    for name in names:
+        try:
+            value = getattr(obj, name)
+        except Exception:
+            continue
+        if not callable(value):
+            fields[name] = to_plain_data(value, depth)
+    return fields
 
 
 def default_guarded_getattr(ob, name, *args):
@@ -264,7 +263,7 @@ def default_guarded_getattr(ob, name, *args):
         return value
     if name in SAFE_OBJECT_METHODS:
         return value
-    for base in (str, bytes, bytearray):
+    for base in (str, bytes, bytearray, dict):
         if isinstance(ob, base) and hasattr(base, name):
             return value
     raise FunctionAForbiddenAttributeException(
