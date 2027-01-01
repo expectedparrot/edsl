@@ -30,9 +30,16 @@ EDSL decides which child tables to create by inspecting the **values in the expo
 
 ## Follow one interview
 
-The commuting survey asks two related questions. How do you usually get to work (`commute`)? What were the individual legs of your most recent trip (`journey`)? The first records one mode of transport. The second can record several legs, each with its own mode and duration.
+Imagine you’re designing a survey about how people get to work. You want to know how many people usually take the train and how much of their trip they spend walking. If someone walks to the station and rides the train to work, that’s **one commute with two legs**.
 
-The example contains two `Results` objects, Spring and Autumn, with 120 synthetic interviews each. Run it from the repository root with EDSL installed. It makes no model calls.
+Our example survey collects both kinds of information in the same interview.
+
+- **“How do you usually get to work?”** (`commute`) records a single choice.
+- **“Describe each leg of your most recent commute.”** (`journey`) records a list of travel modes and the minutes spent on each leg.
+
+Three other questions ask about other modes of transport used this month, priorities when choosing a route and suggested improvements.
+
+To follow along, run the example from the repository root with EDSL installed. The script generates 120 synthetic interviews for each of two survey waves, Spring and Autumn, and bundles both `Results` objects into one HTML explorer. It makes no model calls.
 
 ```bash
 python examples/results_explorer.py
