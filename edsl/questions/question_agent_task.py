@@ -10,8 +10,10 @@ class QuestionAgentTask(QuestionFreeText):
     """Perform work in the interview sandbox, returning a summary and named files.
 
     `files` names a scenario FileTree used to seed the workspace once. All
-    tasks in the interview share it. `outputs` are relative paths to snapshot
-    when this turn finishes. Execution requires an explicit runtime at run time.
+    tasks in the same role share it. `outputs` are relative paths to snapshot
+    when this turn finishes. A named `role` runs in its own persistent session.
+    `inputs` maps local paths to earlier task outputs, for example
+    `inputs={"submission.md": draft.output("report.md")}`.
     """
 
     question_type = "agent_task"
@@ -24,6 +26,8 @@ class QuestionAgentTask(QuestionFreeText):
         *,
         files: str | None = None,
         outputs: list[str] | None = None,
+        role: str = "main",
+        inputs: dict[str, list[str]] | None = None,
         answering_instructions: str | None = None,
         question_presentation: str | None = None,
     ):
@@ -43,6 +47,45 @@ class QuestionAgentTask(QuestionFreeText):
         self._outputs = [validate_path(path) for path in outputs or ()]
         if len(set(self._outputs)) != len(self._outputs):
             raise ValueError("Duplicate output path")
+
+        if not isinstance(role, str) or not role.isidentifier() or role.startswith("_"):
+            raise ValueError("role must be a public identifier")
+        if role != "main":
+            self._role = role
+        if inputs is not None:
+            from edsl.file_trees import FileTree
+
+            if not isinstance(inputs, dict):
+                raise TypeError("inputs must map destination paths to task outputs")
+            # Reject ambiguous destinations before provisioning any sandbox.
+            FileTree({path: "" for path in inputs})
+            for ref in inputs.values():
+                if not (
+                    isinstance(ref, (tuple, list))
+                    and len(ref) == 2
+                    and isinstance(ref[0], str)
+                    and ref[0].isidentifier()
+                ):
+                    raise ValueError("Expected a task output [question_name, path]")
+                validate_path(ref[1])
+            if inputs:
+                self._inputs = {path: list(ref) for path, ref in inputs.items()}
+
+    @property
+    def role(self):
+        return getattr(self, "_role", "main")
+
+    @property
+    def inputs(self):
+        return {path: ref.copy() for path, ref in getattr(self, "_inputs", {}).items()}
+
+    def output(self, path: str | None = None) -> list[str]:
+        """Reference an accepted output. Omit the path for a single-output task."""
+        if path is None and len(self._outputs) == 1:
+            path = self._outputs[0]
+        if path not in self._outputs:
+            raise ValueError(f"Choose a declared output of {self.question_name!r}")
+        return [self.question_name, path]
 
     @property
     def parameters(self):

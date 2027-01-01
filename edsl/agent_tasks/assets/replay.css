@@ -69,3 +69,13 @@
 #steps button[aria-current=true],#steps button[aria-current=true]:hover {background:#e3f2e9;color:#195239}
 #evidence .synopsis {margin:-5px 0 18px;color:#45554d;max-width:69ch}
 #evidence .source pre {line-height:1.35}
+
+.transfer {display:flex;align-items:baseline;gap:6px 14px;flex-wrap:wrap;background:#edf5ef;padding:9px 12px;margin:8px 0;border-radius:7px;font-size:13px;color:#245b41}
+.transfer span {font:12px var(--font-mono);overflow-wrap:anywhere}
+
+.rolemap {margin:18px 0}
+.roleturn {display:grid;grid-template-columns:1fr 1fr 2.5fr;align-items:baseline;gap:8px;width:100%;text-align:left;padding:10px;border:0;border-bottom:1px solid var(--line);background:transparent;color:var(--ink);font-size:14px}
+.roleturn:hover,.roleturn:focus-visible {background:#edf5ef}
+.roleturn span {color:var(--accent);font-weight:600}
+.roleturn small {font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+@media(max-width:650px){.roleturn{grid-template-columns:1fr 1fr}.roleturn small{grid-column:1/-1}}

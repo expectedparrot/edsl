@@ -41,6 +41,27 @@ except OSError:
 """
 
 
+# Deliver to an already running workspace only as the worker. A previous turn
+# may have replaced any component with a link. Never follow it or overwrite.
+_DELIVER = """
+import os, sys
+parts = sys.argv[1].split('/')
+data = sys.stdin.buffer.read()
+if len(data) != int(sys.argv[2]):
+    sys.exit(3)
+fd = os.open('.', os.O_DIRECTORY)
+for part in parts[:-1]:
+    try:
+        os.mkdir(part, mode=0o700, dir_fd=fd)
+    except FileExistsError:
+        pass
+    fd = os.open(part, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+with os.fdopen(os.open(parts[-1], flags, 0o600, dir_fd=fd), 'wb') as out:
+    out.write(data)
+"""
+
+
 def agent_image():
     import modal
 
@@ -186,6 +207,37 @@ class _Workspace:
         if files.executables:
             await self._setup("chmod", "u+x", "--", *files.executables)
         await self._setup("chown", "-R", "worker:worker", _WORK)
+
+    async def deliver(self, files):
+        """Create fresh input files without touching the live agent's other files."""
+        if (
+            sum(len(v.encode() if isinstance(v, str) else v) for v in files.values())
+            > self.limits.max_bytes
+        ):
+            raise ValueError("Incoming files exceed the snapshot byte limit")
+        for path, content in files.items():
+            data = content.encode() if isinstance(content, str) else content
+            proc = await self.box.exec.aio(
+                *_WORKER,
+                "python3",
+                "-IS",
+                "-c",
+                _DELIVER,
+                validate_path(path),
+                str(len(data)),
+                timeout=self.limits.command_timeout,
+                workdir=_WORK,
+                text=False,
+            )
+            for offset in range(0, len(data), 65536):
+                proc.stdin.write(data[offset : offset + 65536])
+                await proc.stdin.drain.aio()
+            proc.stdin.write_eof()
+            await proc.stdin.drain.aio()
+            if await proc.wait.aio():
+                raise ValueError(
+                    f"Cannot deliver {path!r}. Use a new path in the recipient workspace."
+                )
 
     async def _setup(self, *args):
         code, _, _ = await self._exec(*args)

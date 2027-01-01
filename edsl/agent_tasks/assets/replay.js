@@ -12,7 +12,7 @@ function sequence(a) {
   if (Object.keys(a.inputs).length)
     steps.push({kind:"input",label:"Starting files", t:null});
   for(const s of a.stages) {
-    steps.push({kind:"question", label:title(s.name), t:s.start, s});
+    steps.push({kind:"question", label:stageTitle(s), t:s.start, s});
     for (const e of s.events) {
       const step = {kind:e.event, s, e, t:e.elapsed};
       if (e.event==="tool") {
@@ -36,11 +36,29 @@ function snippet(heading, value, cls="") {
   el.append(make("div","cap",heading),make("pre","",value));
   return el;
 }
+function roleMap(a, steps) {
+  const map = make("div", "rolemap");
+  map.append(make("div", "cap", "Who saw what"));
+  const seen = new Set();
+  for (const stage of a.stages) {
+    const button = make("button", "roleturn");
+    const message = stage.deliveries.map(f=>title(f.role)+" → "+f.dest).join("  ·  ");
+    const label = !seen.has(stage.role) ? "New workspace" :
+      stage.access ? "Resumed workspace" : "Same conversation · tools off";
+    button.append(make("strong", "", title(stage.role)),
+      make("span", "", title(stage.name)+"  ↗"),
+      make("small", "", message || label));
+    button.onclick = ()=>jump(steps.findIndex(step=>step.s===stage));
+    map.append(button);
+    seen.add(stage.role);
+  }
+  return map;
+}
 function overview(a, steps, pane) {
   const welcome=make("div","eyebrow","Interview summary · "+secs(a.duration));
   const changes=a.stages.flatMap(s=>s.files);
   const draft=changes[0], final=changes.at(-1);
-  const updated=changes.length>1 && changes.every(f=>f.path===draft.path);
+  const updated=new Set(a.stages.map(s=>s.role)).size===1 && changes.length>1 && changes.every(f=>f.path===draft.path);
   const headline = a.status!=="Complete" ? title(a.name)+" · "+a.status :
     updated ? (final.state==="Changed" ? title(a.name)+" revised "+final.path : title(a.name)+" left "+final.path+" unchanged") :
     title(a.name)+" completed the interview";
@@ -49,20 +67,24 @@ function overview(a, steps, pane) {
   const usage = a.stages.flatMap(calls);
   const summary = [count(a.stages.length,"question"), count(usage.length,"model call"),
     count(a.stages.flatMap(tools).length,"tool call")];
+  const roles = new Set(a.stages.map(s=>s.role));
+  if (roles.size > 1) summary.push(count(roles.size, "role"));
   if (a.cost != null) summary.push("$"+a.cost.toFixed(4)+" estimated model cost");
   pane.append(paragraph(summary.join(" · "), "synopsis"));
   if (updated && final.state==="Unchanged")
     pane.append(paragraph("The agent submitted a revision answer, but the two saved snapshots are identical.","note"));
-  if (!a.inputs || !Object.keys(a.inputs).length)
+  if (roles.size > 1) pane.append(roleMap(a, steps));
+  else if (!a.inputs || !Object.keys(a.inputs).length)
     pane.append(paragraph("No starting files were selected for preview.","small"));
   for(const [path,text] of Object.entries(a.inputs))
     pane.append(snippet("Starting file · "+path,text,"source"));
   for (const s of a.stages) {
     const block=make("section","recap");
     const index=steps.findIndex(x=>x.s===s);
-    const link=make("button","jump",title(s.name)+"  ↗");
+    const link=make("button","jump",stageTitle(s)+"  ↗");
     link.onclick=()=>jump(index);
     block.append(link);
+    transfers(s, block);
     if (s.prompt) block.append(paragraph(s.prompt,"instruction"));
     for(const r of s.events.filter(x=>x.event==="rejected")) {
       const note=make("div","note");
@@ -70,7 +92,7 @@ function overview(a, steps, pane) {
         paragraph(r.response),paragraph(r.reason,"reason"));
       block.append(note);
     }
-    if (s.answer!=null) block.append(paragraph(title(a.name)+"   “"+display(s.answer)+"”","said"));
+    if (s.answer!=null) block.append(paragraph((s.role==="main"?title(a.name):title(s.role))+"   “"+display(s.answer)+"”","said"));
     else block.append(paragraph("No answer was accepted.","small"));
     if (s.files.length && !tools(s).length)
       block.append(paragraph("No tool calls were recorded on this question.","small"));
@@ -86,7 +108,7 @@ function evidence(a,steps) {
     overview(a,steps,pane);
     return;
   }
-  pane.append(make("div","eyebrow",title(a.name)+"   /   "+(s?title(s.name):"Setup")+(step.t===null?"":"   /   "+secs(step.t))),
+  pane.append(make("div","eyebrow",title(a.name)+"   /   "+(s?stageTitle(s):"Setup")+(step.t===null?"":"   /   "+secs(step.t))),
     make("h2","",step.label));
   if(s) {
     const prompt=make("div","brief");
@@ -98,10 +120,16 @@ function evidence(a,steps) {
     for (const [name,text] of Object.entries(a.inputs)) pane.append(snippet(name,text));
     pane.append(paragraph("These files were supplied to "+title(a.name)+" at the start of the interview.","small"));
   } else if(step.kind==="question") {
+    transfers(s, pane);
+    for (const file of s.deliveries) {
+      const source = a.stages.find(x=>x.name===file.source);
+      const original = source.files.find(x=>x.path===file.path);
+      pane.append(snippet("Received · "+file.dest, original.text ?? "Binary file"));
+    }
     if (!s.access) pane.append(paragraph("The agent retained the conversation. It could not run commands or reopen files during this question.","note"));
-    const prev=a.stages.slice(0,a.stages.indexOf(s)).flatMap(prev=>prev.files).at(-1);
+    const prev=a.stages.slice(0,a.stages.indexOf(s)).filter(x=>x.role===s.role).flatMap(prev=>prev.files).at(-1);
     if (prev) pane.append(snippet("Previously saved · "+prev.path,prev.text ?? "Binary file"));
-    else if (s.access) for (const [name,text] of Object.entries(a.inputs)) pane.append(snippet(name,text));
+    else if (s.access && s.role==="main") for (const [name,text] of Object.entries(a.inputs)) pane.append(snippet(name,text));
   } else if(step.kind==="tool") {
     if(!e.action) pane.append(paragraph("The log records the tool name only. Its arguments were not captured.","small"));
     if(e.action?.arguments) pane.append(snippet("Tool input",e.action.arguments));
@@ -116,12 +144,12 @@ function evidence(a,steps) {
     pane.append(make("div","cap","Accepted answer"),paragraph(display(s.answer) ?? "Answer unavailable","said"));
     if(s.files.length && !tools(s).length) pane.append(paragraph("No tool calls were recorded on this question.","note"));
     for (const f of s.files) {
-      const prev=a.stages.slice(0,a.stages.indexOf(s)).flatMap(x=>x.files).filter(x=>x.path===f.path).at(-1);
+      const prev=a.stages.slice(0,a.stages.indexOf(s)).filter(x=>x.role===s.role).flatMap(x=>x.files).filter(x=>x.path===f.path).at(-1);
       if(prev) pane.append(snippet("Previously saved · "+prev.path,prev.text ?? "Binary file"));
       pane.append(fileBox(f));
     }
     const next=steps[position+1];
-    if(next?.kind==="question") pane.append(paragraph("EDSL continued to "+title(next.s.name)+".","small"));
+    if(next?.kind==="question") pane.append(paragraph("EDSL continued to "+stageTitle(next.s)+".","small"));
   } else if(step.kind==="rejected") {
     pane.append(make("div","cap","Agent reply"),paragraph(e.response,"said"),paragraph(e.reason,"note"));
   } else if(step.kind==="correction") {

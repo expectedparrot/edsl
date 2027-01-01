@@ -1,7 +1,8 @@
-"""One workspace and one conversation per EDSL interview."""
+"""One persistent workspace and conversation per role in an EDSL interview."""
 
 import asyncio
-from dataclasses import dataclass, field
+from contextlib import AsyncExitStack
+from dataclasses import dataclass, field, replace
 import json
 import re
 from time import monotonic
@@ -75,6 +76,7 @@ class _Recording:
         self.snapshots = {}
         self.costs = {}
         self.question = None
+        self.role = "main"
         self.tools = 0
         self.limit = runtime.max_tool_calls
         self.record(
@@ -106,6 +108,7 @@ class _Recording:
             dict(
                 event=event,
                 question=self.question,
+                role=self.role,
                 elapsed=round(monotonic() - self.start, 4),
                 **fields,
             )
@@ -136,10 +139,17 @@ async def _turn(interview, q, session, workspace, files, log, runtime, retry):
             response_format=f'End with only {{"{name}": <raw answer>}}. No explanation or markdown.',
             sandbox_access=tools,
             required_files=q.outputs if tools else [],
+            **({"role": log.role} if log.role != "main" else {}),
+            **({"received_files": list(q.inputs)} if tools and q.inputs else {}),
             initial_files=list(files) if tools else [],
         )
     )
-    log.record("question", sandbox_access=tools, text=q.question_text)
+    log.record(
+        "question",
+        sandbox_access=tools,
+        text=q.question_text,
+        **({"inputs": q.inputs} if tools and q.inputs else {}),
+    )
     for attempt in range(2):
         text = await session.ask(prompt, tools=tools)
         try:
@@ -163,41 +173,116 @@ async def _turn(interview, q, session, workspace, files, log, runtime, retry):
             return answer
 
 
-async def _one(interview, model, files, runtime, parameters):
+def _plan(survey, scenarios):
+    """Check references in survey order and find each role's initial project."""
+    seeds, outputs = {}, {}
+    for task in survey.questions:
+        if task.question_type != "agent_task":
+            continue
+        role = task.role
+        if task.files:
+            if seeds.setdefault(role, task.files) != task.files:
+                raise ValueError(
+                    f"All tasks for role {role!r} share one initial FileTree"
+                )
+            for scenario in scenarios or [{}]:
+                if not isinstance(scenario.get(task.files), FileTree):
+                    raise ValueError(f"Expected a scenario FileTree in {task.files!r}")
+        for source, path in task.inputs.values():
+            if path not in outputs.get(source, ()):
+                raise ValueError(
+                    f"{task.question_name!r} requires an earlier declared output: {source!r} / {path!r}"
+                )
+        outputs[task.question_name] = task.outputs
+    return seeds
+
+
+def _deliveries(task, log):
+    """Use the accepted snapshot even if the author changed the live file."""
+    files = {}
+    for dest, (name, path) in task.inputs.items():
+        if name not in log.snapshots:
+            raise ValueError(
+                f"{task.question_name!r} requires an output from skipped task {name!r}"
+            )
+        files[dest] = FileTree.from_dict(log.snapshots[name])[path]
+    return FileTree(files)
+
+
+def _seed_with_inputs(seed, incoming):
+    if not incoming:
+        return seed
+    if seed.keys() & incoming.keys():
+        raise ValueError("An incoming file would overwrite an initial file")
+    return FileTree(
+        {**seed, **incoming}, directories=seed.directories, executables=seed.executables
+    )
+
+
+async def _one(interview, model, seeds, runtime, parameters):
     survey = interview.survey
-    log = _Recording(runtime, model, interview.index, files)
+    log = _Recording(runtime, model, interview.index, seeds.get("main", FileTree()))
     answers = {}
     attributes = survey.question_to_attributes()
 
     async def conduct():
-        async with runtime.sandbox(model) as workspace:
-            await workspace.put(files)
-            async with runtime.harness.connect(
-                workspace, model, runtime.max_tool_calls, log.record
-            ) as session:
-                context = interview.route_context()
-                current = survey.next_question(answers=context)
-                while current != EndOfSurvey:
-                    name = log.question = current.question_name
-                    if name in answers:
-                        raise ValueError(f"Repeated question on route: {name}")
-                    q = interview.render(current, answers)
-                    attributes[name].update(
-                        question_text=q.question_text,
-                        question_options=getattr(q, "question_options", None),
+        from edsl.agents import Agent
+
+        # Keep earlier roles alive until the interview ends, including across
+        # conditional routes. Skipped roles consume no sandbox or model calls.
+        async with AsyncExitStack() as stack:
+            sessions = {}
+            context = interview.route_context()
+            current = survey.next_question(answers=context)
+            while current != EndOfSurvey:
+                name = log.question = current.question_name
+                if name in answers:
+                    raise ValueError(f"Repeated question on route: {name}")
+                task = current.question_type == "agent_task"
+                if task:
+                    log.role = current.role
+                role = log.role
+                incoming = _deliveries(current, log) if task else FileTree()
+                if role not in sessions:
+                    actor = (
+                        interview
+                        if role == "main"
+                        else replace(interview, agent=Agent(name=role))
                     )
-                    answers[name] = await _turn(
-                        interview,
-                        q,
-                        session,
-                        workspace,
-                        files,
-                        log,
-                        runtime,
-                        not parameters.skip_retry,
+                    files = _seed_with_inputs(seeds.get(role, FileTree()), incoming)
+                    workspace = await stack.enter_async_context(runtime.sandbox(model))
+                    await workspace.put(files)
+                    session = await stack.enter_async_context(
+                        runtime.harness.connect(
+                            workspace, model, runtime.max_tool_calls, log.record
+                        )
                     )
-                    context[f"{name}.answer"] = answers[name]
-                    current = survey.next_question(current, context)
+                    sessions[role] = actor, workspace, session, files
+                else:
+                    actor, workspace, session, files = sessions[role]
+                    if incoming:
+                        if not hasattr(workspace, "deliver"):
+                            raise TypeError(
+                                "This sandbox must implement deliver(files) to receive files after startup"
+                            )
+                        await workspace.deliver(incoming)
+                q = actor.render(current, answers)
+                attributes[name].update(
+                    question_text=q.question_text,
+                    question_options=getattr(q, "question_options", None),
+                )
+                answers[name] = await _turn(
+                    actor,
+                    q,
+                    session,
+                    workspace,
+                    files,
+                    log,
+                    runtime,
+                    not parameters.skip_retry,
+                )
+                context[f"{name}.answer"] = answers[name]
+                current = survey.next_question(current, context)
 
     try:
         await asyncio.wait_for(conduct(), timeout=runtime.timeout)
@@ -286,14 +371,7 @@ async def run_agents(job, config):
     }
     if runtime.checks.keys() - tasks.keys():
         raise ValueError("Output checks must refer to agent tasks")
-    seeds = {q.files for q in tasks.values() if q.files}
-    if len(seeds) > 1:
-        raise ValueError("All tasks share one initial FileTree per interview")
-    seed = next(iter(seeds), None)
-    if seed and any(
-        not isinstance(s.get(seed), FileTree) for s in job.scenarios or [{}]
-    ):
-        raise ValueError(f"Expected a scenario FileTree in {seed!r}")
+    seeds = _plan(survey, job.scenarios)
     limit = params.max_concurrency if params.max_concurrency is not None else 4
     if any(type(n) is not int or n < 1 for n in (limit, params.n)):
         raise ValueError("Expected positive integer n and max_concurrency")
@@ -320,7 +398,7 @@ async def run_agents(job, config):
                 iteration,
                 True,
             )
-            files = item.scenario[seed] if seed else FileTree({})
+            files = {role: item.scenario[key] for role, key in seeds.items()}
             rows[index] = await _one(interview, item.model, files, runtime, params)
 
     workers = [asyncio.create_task(worker()) for _ in range(min(limit, count))]

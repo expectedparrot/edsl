@@ -40,25 +40,42 @@ def _interview(result, label):
     start, end = events[0], events[-1]
     ready = next((e for e in events if e["event"] == "ready"), {})
     answers, attributes = result.answer, result.data["question_to_attributes"]
-    stages, previous = [], dict(start.get("inputs", {}))
+    stages = []
+    previous = {"main": dict(start.get("inputs", {}))}
+    ready_by_role = {e.get("role", "main"): e for e in events if e["event"] == "ready"}
+    roles = {}
+
     for i, event in enumerate(events):
         if event["event"] != "question":
             continue
         name = event["question"]
         if not name.isidentifier():
             raise ValueError("Invalid question name in event log")
+        role = event.get("role", "main")
+        roles[name] = role
+        history = previous.setdefault(role, {})
+        deliveries = []
+        for dest, (source, path) in event.get("inputs", {}).items():
+            history[dest] = result.agent_files(source)[path]
+            deliveries.append(
+                dict(source=source, role=roles[source], path=path, dest=dest)
+            )
         group = []
         for row in events[i + 1 :]:
             if row["event"] in ("question", "finished"):
                 break
-            group.append(row)
+            if row["event"] != "ready":
+                group.append(row)
         stop = group[-1]["elapsed"] if group else event["elapsed"]
         files = []
         if name in session["files"]:
-            files = _changes(previous, result.agent_files(name))
+            files = _changes(history, result.agent_files(name))
         stages.append(
             dict(
                 name=name,
+                role=role,
+                ready=ready_by_role.get(role, {}),
+                deliveries=deliveries,
                 start=event["elapsed"],
                 end=stop,
                 access=event["sandbox_access"],

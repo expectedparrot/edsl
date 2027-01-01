@@ -11,6 +11,15 @@ const count = (n, name) => n.toLocaleString("en") + " " + name + (n === 1 ? "" :
 const calls = s => s.events.flatMap(e => e.calls || []);
 const tools = s => s.events.filter(e => e.event === "tool");
 const display = x => typeof x === "string" ? x : JSON.stringify(x, null, 2);
+const stageTitle = s => s.role && s.role !== "main" ? title(s.role) + " · " + title(s.name) : title(s.name);
+function transfers(stage, pane) {
+  for (const file of stage.deliveries) {
+    const item = make("div", "transfer");
+    item.append(make("strong", "", title(file.role) + " → " + title(stage.role)),
+      make("span", "", file.source + "/" + file.path + " → " + file.dest));
+    pane.append(item);
+  }
+}
 let selected;
 function who(a) {
   const el = make("span", "who");
@@ -42,7 +51,7 @@ function chart(agents, names) {
     const stages = [{start:0, end:a.stages[0]?.start ?? a.duration}, ...a.stages];
     for (const s of stages) {
       const width = 100*(s.end-s.start)/max;
-      const label = s.name ? title(s.name) : "Setup";
+      const label = s.name ? stageTitle(s) : "Setup";
       const short = s.name ? names.indexOf(s.name)+1 : "S";
       const text = width < (innerWidth < 650 ? 25 : 10) ? short : label;
       const cls = "segment s" + (s.name ? names.indexOf(s.name)%4+1 : 0);
@@ -103,7 +112,9 @@ function agentCard(a, prompt) {
       s.access ? count(tools(s).length,"tool call") : "Tools off"]) {
     stats.append(make("span", "", value));
   }
+  if (s.role !== "main") body.append(make("div", "label", title(s.role)));
   body.append(stats);
+  transfers(s, body);
   if (s.prompt && !prompt) body.append(make("p","",s.prompt));
   for (const e of s.events.filter(e=>e.event==="rejected")) {
     const note = make("div","note");
@@ -123,8 +134,8 @@ function agentCard(a, prompt) {
   for(const e of s.events) list.append(make("time","",secs(e.elapsed)),make("span","",describe(e)));
   body.append(trace);
   const runtime = make("details");
-  const info = [a.harness, a.sandbox, a.provider, a.model, a.ready.pi && "Pi " + a.ready.pi,
-    a.ready.edsl && "EDSL " + a.ready.edsl, a.ready.sandbox_id].filter(Boolean);
+  const info = [a.harness, a.sandbox, a.provider, a.model, s.ready.pi && "Pi " + s.ready.pi,
+    s.ready.edsl && "EDSL " + s.ready.edsl, s.ready.sandbox_id].filter(Boolean);
   runtime.append(make("summary","","Runtime details"), make("div","small",info.join(" · ")));
   body.append(runtime);
   return card;
