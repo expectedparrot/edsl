@@ -46,7 +46,7 @@ def test_skills_index_routes_to_runnable_task_entrypoints():
     index = json.loads(runner.invoke(skills_command, []).output)["data"]
     expected = {
         "edsl-surveys", "edsl-run", "edsl-agent-lists", "edsl-human-survey",
-        "edsl-human-survey-paper", "edsl-results",
+        "edsl-human-survey-paper", "edsl-results", "edsl-interactive-html-pages",
         "edsl-results-scoring", "edsl-results-classification", "edsl-results-weighting",
     }
     found = set()
@@ -164,6 +164,108 @@ def test_html_heading_and_link_fragments_share_a_slug():
     fragment = "per-question-model--system-prompt-thinking_question"
 
     assert _anchor_slug(heading) == _anchor_slug(fragment)
+
+
+def test_installed_interactive_page_embeds_only_grouped_data(tmp_path):
+    from edsl.base.html_artifacts import EDSL_BRAND_HTML
+
+    name = "edsl-interactive-html-pages"
+    _install("--target", tmp_path, "--skill", name)
+    builder = runpy.run_path(str(tmp_path / name / "scripts" / "answer_shares.py"))
+    source = tmp_path / "counts.csv"
+    source.write_text(
+        'segment,answer,n,private\n007,"Tea, </script>",12,omit-me\n008,Coffee,3,omit-me\n',
+        encoding="utf-8",
+    )
+    rows = builder["read_counts"](source)
+    page = builder["build_page"](rows, "Coffee & tea", "Group", "<sample>")
+    assert EDSL_BRAND_HTML in page
+    assert "omit-me" not in page and "<sample>" not in page
+    assert page.count("</script>") == 1
+    embedded, _ = json.JSONDecoder().raw_decode(page.split("const ROWS = ", 1)[1])
+    assert embedded == [["007", "Tea, </script>", 12], ["008", "Coffee", 3]]
+
+
+def test_interactive_page_export_keeps_answers_without_a_period(tmp_path, monkeypatch):
+    from edsl import Results
+    from edsl.__main__ import app
+
+    name = "edsl-interactive-html-pages"
+    _install("--target", tmp_path, "--skill", name)
+    skill = tmp_path / name
+    guide = (skill / "SKILL.md").read_text(encoding="utf-8")
+    command = guide.split("ep results sql results.ep --query ", 1)[1].split("```", 1)[0]
+
+    monkeypatch.chdir(tmp_path)
+    results = Results.example()
+    for row, period in zip(results, [None, "", "morning", "   "]):
+        row.scenario["period"] = period
+    results.git.save(tmp_path / "results.ep", sync_coop=False)
+    result = CliRunner().invoke(
+        app, ["results", "sql", "results.ep", "--query", *shlex.split(command)]
+    )
+    assert result.exit_code == 0, result.output
+    receipt = json.loads(result.output)
+    assert receipt["status"] == "ok" and not receipt["warnings"], result.output
+
+    builder = runpy.run_path(str(skill / "scripts" / "answer_shares.py"))
+    assert builder["read_counts"](tmp_path / "counts.csv") == [
+        ["(Missing period)", "Great", 1],
+        ["(Missing period)", "OK", 2],
+        ["morning", "Terrible", 1],
+    ]
+
+
+def test_interactive_page_sorts_compares_and_exports_offline(tmp_path):
+    import csv
+    import os
+
+    channel = os.environ.get("EDSL_OFFLINE_BROWSER")
+    if not channel:
+        pytest.skip("Set EDSL_OFFLINE_BROWSER=chrome to run the installed browser.")
+    playwright = pytest.importorskip("playwright.sync_api")
+    name = "edsl-interactive-html-pages"
+    _install("--target", tmp_path, "--skill", name)
+    builder = runpy.run_path(str(tmp_path / name / "scripts" / "answer_shares.py"))
+    rows = [["A", "42", 3], ["A", "7", 1], ["B", "8.5", 2], ["B", "7", 1]]
+    path = tmp_path / "answers.html"
+    path.write_text(builder["build_page"](rows, "Picks", "Prompt", "Test"), encoding="utf-8")
+    with playwright.sync_playwright() as p, p.chromium.launch(channel=channel) as browser:
+        page = browser.new_page(offline=True)
+        page.goto(path.as_uri())
+        answers = page.locator("tbody td:first-child")
+        assert answers.all_text_contents() == ["42", "7", "8.5"]
+        page.select_option("#sort", "name")
+        assert answers.all_text_contents() == ["7", "8.5", "42"]
+        page.select_option("#group", "A")
+        assert answers.all_text_contents() == ["7", "42"]
+        assert page.locator(".percent").all_text_contents() == ["25.0%", "75.0%"]
+
+        comparison = tmp_path / "comparison.html"
+        comparison.write_text(
+            builder["build_page"](
+                rows + [["C", "7", 0]], "Picks", "Prompt", "Test", compare=True
+            ),
+            encoding="utf-8",
+        )
+        page.goto(comparison.as_uri())
+        page.fill("#search", "42")
+        assert page.locator("tbody td").all_text_contents() == ["42", "75.0%", "0.0%", "—"]
+        with page.expect_download() as download:
+            page.click("#download")
+        with download.value.path().open(encoding="utf-8", newline="") as stream:
+            assert list(csv.reader(stream)) == [
+                ["segment", "answer", "n", "total", "share"],
+                ["A", "42", "3", "4", "0.75"],
+                ["B", "42", "0", "3", "0"],
+                ["C", "42", "0", "0", ""],
+            ]
+        page.fill("#search", "missing")
+        assert page.locator("#download").is_disabled()
+        page.click("#reset")
+        assert page.locator("tbody tr").count() == 3
+        page.select_option("#group", "B")
+        assert page.locator(".percent").all_text_contents() == ["66.7%", "33.3%"]
 
 
 def test_installed_self_play_example_learns_winning_moves_without_rust(tmp_path):
