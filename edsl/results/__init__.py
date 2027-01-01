@@ -1,5 +1,6 @@
 # from edsl.results.Result import Result
 from .results import Results
+from .results_database import ResultsDatabase
 from .results_git import ResultsGitError, ResultsGitNestedRepoWarning
 from .result import Result
 from .results_list import ResultsList
@@ -9,6 +10,7 @@ from .results_transcript import Transcripts
 
 __all__ = [
     "Results",
+    "ResultsDatabase",
     "ResultsGitError",
     "ResultsGitNestedRepoWarning",
     "Result",

@@ -11,6 +11,7 @@ import click
 
 from .results_csv import write_csv
 from .results_pairs import add_pairs
+from edsl._sqlite import _check_quoted_columns as _check_quoted_columns, execute_read_only
 from edsl.cli_shared import (
     EXIT_ERROR,
     EXIT_USAGE,
@@ -22,78 +23,25 @@ from edsl.cli_shared import (
 )
 
 
-# SQLite quotes/comments that can contain a literal double quote. On Python
-# 3.10/3.11 there is no Connection.setconfig to turn off legacy DQS handling.
-_SQL_TOKENS = re.compile(
-    r"""--[^\n]*|/\*[\s\S]*?(?:\*/|$)|'(?:''|[^'])*'|`(?:``|[^`])*`|\[[^\]]*\]"""
-    r'|"(?:""|[^"])*"'
-)
+def _exposure_fields(results, exposure):
+    from edsl.results.completion_summary import _answer_present
+    from edsl.results.exposure_order import recorded_exposure
 
+    from .results_outcomes import recorded_questions
 
-def _check_quoted_columns(database, statement):
-    if '"' not in statement:
-        return
-    if hasattr(sqlite3, "SQLITE_DBCONFIG_DQS_DML"):
-        database.setconfig(sqlite3.SQLITE_DBCONFIG_DQS_DML, False)
-        return
+    questions = tuple(dict.fromkeys(exposure))
+    known = recorded_questions(results)
+    if missing := set(questions).difference(known):
+        raise ValueError(f"Unknown exposure questions: {sorted(missing)}. Available: {sorted(known)}.")
 
-    identifiers = {}
+    def fields(result):
+        values = {}
+        for q in questions:
+            values[f"presented.{q}"] = recorded_exposure(result, q)["presented"]
+            values[f"has_answer.{q}"] = _answer_present((result.get("answer") or {}).get(q))
+        return values
 
-    def strict_identifier(match):
-        token = match[0]
-        if token.startswith(("--", "/*")):
-            return " "
-        if token.startswith('"'):
-            name = token[1:-1].replace('""', '"')
-            identifiers[token] = name
-            return "`" + name.replace("`", "``") + "`"
-        return token
-
-    def compile_only(sql):
-        sql = sql.lstrip(" \t\r\n\f;\ufeff")
-        if not re.match(r"EXPLAIN\b", sql, re.IGNORECASE):
-            sql = "EXPLAIN " + sql
-        database.execute(sql)
-
-    strict_sql = _SQL_TOKENS.sub(strict_identifier, statement)
-    if not identifiers:
-        return
-    try:
-        compile_only(strict_sql)
-    except sqlite3.OperationalError as exc:
-        if not str(exc).startswith("no such column: ") or '"' not in str(exc):
-            raise
-        # An outer query may refer to an implicit header like [count("id")].
-        # Requoting the inner expression changes that header in the probe.
-        # Check each spelling in isolation against the original query scopes.
-        # Two occurrences of the same name may belong to different query scopes.
-        for occurrence in _SQL_TOKENS.finditer(statement):
-            spelling = occurrence[0]
-            if spelling not in identifiers:
-                continue
-            name = identifiers[spelling]
-            def check_one(match):
-                token = match[0]
-                return strict_identifier(match) if match.start() == occurrence.start() or token.startswith(("--", "/*")) else token
-
-            try:
-                compile_only(_SQL_TOKENS.sub(check_one, statement))
-            except sqlite3.OperationalError as probe_error:
-                missing = str(probe_error).removeprefix("no such column: ")
-                if missing == name or missing.endswith("." + name):
-                    raise
-    # The caller executes the original query, preserving expression headers.
-
-
-
-def _read_only(action, arg1, arg2, database, source):
-    allowed = (
-        sqlite3.SQLITE_SELECT,
-        sqlite3.SQLITE_READ,
-        sqlite3.SQLITE_FUNCTION,
-        sqlite3.SQLITE_RECURSIVE,
-    )
-    return sqlite3.SQLITE_OK if action in allowed else sqlite3.SQLITE_DENY
+    return fields
 
 
 def _add_results_table(database, name, results, selected=(), exposure=()):
@@ -102,28 +50,54 @@ def _add_results_table(database, name, results, selected=(), exposure=()):
     dataset = results.select(*selected)
     columns, rows = dataset.make_tabular(remove_prefix=False)
     if exposure:
-        from edsl.results.completion_summary import _answer_present
-        from edsl.results.exposure_order import recorded_exposure
-
-        from .results_outcomes import recorded_questions
-
-        questions = tuple(dict.fromkeys(exposure))
-        known = recorded_questions(results)
-        if missing := set(questions).difference(known):
-            raise ValueError(f"Unknown exposure questions: {sorted(missing)}. Available: {sorted(known)}.")
-        columns = [*columns, *(f"{field}.{q}" for q in questions for field in ("presented", "has_answer"))]
-
-        def expanded_rows(source_rows):
-            for cells, result in zip(source_rows, results, strict=True):
-                extra = []
-                for q in questions:
-                    extra.append(recorded_exposure(result, q)["presented"])
-                    extra.append(_answer_present((result.get("answer") or {}).get(q)))
-                yield [*cells, *extra]
-
-        rows = expanded_rows(rows)
+        fields = _exposure_fields(results, exposure)
+        columns = [*columns, *fields(results[0])]
+        rows = ([*cells, *fields(result).values()] for cells, result in zip(rows, results, strict=True))
     _add_sqlite_table(database, name, columns, rows)
     return columns
+
+
+def _load_edsl_table(name, path):
+    from edsl import AgentList, Results, ScenarioList
+
+    package = path.is_dir() or path.suffix == ".ep"
+    data = read_package_manifest(path) if package else read_serialized_object(path)
+    kind = data.get("edsl_class_name") or data.get("object_type")
+    if kind is None:
+        # to_dict(add_edsl_version=False) omits the class marker.
+        if "data" in data or package:
+            kind = "Results"
+        elif "agent_list" in data:
+            kind = "AgentList"
+        elif "scenarios" in data:
+            kind = "ScenarioList"
+    classes = {"Results": Results, "AgentList": AgentList, "ScenarioList": ScenarioList}
+    if kind not in classes:
+        raise ValueError(f"Table {name!r}: expected Results, AgentList, ScenarioList, CSV or JSON Lines. Found {kind!r}.")
+    cls = classes[kind]
+    return cls.git.load(path, sync_coop=False) if package else cls.from_dict(data)
+
+
+def _add_relational_tables(database, name, path, selected, exposure):
+    from edsl import Results
+    from edsl.results.relational import populate_database
+    from edsl.results.relational_views import VIEW_NAMES
+
+    if path.suffix.lower() in {".csv", ".jsonl", ".ndjson"}:
+        raise ValueError("--relational requires a positional Results file.")
+    results = _load_edsl_table(name, path)
+    if not isinstance(results, Results):
+        raise ValueError("--relational requires a positional Results file.")
+    fields = _exposure_fields(results, exposure) if exposure else None
+    counts = populate_database(database, results, columns=selected, extra_fields=fields)
+    relations = [*counts, *VIEW_NAMES]
+    if name.casefold() != "interviews":
+        database.execute(f"CREATE VIEW {_sql_identifier(name)} AS SELECT * FROM interviews")
+        relations.append(name)
+    return {
+        table: [row[1] for row in database.execute(f"PRAGMA table_info({_sql_identifier(table)})")]
+        for table in relations
+    }
 
 
 def _add_named_table(database, name, path, selected=(), exposure=()):
@@ -141,25 +115,11 @@ def _add_named_table(database, name, path, selected=(), exposure=()):
             raise ValueError("--exposure reads a Results file. The primary table is a CSV.")
         return _add_csv_table(database, name, path)
 
-    from edsl import AgentList, Results, ScenarioList
+    from edsl import AgentList, Results
     from edsl.dataset.dataset_operations_mixin import _add_sqlite_table
 
-    package = path.is_dir() or path.suffix == ".ep"
-    data = read_package_manifest(path) if package else read_serialized_object(path)
-    kind = data.get("edsl_class_name") or data.get("object_type")
-    if kind is None:
-        # to_dict(add_edsl_version=False) omits the class marker.
-        if "data" in data or package:
-            kind = "Results"
-        elif "agent_list" in data:
-            kind = "AgentList"
-        elif "scenarios" in data:
-            kind = "ScenarioList"
-    classes = {"Results": Results, "AgentList": AgentList, "ScenarioList": ScenarioList}
-    if kind not in classes:
-        raise ValueError(f"Table {name!r}: expected Results, AgentList, ScenarioList, CSV or JSON Lines. Found {kind!r}.")
-    cls = classes[kind]
-    obj = cls.git.load(path, sync_coop=False) if package else cls.from_dict(data)
+    obj = _load_edsl_table(name, path)
+    kind = type(obj).__name__
     if isinstance(obj, Results):
         return _add_results_table(database, name, obj, selected, exposure)
     if selected:
@@ -300,7 +260,7 @@ def _column_hint(missing, columns_by_table):
 @click.option(
     "--as",
     "primary_name",
-    help="Name the positional input table (default: self).",
+    help="Name the positional input table (default: self). In relational mode add an alias for interviews.",
 )
 @click.option(
     "--table",
@@ -315,6 +275,7 @@ def _column_hint(missing, columns_by_table):
 @click.option("--across", help="Text column identifying the sides of the comparison (default: model.model).")
 @click.option("--levels", nargs=2, metavar="LEFT RIGHT", help="Choose the two levels explicitly. By default use the two stored levels in lexical order.")
 @click.option("--on", "pair_keys", multiple=True, help="Pairing field such as agent.id, scenario.id or iteration.iteration. Repeat for composite keys.")
+@click.option("--relational", is_flag=True, help="Load the positional Results as interviews, question metadata, nested tables and analytical views.")
 @click.option("--describe", is_flag=True, help="List loaded table names, columns and row counts without a query.")
 @click.option("--query", help="A SQLite SELECT or WITH query on the loaded tables.")
 @click.option(
@@ -352,9 +313,19 @@ def _column_hint(missing, columns_by_table):
 @click.option("--count-by", metavar="HEADER", help="Count exported CSV rows by an output header or SQL alias (top 20 in receipt).")
 def results_sql(
     file_path, primary_name, tables, query, query_file, column, output_path, limit,
-    pair, pair_keys, across, levels, exposure, describe, count_by, preview_rows, all_rows,
+    pair, pair_keys, across, levels, exposure, relational, describe, count_by, preview_rows, all_rows,
 ):
     """Query saved EDSL tables, CSV or JSON Lines files locally using SQLite.
+
+    Use --relational with a Results file to query interviews, questions,
+    responses, nested lists, rankings, selections, allocations, matrix_responses,
+    interview_turns and inference_calls. Add --describe for types, joins and
+    runnable examples. Using --column omits the separate agent, scenario,
+    model and execution records. Additional --table inputs stay flat.
+
+    \b
+    ep results sql pilot.ep --relational --describe
+    ep results sql pilot.ep --relational --query 'SELECT question_name, option, COUNT(*) AS votes FROM rankings WHERE rank = 1 GROUP BY 1, 2'
 
     An unnamed positional input is self by default. Use --as spring to run an
     existing query that calls it spring. For another wave or recruitment roster,
@@ -417,8 +388,13 @@ def results_sql(
     the pairing summary for excluded pairs. The default query previews pairs.
     """
     inputs = list(tables)
+    if relational and file_path is None:
+        error("USAGE_ERROR", "Supply a positional Results file with --relational.", exit_code=EXIT_USAGE)
     if file_path is not None:
-        primary_name = "self" if primary_name is None else primary_name
+        if primary_name is None:
+            primary_name = "interviews" if relational else "self"
+        elif relational and primary_name.casefold() == "interviews":
+            primary_name = "interviews"
         inputs.insert(0, (primary_name, file_path))
     elif primary_name is not None or column or pair:
         error("USAGE_ERROR", "Supply a positional file when using --as, --column, or --pair.", exit_code=EXIT_USAGE)
@@ -490,6 +466,9 @@ def results_sql(
         with closing(sqlite3.connect(":memory:")) as database:
             for name, path in inputs:
                 primary = name == primary_name
+                if primary and relational:
+                    columns_by_table.update(_add_relational_tables(database, name, path, column, exposure))
+                    continue
                 columns_by_table[name] = _add_named_table(
                     database, name, path, column if primary else (), exposure if primary else ()
                 )
@@ -499,24 +478,19 @@ def results_sql(
                     across or "model.model", levels, pair, pair_keys,
                 )
             if describe:
+                if relational:
+                    from edsl.results.relational import describe_database
+
+                    output(describe_database(database))
+                    return
                 schema = {}
                 for name, fields in columns_by_table.items():
                     count, = database.execute(f"SELECT COUNT(*) FROM {_sql_identifier(name)}").fetchone()
                     schema[name] = {"columns": fields, "row_count": count}
                 output({"tables": schema})
                 return
-            # SQLite connects JSON virtual tables lazily and reads their schema.
-            # Initialize the available modules before making the connection read-only.
-            for module, in database.execute("SELECT name FROM pragma_module_list WHERE name IN ('json_each','json_tree')"):
-                database.execute(f"SELECT * FROM {module}('[]') LIMIT 0")
-            database.set_authorizer(_read_only)
-            _check_quoted_columns(database, statement)
-            cursor = database.execute(statement)
-            if cursor.description is None:
-                raise ValueError("The query must return a table.")
+            cursor = execute_read_only(database, statement)
             names = [item[0] for item in cursor.description]
-            if len(set(names)) != len(names):
-                raise ValueError("Use unique AS aliases for duplicate output columns.")
             if output_path:
                 receipt = write_csv(output_path, names, cursor, count_by, preview_rows=preview_rows)
                 data = {"columns": names, "path": str(output_path), **receipt}
@@ -556,7 +530,9 @@ def results_sql(
             missing = str(exc).removeprefix("no such table: ")
             loaded = ", ".join(repr(name) for name in columns_by_table)
             suggestion = f"Loaded tables: {loaded}. Match the table names used by the query with --table NAME FILE."
-            if missing.isidentifier() and not missing.casefold().startswith("sqlite_"):
+            if relational:
+                suggestion = "Use interviews for the primary Results. Run --relational --describe to see tables, views and example queries."
+            elif missing.isidentifier() and not missing.casefold().startswith("sqlite_"):
                 suggestion += f" Use --table {missing} FILE for the input that contains its rows."
                 if file_path is not None:
                     suggestion += f" If that input is the positional file, use --as {missing}."

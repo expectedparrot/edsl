@@ -577,7 +577,7 @@ def register(results_group: click.Group) -> None:
         except Exception as e:
             error("RUN_ERROR", f"Query failed: {e}", exit_code=EXIT_ERROR)
 
-    @results_group.command("export", short_help="Export interviews or long answer rows to CSV, Excel (--sheet-by), JSON or JSON Lines.")
+    @results_group.command("export", short_help="Export to CSV, Excel (--sheet-by), JSON, JSON Lines, SQLite or DuckDB.")
     @_results_input()
     @click.option("--column", "selections", multiple=True, type=click.UNPROCESSED, metavar="COLUMN",
                   help="Include a column with its saved name. Mix with --field in the desired order.")
@@ -586,7 +586,7 @@ def register(results_group: click.Group) -> None:
     @click.option("--answered-only", is_flag=True, help="With --long, omit null and blank text. Preserve all other answers verbatim.")
     @click.option("--filter", "-f", "filter_expr", default=None, help="Filter expression.")
     @click.option("--limit", type=click.IntRange(min=0), help="Maximum rows to export after filtering, in input order.")
-    @click.option("--format", "export_format", type=click.Choice(["csv", "json", "jsonl", "ndjson", "xlsx"]), help="Defaults to the output extension for .csv, .json, .jsonl, .ndjson and .xlsx, or CSV otherwise.")
+    @click.option("--format", "export_format", type=click.Choice(["csv", "json", "jsonl", "ndjson", "xlsx", "sqlite", "duckdb"]), help="Defaults to the matching output extension, or CSV otherwise.")
     @click.option("--field", "selections", cls=_ExportFieldOption, expose_value=False,
                   multiple=True, nargs=2, metavar="COLUMN NAME",
                   help="Include a column under the given output name. Repeat for each renamed column.")
@@ -595,10 +595,19 @@ def register(results_group: click.Group) -> None:
     @click.option("--count-by", metavar="HEADER", help="Count the CSV rows for each value of an output header (top 20 in receipt).")
     @click.option("--sheet-by", metavar="COLUMN", help="Write one Excel tab per distinct value in this field, preserving row order within each tab.")
     @click.option("--sheet-name", help="Excel worksheet tab name (default: Results).")
-    @click.option("--output", "-o", "output_path", required=True, help="Destination CSV, JSON, JSON Lines or Excel workbook.")
+    @click.option("--output", "-o", "output_path", required=True, help="Destination CSV, JSON, JSON Lines or Excel workbook. For databases, choose a new .sqlite or .duckdb path.")
     @click.option("--ref", help="Export a saved revision of a local Results .ep file. Find its commit with ep log.")
     def results_export(file_path, selections, long_rows, types, answered_only, filter_expr, limit, export_format, headers, sheet_name, sheet_by, output_path, ref, count_by):
-        """Export selected Results rows to CSV, JSON, JSON Lines or an Excel workbook.
+        """Export selected Results rows to a file.
+
+        SQLite and DuckDB write interviews and a child table for each list.
+        Join answer__tags._parent_id to interviews._id and order by _index.
+        Query rankings, selections, allocations, matrix_responses and
+        interview_turns directly. Join questions by question_id for wording.
+        The default includes agents, scenarios, models, answers, prompts,
+        raw replies, validations, exceptions and inference_calls. These may
+        contain sensitive data. Use --column to restrict fields before sharing.
+        DuckDB requires the duckdb Python package.
 
         For one row per checkbox selection, rank or matrix entry, use
         ep results sql --help. It includes a query that keeps selected items
@@ -609,6 +618,7 @@ def register(results_group: click.Group) -> None:
           ep results export visits.ep -o visits.csv --field scenario.store Location --column answer.score --field agent.shift Shift
           ep results export results.ep --field scenario.site site --count-by site -o sites.csv
           ep results export results.ep --output results.csv
+          ep results export results.ep --column agent.name --column answer.tags -o tags.sqlite
           ep results export visits.ep --long --question-type free_text --answered-only --field scenario.ticket ticket --field question_name question --field answer response -o coding.csv
           ep results export results.ep --column answer.q0 --column agent.age --output answers.csv
           ep results export results.ep --filter "agent.age > 30" --format json --output filtered.json
@@ -635,7 +645,7 @@ def register(results_group: click.Group) -> None:
                       "Choose a different destination path.", exit_code=EXIT_USAGE)
             if export_format is None:
                 suffix = path.suffix.lower().lstrip(".")
-                export_format = suffix if suffix in {"csv", "json", "jsonl", "ndjson", "xlsx"} else "csv"
+                export_format = suffix if suffix in {"csv", "json", "jsonl", "ndjson", "xlsx", "sqlite", "duckdb"} else "csv"
             if count_by is not None and export_format != "csv":
                 error("USAGE_ERROR", "--count-by requires CSV output.", exit_code=EXIT_USAGE)
             if export_format == "ndjson":
@@ -647,6 +657,25 @@ def register(results_group: click.Group) -> None:
             if sheet_name is not None and sheet_by is not None:
                 error("USAGE_ERROR", "Choose either --sheet-name or --sheet-by.", exit_code=EXIT_USAGE)
             filtered = results_obj.filter(filter_expr) if filter_expr else results_obj
+            if export_format in {"sqlite", "duckdb"}:
+                from edsl.results.relational_views import VIEW_NAMES
+
+                if long_rows or headers:
+                    error("USAGE_ERROR", "Database exports do not support --long, --field or --header.",
+                          "Use --column to select the fields to normalize.", exit_code=EXIT_USAGE)
+                if limit is not None:
+                    filtered = filtered[:limit]
+                try:
+                    counts = filtered.to_database(path, columns=column, format=export_format)
+                except ModuleNotFoundError as exc:
+                    if exc.name != "duckdb":
+                        raise
+                    error("MISSING_DEPENDENCY", "DuckDB export requires duckdb.",
+                          "Install duckdb in the environment that runs ep, or use .sqlite.",
+                          exit_code=EXIT_ERROR)
+                output({"path": str(path), "format": export_format,
+                        "row_count": counts["interviews"], "tables": counts, "views": list(VIEW_NAMES)})
+                return
             if long_rows:
                 from .results_answer_rows import answer_dataset
 

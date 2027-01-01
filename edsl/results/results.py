@@ -583,6 +583,87 @@ class Results(MarkdownPreviewMixin, MutableSequence, ResultsOperationsMixin, Bas
     def to_dataset(self) -> "Dataset":
         return self.select()
 
+    @ensure_ready
+    def sql(
+        self,
+        query: str,
+        transpose: bool = None,
+        transpose_by: str = None,
+        remove_prefix: bool = True,
+        shape: str = "wide",
+        *,
+        columns=(),
+    ) -> "Dataset":
+        """Query Results in memory and return a Dataset.
+
+        The default wide and the long shapes query the usual self table.
+        With shape="relational", run a read-only SQLite query on the tables
+        and views from to_database(). Qualified field names are always kept
+        in this shape. Pass columns to select which Results fields to load.
+        Use database_schema() to discover tables, keys and example queries.
+
+        >>> r = Results.example()
+        >>> r.sql("SELECT COUNT(*) AS n FROM interviews", shape="relational").to_list()
+        [4]
+        """
+        if shape != "relational":
+            if columns:
+                raise ValueError("Use columns with shape='relational' or select fields before sql().")
+            return self.select().sql(query, transpose, transpose_by, remove_prefix, shape)
+
+        with self.database(columns=columns) as db:
+            return db.sql(query, transpose=transpose, transpose_by=transpose_by)
+
+    @ensure_ready
+    def database(self, *, engine="sqlite", columns=()):
+        """Open a reusable in-memory snapshot with SQLite or optional DuckDB.
+
+        >>> with Results.example().database() as db:
+        ...     db.sql("SELECT COUNT(*) AS n FROM interviews").to_list()
+        [4]
+
+        Queries share the snapshot until the context closes. Re-enter the
+        context to see changes to the source. For multiple named Results use
+        ResultsDatabase({"pilot": pilot, "main": main}) from edsl.results.
+        See to_database() for the fields included by default.
+        """
+        from .results_database import ResultsDatabase
+
+        return ResultsDatabase(self, engine=engine, columns=columns)
+
+    @ensure_ready
+    def database_schema(self, *, columns=()) -> dict:
+        """Describe the in-memory relational tables, views, joins and example SQL.
+
+        Use the same columns here and in sql(shape="relational") or to_database().
+        Row counts and nested tables reflect the current selection of interviews.
+        """
+        with self.database(columns=columns) as db:
+            return db.schema()
+
+    @ensure_ready
+    def to_database(self, filename, *, columns=(), format=None) -> dict[str, int]:
+        """Create a new SQLite or DuckDB database and return row counts by table.
+
+        The filename suffix (.sqlite or .duckdb) selects the engine unless
+        format is supplied. DuckDB requires the optional duckdb Python package.
+        By default export agent, scenario, model, iteration and answer fields
+        plus recorded prompts, raw replies, validation, exceptions and usage.
+        These can include sensitive data. Pass columns as Results.select
+        selectors to include only those fields and selected answer metadata.
+
+        Each list gets an ordered child table. For example, join
+        answer__tags._parent_id to interviews._id and order by _index.
+        The questions, question_options and responses tables record the
+        question version for each selected answer. Query rankings, selections,
+        allocations, matrix_responses and interview_turns by interview_id
+        and question_id. Use inference_calls for recorded costs, cache status
+        and token counts. Counts cover physical tables only.
+        """
+        from .relational import export_database
+
+        return export_database(self, filename, columns=columns, format=format)
+
     def optimzie_scenarios(self):
         for result in self.data:
             result.scenario.offload(inplace=True)
