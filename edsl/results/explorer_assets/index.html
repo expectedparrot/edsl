@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; worker-src blob:; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Results explorer · Expected Parrot</title>
+<style>{{style}}</style>
+</head>
+<body>
+<svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
+<symbol id="overview" viewBox="0 0 24 24"><path d="M4 3v17h17M9 15v-4m5 4V5m5 10V8"/></symbol>
+<symbol id="terminal" viewBox="0 0 24 24"><path d="m4 6 6 6-6 6m9-1h7"/></symbol>
+<symbol id="table" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M10 9v11"/></symbol>
+<symbol id="view" viewBox="0 0 24 24"><path d="m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5"/></symbol>
+<symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+<symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6.5"/><path d="m15 15 5.5 5.5"/></symbol>
+<symbol id="next" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+<symbol id="back" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
+<symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+<symbol id="menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+<symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l14-8Z" fill="currentColor"/></symbol>
+<symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 7 0 0 1 16 0"/></symbol>
+<symbol id="ask" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 5 2l-2 2v.5m0 3v.1"/></symbol>
+<symbol id="chat" viewBox="0 0 24 24"><path d="M20 13a5 5 0 0 1-5 5H9l-5 3V9a5 5 0 0 1 5-5h6a5 5 0 0 1 5 5Z"/></symbol>
+<symbol id="db" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 4 16 4 16 0V6M4 12c0 4 16 4 16 0"/></symbol>
+</defs></svg>
+<header>
+  <button class="mobile" id="toggle" aria-label="Toggle navigation"><svg><use href="#menu"/></svg></button>
+  <svg class="logo" viewBox="0 0 34 36" aria-hidden="true">
+    <path fill="#86e5c4" d="M5 16C5 7 9 2 17 2s11 6 11 11c-7 0-10 4-10 10L5 35Z"/>
+    <path fill="#29b688" d="M5 17h14L5 31Z"/><path fill="#ffc258" d="M23 5c6 1 10 6 9 15l-10-5Z"/>
+    <circle cx="16" cy="10" r="4" fill="#fff"/><circle cx="17" cy="10" r="2" fill="#102f31"/>
+  </svg>
+  <b>Expected Parrot</b><span class="divider"></span><span>Results explorer</span>
+  <span id="status" role="status">Preview</span>
+  <button id="save" hidden><svg><use href="#download"/></svg><span>Download SQLite</span></button>
+</header>
+<section id="preview" class="panel">
+  <p id="help" role="status">For interactive charts and SQL, open the saved HTML file directly in Chrome, Firefox or Safari with JavaScript enabled. File previews may disable the explorer.</p>
+  {{preview}}
+</section>
+<div class="layout" hidden>
+  <aside>
+    <nav>
+      <button id="home" class="active"><svg><use href="#overview"/></svg>Survey overview</button>
+      <button id="sql"><svg><use href="#terminal"/></svg>SQL editor</button>
+    </nav>
+    <label class="search"><svg><use href="#search"/></svg><input type="search" id="find" placeholder="Find tables or views" aria-label="Find tables or views"></label>
+    <div id="relations"></div>
+  </aside>
+  <main>
+    <div class="heading">
+      <div><h1 id="title">Results</h1><div id="stats"></div></div>
+      <select id="sets" aria-label="Result set" hidden></select>
+    </div>
+    <section class="panel" id="survey" hidden>
+      <div class="toolbar">
+        <select id="questions" aria-label="Question"></select>
+        <div class="together">
+          <button id="prevQ" aria-label="Previous question"><svg><use href="#back"/></svg></button>
+          <button id="nextQ" aria-label="Next question"><svg><use href="#next"/></svg></button>
+        </div>
+        <button id="seeSQL"><svg><use href="#terminal"/></svg>View SQL</button>
+      </div>
+      <div class="analysis">
+        <div id="kind"></div><h2 id="question"></h2>
+        <div id="description"></div>
+        <div id="chart"></div>
+      </div>
+    </section>
+    <section id="editor" class="panel" hidden>
+      <div class="toolbar"><h3>SQL editor</h3>
+        <select id="examples" aria-label="Query examples"></select>
+        <button id="run" class="primary" title="Run query (Ctrl or ⌘ + Enter)"><svg><use href="#play"/></svg>Run query</button>
+      </div>
+      <textarea id="query" aria-label="SQL query" spellcheck="false" autocapitalize="off" rows="6"></textarea>
+      <details id="schema" hidden><summary>Columns and joins</summary><div></div></details>
+    </section>
+    <div id="progress" hidden>Running query… <button id="cancel">Cancel</button></div>
+    <div id="error" role="alert" hidden></div>
+    <p id="compat" hidden>Queries are running on the page because background processing is unavailable. Long queries may freeze this tab. Open the saved file in a browser to enable cancellation.</p>
+    <section class="panel" id="results" hidden>
+      <div class="toolbar">
+        <h3 id="label"></h3><button id="clear" hidden></button>
+        <label class="search"><svg><use href="#search"/></svg><input id="filter" type="search" placeholder="Search rows" aria-label="Search rows"></label>
+        <button id="csv"><svg><use href="#download"/></svg>CSV</button>
+      </div>
+      <div id="limit" hidden>Partial result. Search, sorting and CSV apply to the preview only. Narrow the query for more detail.</div>
+      <div class="scroll"><table><thead></thead><tbody></tbody></table></div>
+      <footer><span id="range"></span>
+        <button id="prev" aria-label="Previous page"><svg><use href="#back"/></svg></button>
+        <button id="nextPage" aria-label="Next page"><svg><use href="#next"/></svg></button>
+      </footer>
+    </section>
+  </main>
+</div>
+<dialog><div class="toolbar"><h3>Row details</h3><button id="dismiss" aria-label="Close details"><svg><use href="#close"/></svg></button></div><dl></dl></dialog>
+<script type="application/json" id="meta">{{meta}}</script>
+<script type="application/octet-stream" id="bytes">{{database}}</script>
+<script type="application/octet-stream" id="wasm">{{wasm}}</script>
+<script id="worker">{{worker}}</script>
+<script type="text/plain" id="sql-js-license">{{license}}</script>
+<script>(() => {
+{{app}}
+})();</script>
+</body></html>

@@ -21,7 +21,7 @@ def embedded(path, name):
 
 def test_explorer_snapshot_and_markup(tmp_path):
     results = sample_results()
-    attack = "</script><script>window.injected=true</script>"
+    attack = "</script><script>window.injected=true</script>{{database}}"
     results[0].answer["how_feeling"] = attack
     results[0].answer[attack] = ["item"]
     path = tmp_path / "report.html"
@@ -32,6 +32,7 @@ def test_explorer_snapshot_and_markup(tmp_path):
     assert counts["interviews"] == 4
     html = path.read_text(encoding="utf-8")
     assert attack not in html
+    assert "&lt;/script&gt;{{database}}" in html
     assert "script src=" not in html
     assert json.loads(embedded(path, "meta"))["title"] == attack
     assert base64.b64decode(embedded(path, "wasm")).startswith(b"\x00asm")
@@ -147,4 +148,28 @@ def test_explorer_offline_browser(tmp_path):
         )
         assert not errors
         assert all(url.startswith(("file:", "blob:")) for url in requests)
+        page.close()
+
+        preview = browser.new_page(offline=True, java_script_enabled=False)
+        preview.goto(path.as_uri())
+        pw.expect(preview.locator("#status")).to_have_text("Preview")
+        pw.expect(preview.locator("#preview")).to_contain_text("4 interviews")
+        pw.expect(preview.locator("#help")).to_contain_text("open the saved HTML file")
+        pw.expect(preview.locator(".layout")).to_be_hidden()
+        preview.close()
+
+        # Some file viewers accept the Worker constructor but never deliver
+        # a message. Exercise the real timeout and retry on the page.
+        fallback = browser.new_page(offline=True)
+        fallback.add_init_script(
+            "window.Worker = class { postMessage() {} terminate() {} }"
+        )
+        fallback.goto(path.as_uri())
+        fallback.wait_for_selector("#results:visible", timeout=12000)
+        pw.expect(fallback.locator("#compat")).to_be_visible()
+        fallback.locator("#seeSQL").click()
+        fallback.locator("#query").fill("SELECT COUNT(*) FROM interviews")
+        fallback.locator("#run").click()
+        pw.expect(fallback.locator("tbody td")).to_have_text("4")
+        fallback.close()
         browser.close()

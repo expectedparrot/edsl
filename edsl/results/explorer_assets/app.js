@@ -56,14 +56,13 @@ function stats(counts) {
 }
 stats();
 
-// Keep one worker URL for the page lifetime. WebKit resolves it asynchronously
-// and cancelling a query starts a fresh worker from the same script.
-const workerURL = URL.createObjectURL(new Blob([$("worker").textContent], { type: "text/javascript" }));
-// A newly selected table or question supersedes any pending render.
-let worker,
-  serial = 0,
+// Only expose interactive controls once SQLite can accept queries.
+const layout = document.querySelector(".layout");
+let worker, runLocal, workerURL;
+let serial = 0,
   pending,
   timer;
+
 function idle() {
   clearTimeout(timer);
   $("progress").hidden = true;
@@ -71,43 +70,98 @@ function idle() {
 }
 function failure(message) {
   idle();
-  $("status").textContent = "Offline";
   $("error").hidden = false;
   $("error").textContent = message;
 }
+function receive({ id, error, results }) {
+  if (id !== serial) return;
+  idle();
+  if (error) return failure(error);
+  pending(...results);
+}
 function request(queries, callback) {
-  if (!worker) return;
   const id = ++serial;
   pending = callback;
   clearTimeout(timer);
-  timer = setTimeout(() => ($("progress").hidden = false), 350);
   $("run").disabled = true;
   $("error").hidden = $("results").hidden = true;
-  worker.postMessage({ id, queries });
+  if (worker) {
+    timer = setTimeout(() => ($("progress").hidden = false), 350);
+    worker.postMessage({ id, queries });
+  } else if (runLocal) {
+    try {
+      receive({ id, results: runLocal(queries) });
+    } catch (error) {
+      failure(error.message);
+    }
+  }
 }
-function boot(resume) {
-  if (worker) worker.terminate();
-  serial++;
+
+function withTimeout(promise, ms) {
+  let timeout;
+  const expired = new Promise((_, reject) => {
+    timeout = setTimeout(() => reject(Error("SQLite startup timed out.")), ms);
+  });
+  return Promise.race([promise, expired]).finally(() => clearTimeout(timeout));
+}
+
+function launchWorker() {
+  // Keep the URL alive for restarts. WebKit resolves it asynchronously.
+  if (!workerURL)
+    workerURL = URL.createObjectURL(new Blob([$("worker").textContent], { type: "text/javascript" }));
+  worker = new Worker(workerURL);
+  return new Promise((resolve, reject) => {
+    worker.onerror = (event) => {
+      event.preventDefault();
+      reject(Error(event.message || "Worker unavailable"));
+    };
+    worker.onmessageerror = () => reject(Error("Worker unavailable"));
+    worker.onmessage = ({ data }) => (data.ready ? resolve() : reject(Error(data.error)));
+    const bytes = decode("bytes"),
+      wasm = decode("wasm");
+    worker.postMessage({ bytes, wasm }, [bytes.buffer, wasm.buffer]);
+  });
+}
+
+async function boot(resume) {
+  worker?.terminate();
+  worker = runLocal = null;
+  ++serial;
   idle();
   $("status").textContent = "Opening database…";
   $("run").disabled = true;
-  worker = new Worker(workerURL);
-  const bytes = decode("bytes"),
-    wasm = decode("wasm");
-  worker.onerror = (event) => failure(event.message || "Unable to start SQLite in this browser.");
-  worker.onmessage = ({ data }) => {
-    if (data.ready) {
-      $("status").textContent = "Offline";
-      idle();
-      resume();
+  $("save").hidden = false;
+  layout.inert = true;
+  try {
+    await withTimeout(launchWorker(), 6000);
+    worker.onmessage = ({ data }) => receive(data);
+    worker.onerror = worker.onmessageerror = () => {
+      failure("The query worker stopped. Reload the file to restart SQLite.");
+    };
+  } catch {
+    worker?.terminate();
+    worker = null;
+    $("status").textContent = "Opening locally…";
+    try {
+      runLocal = await withTimeout(openResultsDatabase(decode("bytes"), decode("wasm")), 12000);
+    } catch (error) {
+      $("status").textContent = "Preview";
+      $("help").textContent =
+        "SQLite could not start. Open the saved HTML file in a browser with JavaScript and WebAssembly enabled. " +
+        error.message;
+      $("preview").hidden = false;
+      layout.hidden = true;
+      document.body.classList.remove("ready");
       return;
     }
-    if (data.id !== undefined && data.id !== serial) return;
-    idle();
-    if (data.error) return failure(data.error);
-    pending(...data.results);
-  };
-  worker.postMessage({ bytes, wasm }, [bytes.buffer, wasm.buffer]);
+  }
+  $("compat").hidden = !runLocal;
+  $("status").textContent = "Offline";
+  $("preview").hidden = true;
+  layout.hidden = layout.inert = false;
+  document.body.classList.add("ready");
+  idle();
+  resume();
 }
 $("cancel").onclick = () => boot(() => failure("Query cancelled. The original database is ready."));
 
@@ -522,8 +576,4 @@ $("csv").onclick = () => {
     [data.columns, ...visible].map((row) => row.map(cell).join(",")).join("\r\n"),
   );
 };
-try {
-  boot(start);
-} catch (error) {
-  failure(error.message);
-}
+boot(start);

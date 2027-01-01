@@ -23,6 +23,7 @@ _build/*
 *csv
 *txt
 *html
+!edsl/results/explorer_assets/index.html
 .backups
 .DS_Store
 .coverage

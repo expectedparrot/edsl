@@ -53,6 +53,11 @@ h1 {font-size:27px;letter-spacing:-.8px;line-height:1.2;overflow-wrap:anywhere}
 #stats b {color:#32474c;font-weight:600}
 #sets {max-width:42%}
 .panel,dialog {background:white;overflow:hidden;border:1px solid var(--line);border-radius:12px;box-shadow:0 2px 4px #162f3505}
+#preview {max-width:800px;margin:30px auto;padding:24px;overflow-wrap:anywhere}
+#preview summary {font-weight:600;color:var(--green);margin-top:20px}
+#help,#compat {padding:12px 16px;border-radius:8px;background:var(--pale);color:#184b42}
+#help {margin:0 0 22px}
+body:not(.ready) #toggle {display:none!important}
 .toolbar,footer {display:flex;align-items:center;gap:10px;padding:14px 21px;border-bottom:1px solid var(--line)}
 .together {display:flex}
 .together button,footer button,dialog button {width:34px;padding:5px}
