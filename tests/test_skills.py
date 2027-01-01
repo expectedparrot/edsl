@@ -46,6 +46,7 @@ def test_skills_index_routes_to_runnable_task_entrypoints():
     index = json.loads(runner.invoke(skills_command, []).output)["data"]
     expected = {
         "edsl-surveys", "edsl-run", "edsl-agent-lists", "edsl-human-survey",
+        "edsl-results-database", "edsl-results-inference",
         "edsl-human-survey-paper", "edsl-results",
         "edsl-results-scoring", "edsl-results-classification", "edsl-results-weighting",
     }
@@ -238,6 +239,11 @@ def test_skills_search_indexes_worked_example_references():
 @pytest.mark.parametrize(
     "query,expected",
     [
+        ("query nested answers", "edsl-results-database"),
+        ("relational results SQLite DuckDB", "edsl-results-database"),
+        ("multiple surveys one database", "edsl-results-database"),
+        ("inference costs by model", "edsl-results-inference"),
+        ("validation failures SQL", "edsl-results-inference"),
         ("process simulation", "edsl-simulations"),
         ("paired experiments", "edsl-simulations"),
         ("compare mechanisms", "edsl-simulations"),
@@ -260,6 +266,36 @@ def test_simulation_and_survey_skill_routing(query, expected):
     result = CliRunner().invoke(skills_command, ["search", query, "--limit", "1"])
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["data"]["results"][0]["name"] == expected
+
+
+@pytest.mark.parametrize("engine", ["sqlite", "duckdb"])
+def test_installed_results_skill_queries(tmp_path, engine):
+    import re
+
+    from examples.relational_results import sample_results
+
+    if engine == "duckdb":
+        pytest.importorskip("duckdb")
+    database = "edsl-results-database"
+    inference = "edsl-results-inference"
+    _install("--target", tmp_path, "--skill", database, "--skill", inference)
+
+    def queries(skill):
+        content = (tmp_path / skill / "SKILL.md").read_text(encoding="utf-8")
+        return re.findall(r"```sql\n(.*?)\n```", content, re.S)
+
+    results = sample_results()
+    results[0]["raw_model_response"].update({
+        "preference_cost": 0.25,
+        "preference_response_metadata": {"failure": {"code": "TEST"}},
+    })
+    with results.database(engine=engine) as db:
+        visits, counts = [db.sql(sql).to_list() for sql in queries(database)]
+        assert len(visits) == 3 and visits[-1][-1] is None
+        assert counts == [(1, 2, 2), (2, 0, 1)]
+        costs, failures = [db.sql(sql).to_dicts() for sql in queries(inference)]
+        assert [(r["cache_status"], r["recorded_usd"]) for r in costs] == [("unknown", 0.25)]
+        assert [(r["code"], r["events"]) for r in failures] == [("TEST", 1)]
 
 
 def test_process_guide_runs_from_installed_skill(tmp_path):
