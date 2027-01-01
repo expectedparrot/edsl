@@ -640,6 +640,31 @@ study.to_database("study.sqlite")
 
 The last line builds a new file from the sources. Use a fresh path each time. The suffix selects the file format independently of the session engine. Each set has its own questions and agents, even when names match. Check question wording and options before pooling answers. To follow people across surveys, join on a shared respondent identifier you collected. Keep separate files when access or retention rules differ.
 
+### Explore Results in a single offline HTML file
+
+Open the exported file directly in a modern browser. It includes the SQLite database, the sql.js WebAssembly runtime and the interface. It works without a server or internet connection. Try `python examples/results_explorer.py` for a synthetic two-wave travel survey.
+
+```bash
+ep results export visits.ep --column 'answer.*' -o visits.html
+```
+
+Choose a question in **Survey overview**. For categorical questions, rankings, checkboxes and simple lists, select a bar to filter the response rows. Percentages count distinct interviews against non-null answers to that question version. An interview can select several options. For rankings, the chart counts first choices. Select **View SQL** to inspect the query. For other answer structures, inspect the recorded rows and their related tables.
+
+Select a table or view in the sidebar to query it. Expand **Columns and joins** for field types and links. The **SQL editor** runs one SQLite SELECT or WITH query at a time. Press Ctrl+Enter or Command+Enter to run. Queries see all embedded sets. Sorting, search and CSV download apply to the current preview, capped at 2,000 rows and possibly fewer for wide records. For larger analyses, download the full SQLite snapshot or use the CLI.
+
+```python
+results.to_explorer("visits.html", title="Travel survey", columns=["answer.*"])
+
+from edsl.results import ResultsDatabase
+
+study = ResultsDatabase({"pilot": pilot_results, "main": main_results}, columns=["answer.*"])
+study.to_explorer("waves.html", title="Survey waves")
+```
+
+An open SQLite session can also save its current snapshot with `db.to_explorer("session.html")`. For DuckDB, call `to_explorer` outside the session to build a SQLite snapshot from the sources. Choose a new filename each time. The browser loads the database into memory.
+
+**Anyone with the page can extract the whole embedded database.** Without explicit column selections, it can include prompts, raw replies, exception text and agent details. Review free text and question metadata even in an answers-only export. The interface's search and filters only affect the display.
+
 ### Export nested answers to SQLite or DuckDB
 
 ```bash

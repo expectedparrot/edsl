@@ -642,6 +642,17 @@ class Results(MarkdownPreviewMixin, MutableSequence, ResultsOperationsMixin, Bas
             return db.schema()
 
     @ensure_ready
+    def to_explorer(self, filename, *, columns=(), title=None) -> dict[str, int]:
+        """Save a standalone HTML explorer with a SQLite snapshot and return table counts.
+
+        Open the file directly in a browser. Anyone with it can read all
+        embedded data, including recorded prompts and replies by default.
+        Use columns=["answer.*"] to limit the snapshot to answers and their
+        metadata. Choose a new filename for each export.
+        """
+        return self.database(columns=columns).to_explorer(filename, title=title)
+
+    @ensure_ready
     def to_database(self, filename, *, columns=(), format=None) -> dict[str, int]:
         """Create a new SQLite or DuckDB database and return row counts by table.
 

@@ -88,6 +88,26 @@ class ResultsDatabase:
                 db.set_authorizer(lambda *_: sqlite3.SQLITE_OK)
         return Results._sql_dataset(names, rows, transpose, transpose_by)
 
+    def to_explorer(self, filename, *, title=None):
+        """Write an offline HTML explorer with all selected data, including sensitive fields.
+
+        An open SQLite session exports its snapshot. Outside a session this
+        builds a fresh SQLite snapshot, regardless of the session engine.
+        """
+        from .explorer import export_explorer
+
+        if self._db is not None and self.engine != "sqlite":
+            raise RuntimeError(
+                "Export outside the DuckDB session to build a SQLite explorer."
+            )
+        return export_explorer(
+            self._results,
+            filename,
+            columns=self._columns,
+            title=title,
+            snapshot=self._db,
+        )
+
     def to_database(self, filename, *, format=None):
         """Build a new file from the sources outside an active session."""
         if self._db is not None:

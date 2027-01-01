@@ -1,6 +1,6 @@
 ---
 name: edsl-results-database
-description: Query nested answers such as QuestionList in EDSL Results with relational SQL, export a SQLite or DuckDB database, reuse a Python session, or compare multiple surveys and waves in one database.
+description: Query nested answers such as QuestionList in EDSL Results with relational SQL, export a SQLite or DuckDB database, build a standalone interactive HTML explorer, reuse a Python session, or compare multiple surveys and waves in one database.
 ---
 
 # Query relational Results
@@ -41,6 +41,12 @@ SELECT i._id AS interview_id,
        (SELECT COUNT(*) FROM answer__tags t WHERE t._parent_id = i._id) AS modes
 FROM interviews i ORDER BY i._id
 ```
+
+## Interactive HTML explorer
+
+For a standalone offline Results explorer use `ep results export results.ep --column 'answer.*' -o survey.html`. Open the file directly. The page embeds SQLite and WebAssembly, so recipients can browse questions, filter by chart bars, inspect nested tables and run SQL. Use `results.to_explorer("survey.html", columns=["answer.*"])` in Python. A named `ResultsDatabase` also supports `to_explorer`.
+
+Anyone with the file can download the complete embedded database. Restrict columns and interviews at export time and verify the receipt. The page's search, sorting and CSV download apply to the current preview of at most 2,000 rows. For complete large outputs, run the query with `ep results sql --relational` and an output file.
 
 ## Save or reuse a database
 
