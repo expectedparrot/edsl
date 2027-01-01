@@ -1,15 +1,38 @@
 ---
 title: "How Results become SQL tables"
-description: "Follow one commute through the offline explorer, then query interviews and journey legs in SQLite or DuckDB."
+description: "Learn how EDSL turns nested survey answers into linked tables you can query in SQLite, DuckDB or the offline explorer."
 ---
 
-Why is there an `answer__journey` table but no `answer__commute` table?
-Each interview has **one usual commute** and can have **several journey legs**.
-EDSL stores the usual mode in a column and gives each leg a row of its own.
+A [Results](/en/latest/results) object is a collection of interviews. Each `Result` holds the answers from one interview together with its agent, scenario, model and iteration. The answers themselves can have structure. A single answer can be a number, a list of choices or even a list of records with several fields each.
+
+The **relational export** takes a snapshot of one or more `Results` objects and organizes that data into linked SQL tables. You can save the snapshot as a SQLite or DuckDB database, or open an offline HTML explorer that includes the SQLite database. All three let you move between an interview and the individual items inside its answers.
+
+## Why use more than one table?
+
+The usual `results.sql()` query gives you a table called `self` with one row per interview. That works well for comparing ratings across models or counting interviews by survey condition.
+
+Now consider a checkbox question. One interview can contain several selections. Keeping them together in one cell makes it easy to read the whole answer, but counting votes for each option requires unpacking that cell. Giving every selection a row in the interview table would repeat the interview and give more weight to people who selected more options.
+
+EDSL keeps one row per interview and gives the selections their own **child table**. Each selection carries the ID of the interview it came from. This is a **one-to-many relationship**. You can count selections directly, then join them back to the interviews to see how choices vary by model or condition.
+
+## What does one row represent?
+
+Choose a starting table based on what you want to count. If someone checks three boxes, that’s **one interview, one answer to that question and three selections**.
+
+| Start here | One row represents | Use it to ask |
+| --- | --- | --- |
+| `interviews` | One `Result` | How many interviews used each model? |
+| `responses` | One entry in an interview’s answer dictionary, including an explicit null | Which questions have a recorded entry for this interview? |
+| `questions` | One version of a question in a result set | Did the wording or options change across waves? |
+| A child table for a list | One item in that list | How often did each choice appear? |
+
+EDSL decides which child tables to create by inspecting the **values in the exported interviews**. A single value fits in a column. A dictionary adds columns for its fields. A list creates a child table shared across interviews, and the parent row keeps the complete list as JSON. The same rules apply inside each list item, so you can follow a nested answer one level at a time.
 
 ## Follow one interview
 
-The commuting example contains two [Results](/en/latest/results) objects, Spring and Autumn, with 120 synthetic interviews each. To try it from the EDSL repository with EDSL installed, run the following command. It makes no model calls.
+The commuting survey asks two related questions. How do you usually get to work (`commute`)? What were the individual legs of your most recent trip (`journey`)? The first records one mode of transport. The second can record several legs, each with its own mode and duration.
+
+The example contains two `Results` objects, Spring and Autumn, with 120 synthetic interviews each. Run it from the repository root with EDSL installed. It makes no model calls.
 
 ```bash
 python examples/results_explorer.py
@@ -47,7 +70,7 @@ The interview row also keeps the whole list in `answer.journey` as JSON. Each le
 
 ## Predict which tables you will see
 
-EDSL looks at the **values in the exported interviews**. Each distinct list path gets one shared child table. A question's type alone cannot tell you how many tables it will produce.
+This is why the explorer shows `answer__journey` and no `answer__commute`. Every saved `commute` is a single string, while `journey` contains a list of records. The same rules explain the other tables in the survey.
 
 | Saved value | Where to find it |
 | --- | --- |
