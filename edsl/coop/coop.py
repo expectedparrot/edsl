@@ -5,6 +5,7 @@ from contextvars import ContextVar
 import json
 import os
 import requests
+import sys
 import time
 from datetime import datetime
 
@@ -83,6 +84,25 @@ def noninteractive_requests():
         yield
     finally:
         _interactive_prompts.reset(token)
+
+
+_requests_end_at = ContextVar("coop_requests_end_at", default=None)
+
+
+@contextmanager
+def request_deadline(seconds: float):
+    """Give all Coop requests in the block one time limit together."""
+    token = _requests_end_at.set(time.monotonic() + seconds)
+    try:
+        yield
+    finally:
+        _requests_end_at.reset(token)
+
+
+def time_left() -> Optional[float]:
+    """Seconds until the ``request_deadline``, never 0; None without one."""
+    end = _requests_end_at.get()
+    return None if end is None else max(end - time.monotonic(), 0.001)
 
 
 class JobRunExpense(TypedDict):
@@ -309,6 +329,8 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
             timeout = max(
                 60, 2 * (len(payload.get("json_string", "")) // (1024 * 1024))
             )
+        if time_left() is not None:
+            timeout = time_left()
 
         # Log the outgoing request
         self._logger.info(f"Sending {method} request to {url}")
@@ -599,7 +621,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
 
             elif "Authorization" in message:
                 self._logger.error(f"Authorization error: {message}")
-                print(message)
+                print(message, file=None if _interactive_prompts.get() else sys.stderr)
                 message = "Please provide an Expected Parrot API key."
 
             self._logger.error(f"Server response error: {message}")
@@ -1291,7 +1313,8 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         self,
         url_or_uuid: Union[str, UUID],
         expected_object_type: Optional[ObjectType] = None,
-    ) -> EDSLObject:
+        raw: bool = False,
+    ) -> Union[EDSLObject, dict]:
         """
         Retrieve an EDSL object from the Expected Parrot cloud service.
 
@@ -1306,6 +1329,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
                 - Alias URL (e.g., "https://expectedparrot.com/content/username/my-survey")
             expected_object_type (ObjectType, optional): If provided, validates that the
                 retrieved object is of the expected type (e.g., "survey", "agent")
+            raw (bool): Return the JSON as Coop stores it, without building an object
 
         Returns:
             EDSLObject: The retrieved object as its original EDSL class instance
@@ -1355,7 +1379,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
 
             # Use pull method for new format objects
             if is_new_format:
-                return self.pull(obj_uuid, expected_object_type)
+                return self.pull(obj_uuid, expected_object_type, raw)
 
         # Handle UUID-based retrieval or legacy alias objects
         if obj_uuid:
@@ -1375,7 +1399,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         json_string = response.json().get("json_string")
         if "load_from:" in json_string[0:12]:
             load_link = json_string.split("load_from:")[1]
-            object_data = requests.get(load_link)
+            object_data = requests.get(load_link, timeout=time_left())
             self._resolve_gcs_response(object_data)
             json_string = object_data.text
         object_type = response.json().get("object_type")
@@ -1387,6 +1411,8 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
             )
         edsl_class = ObjectRegistry.get_edsl_class_by_object_type(object_type)
         content = json.loads(json_string)
+        if raw:
+            return content
         if object_type == "file_tree" and content.get("file_tree_format") == 2:
             from edsl.file_trees.asset_transport import receive
             return receive(content, self, obj_uuid or response.json()["uuid"])
@@ -7848,6 +7874,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
         self,
         url_or_uuid: Optional[Union[str, UUID]] = None,
         expected_object_type: Optional[ObjectType] = None,
+        raw: bool = False,
     ) -> dict:
         """
         Generate a signed URL for pulling an object directly from Google Cloud Storage.
@@ -7863,6 +7890,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
                 - Alias URL (e.g., "https://expectedparrot.com/content/username/my-survey")
             expected_object_type (ObjectType, optional): If provided, validates that the
                 retrieved object is of the expected type (e.g., "survey", "agent")
+            raw (bool): Return the JSON as Coop stores it, without building an object
 
         Returns:
             dict: A response containing the signed_url for direct download
@@ -7907,7 +7935,7 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
 
             # Use get method for old format objects
             if not is_new_format:
-                return self.get(url_or_uuid, expected_object_type)
+                return self.get(url_or_uuid, expected_object_type, raw)
 
         # Send the request to the API endpoint with the resolved UUID
         response = self._send_server_request(
@@ -7939,17 +7967,19 @@ class Coop(CoopFunctionsMixin, CoopSharingMixin, CoopOrgsMixin):
             )
 
         if signed_url == "":  # it is in old format
-            return self.get(url_or_uuid, expected_object_type)
+            return self.get(url_or_uuid, expected_object_type, raw)
 
         try:
-            response = requests.get(signed_url)
+            response = requests.get(signed_url, timeout=time_left())
 
             self._resolve_gcs_response(response)
 
         except Exception:
-            return self.get(url_or_uuid, expected_object_type)
+            return self.get(url_or_uuid, expected_object_type, raw)
 
         object_dict = response.json()
+        if raw:
+            return object_dict
         resolved_type = expected_object_type or server_object_type or object_dict.get("edsl_class_name")
         if resolved_type in ("file_tree", "FileTree") and object_dict.get("file_tree_format") == 2:
             from edsl.file_trees.asset_transport import receive
