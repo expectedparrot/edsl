@@ -10,8 +10,11 @@ from pathlib import Path
 from typing import Any
 
 from edsl.base.html_artifacts import (
-    EDSL_BRAND_HTML,
+    artifact_header,
     package_remote_context,
+    package_tab,
+    package_view,
+    preview_counts,
     render_standalone_html,
 )
 
@@ -32,16 +35,22 @@ class SurveyPackageHTMLRenderer:
             Path(display_path) if display_path is not None else self.path
         )
 
-    def render(self, *, title: str = "EDSL Survey") -> str:
+    def render(self, *, title: str = "EDSL Survey", embedded: bool = False) -> str:
+        if embedded and title == "EDSL Survey":
+            title = "Survey"
         payload = self._payload(title=title)
+        if embedded:
+            summary = payload["summary"]
+            payload["subtitle"] = preview_counts(
+                (summary["questions"], "question"),
+                (summary["question_types"], "question type"),
+            )
         return render_standalone_html(
             title=title,
             data_variable="DATA",
             data=payload,
-            body=BODY_HTML.replace(
-                '<table id="survey-question-table"></table>',
-                _static_question_table(payload["questions"]),
-            ),
+            body=_body(embedded, payload["questions"]),
+            embedded=embedded,
             script=SCRIPT,
             extra_css=EXTRA_CSS,
         )
@@ -798,7 +807,9 @@ def _option_values(value: Any) -> list[Any]:
     return [value]
 
 
-def _static_question_table(questions: list[dict[str, Any]]) -> str:
+def _static_question_table(
+    questions: list[dict[str, Any]], *, embedded: bool = False
+) -> str:
     """Render question rows that remain useful when browser JavaScript is unavailable."""
     columns = ("index", "name", "type", "text", "options", "logic", "comments")
     header = "".join(f"<th>{escape(column)}</th>" for column in columns)
@@ -834,8 +845,9 @@ def _static_question_table(questions: list[dict[str, Any]]) -> str:
         )
     if not rows:
         rows.append('<tr><td class="empty" colspan="7">No questions.</td></tr>')
+    cards = ' class="question-cards"' if embedded else ""
     return (
-        '<table id="survey-question-table">'
+        f'<table id="survey-question-table"{cards}>'
         f"<thead><tr>{header}</tr></thead>"
         f"<tbody>{''.join(rows)}</tbody>"
         "</table>"
@@ -1009,24 +1021,16 @@ EXTRA_CSS = """
 """
 
 
-BODY_HTML = f"""
+def _body(embedded: bool, questions: list[dict[str, Any]]) -> str:
+    search = (
+        '<input class="search" id="search" type="search" placeholder="Search questions" aria-label="Search questions, options, rules">'
+        '<select class="question-sort" id="question-sort" aria-label="Sort questions by"></select>'
+        if embedded
+        else '<input class="search" id="search" type="search" placeholder="Search questions, options, rules">'
+    )
+    return f"""
 <div class="shell">
-  <header>
-    {EDSL_BRAND_HTML}
-    <div class="title-row">
-      <div>
-        <h1 id="title"></h1>
-        <div class="subtitle" id="subtitle"></div>
-      </div>
-      <div class="actions">
-        <button class="btn" id="copy-json">Copy JSON</button>
-        <button class="btn" id="download-json">Download JSON</button>
-      </div>
-    </div>
-    <div class="facts" id="facts"></div>
-    <div class="notice" id="diagnostic-summary"></div>
-    <div class="notice" id="remote-summary"></div>
-  </header>
+  {artifact_header(embedded, package_details=True)}
 
   <nav class="tabs" aria-label="Survey views">
     <button class="tab active" data-view-tab="questions">Questions</button>
@@ -1034,17 +1038,17 @@ BODY_HTML = f"""
     <button class="tab" data-view-tab="memory">Memory</button>
     <button class="tab" data-view-tab="comments">Comments</button>
     <button class="tab" data-view-tab="versions">Versions</button>
-    <button class="tab" data-view-tab="package">Package</button>
+    {package_tab(embedded)}
   </nav>
 
   <section class="view active" id="view-questions">
     <div class="panel">
       <div class="toolbar">
-        <input class="search" id="search" type="search" placeholder="Search questions, options, rules">
+        {search}
         <span class="muted" id="visible-count"></span>
       </div>
       <div class="table-wrap">
-        <table id="survey-question-table"></table>
+        {_static_question_table(questions, embedded=embedded)}
       </div>
     </div>
   </section>
@@ -1078,19 +1082,7 @@ BODY_HTML = f"""
     </div>
   </section>
 
-  <section class="view" id="view-package">
-    <div class="panel">
-      <div class="toolbar">
-        <strong>Package</strong>
-        <span class="muted">Git-backed object provenance</span>
-      </div>
-      <div class="package-list" id="package"></div>
-      <details>
-        <summary>Manifest JSON</summary>
-        <pre id="manifest-json"></pre>
-      </details>
-    </div>
-  </section>
+  {package_view(embedded)}
 
   <section class="view" id="view-comments">
     <div class="panel">
@@ -1166,7 +1158,7 @@ const cellText = value => {
 
 function init() {
   document.getElementById("title").textContent = DATA.title;
-  document.getElementById("subtitle").textContent = subtitleText();
+  document.getElementById("subtitle").textContent = DATA.subtitle || subtitleText();
   renderFacts();
   renderDiagnosticSummary();
   renderRemoteSummary();
@@ -1198,7 +1190,7 @@ function renderFacts() {
     [fmt.format(s.randomized), "randomized"]
   ];
   document.getElementById("facts").innerHTML = items.map(([value, label]) => `
-    <span class="fact"><strong>${value}</strong>${label}</span>
+    <span class="fact"><strong>${value}</strong>${factLabel(value, label)}</span>
   `).join("");
 }
 
@@ -1210,6 +1202,7 @@ function renderDiagnosticSummary() {
   const notice = document.getElementById("diagnostic-summary");
   const diagnostics = meaningfulDiagnostics();
   if (!diagnostics.length) {
+    if (DATA.embedded) document.querySelector(".file-details").append(notice);
     notice.className = "notice show ok";
     notice.textContent = "No survey structure issues detected.";
     return;
@@ -1272,7 +1265,10 @@ function remoteMetaHtml(rows) {
 function filteredQuestions() {
   const q = state.query.trim().toLowerCase();
   let rows = DATA.questions;
-  if (q) rows = rows.filter(row => JSON.stringify(row).toLowerCase().includes(q));
+  if (q) rows = rows.filter(row =>
+    (DATA.embedded && questionType(row.type || "").toLowerCase().includes(q)) ||
+    JSON.stringify(row).toLowerCase().includes(q)
+  );
   return [...rows].sort((a, b) => {
     const av = sortValue(a, state.sortKey);
     const bv = sortValue(b, state.sortKey);
@@ -1285,14 +1281,23 @@ function sortValue(row, key) {
   return text(row[key]);
 }
 
+const questionColumns = ["index", "name", "type", "text", "options", "logic", "comments"];
+
+function questionType(type) {
+  if (!DATA.embedded || !type) return type;
+  return String(type).replaceAll("_", " ").replace(/^./, c => c.toUpperCase());
+}
+
 function renderQuestionTable() {
+  const sort = document.getElementById("question-sort");
+  if (sort) sort.value = state.sortKey + sortArrow(state.sortKey);
   const rows = filteredQuestions();
   document.getElementById("visible-count").textContent = `${fmt.format(rows.length)} of ${fmt.format(DATA.questions.length)} visible`;
   if (!DATA.questions.length) {
     document.getElementById("survey-question-table").innerHTML = "<tbody><tr><td class='empty'>No questions.</td></tr></tbody>";
     return;
   }
-  const columns = ["index", "name", "type", "text", "options", "logic", "comments"];
+  const columns = questionColumns;
   document.getElementById("survey-question-table").innerHTML = `
     <thead><tr>${columns.map(key => `<th data-sort="${escapeHtml(key)}">${escapeHtml(key)}${sortArrow(key)}</th>`).join("")}</tr></thead>
     <tbody>
@@ -1310,9 +1315,18 @@ function sortArrow(key) {
 
 function questionCell(row, key) {
   if (key === "index") return `<td class="index">${row.index + 1}</td>`;
-  if (key === "text") return `<td><div class="question-text">${cellText(row.text)}</div></td>`;
+  if (key === "type") return `<td><div class="value">${cellText(questionType(row.type))}</div></td>`;
+  if (key === "text") {
+    const prompt = cellText(row.text);
+    const content = DATA.embedded ? `<button type="button" class="open-question">${prompt}</button>` : prompt;
+    return `<td><div class="question-text">${content}</div></td>`;
+  }
   if (key === "options") return `<td><div class="chips">${optionChips(row.options)}</div></td>`;
-  if (key === "logic") return `<td><div class="chips">${logicChips(row.logic)}</div></td>`;
+  if (key === "logic") {
+    const toggle = DATA.embedded && row.logic?.length
+      ? '<button type="button" class="toggle-logic" aria-expanded="false">Show logic</button>' : "";
+    return `<td>${toggle}<div class="chips">${logicChips(row.logic)}</div></td>`;
+  }
   if (key === "comments") return `<td data-open-tab="comments"><div class="chips">${commentChips(row.comments)}</div></td>`;
   return `<td><div class="value">${cellText(row[key])}</div></td>`;
 }
@@ -1513,7 +1527,9 @@ function renderFlowDiagram() {
     }
     return;
   }
-  container.innerHTML = "<div class='empty'>Flow diagram unavailable. Install pydot and Graphviz to render it.</div>";
+  container.innerHTML = DATA.embedded
+    ? "<div class='empty'>The diagram is unavailable. You can still review the rules below.</div>"
+    : "<div class='empty'>Flow diagram unavailable. Install pydot and Graphviz to render it.</div>";
 }
 
 function bindEvents() {
@@ -1524,7 +1540,27 @@ function bindEvents() {
     state.query = event.target.value;
     renderQuestionTable();
   });
+  const sort = document.getElementById("question-sort");
+  if (sort) {
+    for (const key of questionColumns) {
+      const label = key === "index" ? "Order" : key.charAt(0).toUpperCase() + key.slice(1);
+      for (const arrow of [" ↑", " ↓"]) sort.add(new Option(label + arrow, key + arrow));
+    }
+    sort.addEventListener("change", () => {
+      const [key, arrow] = sort.value.split(" ");
+      state.sortKey = key;
+      state.sortDir = arrow === "↑" ? 1 : -1;
+      renderQuestionTable();
+    });
+  }
   document.getElementById("survey-question-table").addEventListener("click", event => {
+    const toggle = event.target.closest(".toggle-logic");
+    if (toggle) {
+      const open = toggle.getAttribute("aria-expanded") === "true";
+      toggle.setAttribute("aria-expanded", String(!open));
+      toggle.textContent = open ? "Show logic" : "Hide logic";
+      return;
+    }
     const th = event.target.closest("th[data-sort]");
     if (th) {
       const key = th.dataset.sort;
@@ -1549,14 +1585,6 @@ function bindEvents() {
   document.getElementById("drawer-backdrop").addEventListener("click", closeDrawer);
   document.getElementById("copy-json").addEventListener("click", copyJson);
   document.getElementById("download-json").addEventListener("click", downloadJson);
-  document.getElementById("remote-summary").addEventListener("click", event => {
-    const button = event.target.closest("[data-copy]");
-    if (!button) return;
-    navigator.clipboard?.writeText(button.dataset.copy).then(
-      () => showToast("Copied"),
-      () => showToast("Clipboard blocked by browser")
-    );
-  });
   document.addEventListener("keydown", event => {
     if (event.key === "Escape") closeDrawer();
   });
@@ -1632,7 +1660,7 @@ function drawerOverviewHtml(question) {
         <div class="drawer-section-title">Properties</div>
         <div class="drawer-kv">
           <span>Name</span><strong>${escapeHtml(question.name || "")}</strong>
-          <span>Type</span><span>${escapeHtml(question.type || "")}</span>
+          <span>Type</span><span>${escapeHtml(questionType(question.type) || "")}</span>
           ${question.type === "interview" && question.raw?.max_turns != null
             ? `<span>Max turns</span><strong>${escapeHtml(question.raw.max_turns)}</strong>` : ""}
           <span>File</span><code>${escapeHtml(question.id ? `${question.id}.json` : "")}</code>
@@ -1662,11 +1690,7 @@ function commentCountLabel(comments) {
 }
 
 function copyJson() {
-  const json = JSON.stringify(DATA, null, 2);
-  navigator.clipboard?.writeText(json).then(
-    () => showToast("JSON copied"),
-    () => showToast("Clipboard blocked by browser")
-  );
+  copyText(JSON.stringify(DATA, null, 2), "JSON copied");
 }
 
 function downloadJson() {

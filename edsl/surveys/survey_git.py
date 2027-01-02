@@ -77,6 +77,7 @@ class SurveyGitPackage(gitpkg.GitPackage):
         filename: str | Path | None = None,
         *,
         ref: str = "HEAD",
+        embedded: bool = False,
         **kwargs,
     ) -> str:
         """Render this package as an HTML document."""
@@ -87,7 +88,7 @@ class SurveyGitPackage(gitpkg.GitPackage):
             self.path,
             ref=ref,
             display_path=self.public_path or self.path,
-        ).render(title=title)
+        ).render(title=title, embedded=embedded)
         if filename is not None:
             Path(filename).write_text(html, encoding="utf-8")
         return html

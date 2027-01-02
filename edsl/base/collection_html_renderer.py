@@ -4,12 +4,16 @@ from __future__ import annotations
 
 from typing import Any
 
-from edsl.base.html_artifacts import EDSL_BRAND_HTML, render_standalone_html
+from edsl.base.html_artifacts import (
+    artifact_header,
+    render_standalone_html,
+)
 
 
 def render_collection_html(
     *,
     title: str,
+    embedded: bool = False,
     subtitle: str,
     facts: list[tuple[Any, str]],
     columns: list[str],
@@ -37,7 +41,8 @@ def render_collection_html(
         title=title,
         data_variable="DATA",
         data=data,
-        body=BODY_HTML,
+        body=_body(embedded),
+        embedded=embedded,
         script=SCRIPT,
         extra_css=EXTRA_CSS,
     )
@@ -120,27 +125,28 @@ td.column-scenario { background: #fffbf5; }
 """
 
 
-BODY_HTML = f"""
-<div class="shell">
-  <header>
-    {EDSL_BRAND_HTML}
-    <div class="title-row">
-      <div>
-        <h1 id="title"></h1>
-        <div class="subtitle" id="subtitle"></div>
-      </div>
-      <div class="actions">
-        <button class="btn" id="copy-json">Copy JSON</button>
-        <button class="btn" id="download-json">Download JSON</button>
-      </div>
-    </div>
-    <div class="facts" id="facts"></div>
-    <div class="notice" id="remote-summary"></div>
-    <nav class="view-tabs" id="view-tabs" hidden>
+def _body(embedded: bool) -> str:
+    navigation = """    <nav class="view-tabs" id="view-tabs" hidden>
       <button class="view-tab active" id="table-tab" type="button">Table</button>
       <button class="view-tab" id="transcript-tab" type="button">Transcript</button>
-    </nav>
-  </header>
+    </nav>"""
+    raw = """  <details class="collection-json">
+    <summary>Raw JSON</summary>
+    <pre id="raw-json"></pre>
+  </details>"""
+    copy_button = (
+        '<button class="btn" id="copy-csv" type="button" title="Copy visible rows as CSV">Copy table</button>'
+        if embedded
+        else '<button class="btn" id="copy-csv" type="button">Copy shown CSV</button>'
+    )
+    csv_action = (
+        '<button class="btn" id="download-csv" type="button" title="Download visible rows as CSV">Download CSV</button>'
+        if embedded
+        else ""
+    )
+    return f"""
+<div class="shell">
+  {artifact_header(embedded, navigation=navigation, extra_details=raw, extra_actions=csv_action)}
 
   <section class="panel collection-panel" id="table-panel">
     <div class="toolbar">
@@ -150,7 +156,7 @@ BODY_HTML = f"""
         <button class="btn" id="columns-button" type="button">Columns</button>
         <div class="column-picker-panel" id="columns-panel" hidden></div>
       </div>
-      <button class="btn" id="copy-csv" type="button">Copy shown CSV</button>
+      {copy_button}
     </div>
     <div class="table-wrap">
       <table id="collection-table"></table>
@@ -162,10 +168,7 @@ BODY_HTML = f"""
     <div id="transcript-content"></div>
   </section>
 
-  <details class="collection-json">
-    <summary>Raw JSON</summary>
-    <pre id="raw-json"></pre>
-  </details>
+  {'' if embedded else raw}
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 """
@@ -209,7 +212,7 @@ function renderFacts() {
   const facts = DATA.facts || [];
   document.getElementById("facts").innerHTML = DATA.facts_layout === "table"
     ? `<table class="facts-table"><thead><tr>${facts.map(f => `<th>${escapeHtml(f.label)}</th>`).join("")}</tr></thead><tbody><tr>${facts.map(f => `<td>${escapeHtml(f.value)}</td>`).join("")}</tr></tbody></table>`
-    : facts.map(fact => `<span class="fact"><strong>${escapeHtml(fact.value)}</strong>${escapeHtml(fact.label)}</span>`).join("");
+    : facts.map(fact => `<span class="fact"><strong>${escapeHtml(fact.value)}</strong>${escapeHtml(factLabel(fact.value, fact.label))}</span>`).join("");
 }
 
 function initTranscript() {
@@ -224,6 +227,8 @@ function activateView(view) {
   document.getElementById("transcript-panel").hidden = !transcript;
   document.getElementById("table-tab").classList.toggle("active", !transcript);
   document.getElementById("transcript-tab").classList.toggle("active", transcript);
+  const download = document.getElementById("download-csv");
+  if (download) download.title = transcript ? "Download this interview as CSV" : "Download visible rows as CSV";
 }
 
 function renderTranscript() {
@@ -443,10 +448,22 @@ function csvCell(value, column, row) {
   return `"${string.replaceAll('"', '""')}"`;
 }
 
+// The Transcript tab shows one interview, with every answer: the table's
+// search and column choice do not apply there.
+function onTranscript() {
+  return !document.getElementById("transcript-panel").hidden;
+}
+
+function shownRows() {
+  if (!onTranscript()) return filteredRows();
+  const shown = DATA.transcript_rows[state.transcriptIndex];
+  return (DATA.rows || []).filter(row => shown && row["#"] === shown.index);
+}
+
 function shownCsv() {
-  const columns = DATA.columns.filter(column => state.visibleColumns.has(column));
+  const columns = DATA.columns.filter(column => onTranscript() || state.visibleColumns.has(column));
   const header = columns.map(value => csvCell(value, "", {})).join(",");
-  const body = filteredRows().map(row =>
+  const body = shownRows().map(row =>
     columns.map(column => csvCell(row[column], column, row)).join(",")
   );
   return [header, ...body].join("\n");
@@ -534,11 +551,10 @@ function bindEvents() {
     renderTable();
   });
   document.getElementById("copy-csv").addEventListener("click", () => {
-    navigator.clipboard?.writeText(shownCsv()).then(
-      () => showToast("Shown CSV copied"),
-      () => showToast("Clipboard blocked by browser")
-    );
+    const csv = shownCsv();
+    copyText(csv, DATA.embedded ? "Table copied" : "Shown CSV copied", () => downloadCsv(csv));
   });
+  document.getElementById("download-csv")?.addEventListener("click", () => downloadCsv(shownCsv()));
   document.getElementById("table-tab").addEventListener("click", () => activateView("table"));
   document.getElementById("transcript-tab").addEventListener("click", () => activateView("transcript"));
   document.getElementById("transcript-toolbar").addEventListener("click", event => {
@@ -547,29 +563,26 @@ function bindEvents() {
     navigateDimension(button.dataset.dimension, Number(button.dataset.direction));
   });
   document.getElementById("download-json").addEventListener("click", downloadJson);
-  document.getElementById("remote-summary").addEventListener("click", event => {
-    const button = event.target.closest("[data-copy]");
-    if (!button) return;
-    navigator.clipboard?.writeText(button.dataset.copy).then(
-      () => showToast("Copied"),
-      () => showToast("Clipboard blocked by browser")
-    );
-  });
 }
 
 function copyJson() {
-  navigator.clipboard?.writeText(JSON.stringify(DATA.raw, null, 2)).then(
-    () => showToast("JSON copied"),
-    () => showToast("Clipboard blocked by browser")
-  );
+  copyText(JSON.stringify(DATA.raw, null, 2), "JSON copied");
 }
 
 function downloadJson() {
-  const blob = new Blob([JSON.stringify(DATA.raw, null, 2)], { type: "application/json" });
+  downloadFile(JSON.stringify(DATA.raw, null, 2), "json", "application/json");
+}
+
+function downloadCsv(csv) {
+  downloadFile(csv, "csv", "text/csv;charset=utf-8");
+}
+
+function downloadFile(content, extension, type) {
+  const blob = new Blob([content], { type });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `${DATA.title.replace(/[^a-z0-9_-]+/gi, "_").toLowerCase() || "edsl"}.json`;
+  a.download = `${DATA.title.replace(/[^a-z0-9_-]+/gi, "_").toLowerCase() || "edsl"}.${extension}`;
   document.body.appendChild(a);
   a.click();
   a.remove();

@@ -295,6 +295,227 @@ def json_for_html(data: Any) -> str:
     return json.dumps(data, ensure_ascii=False, default=str).replace("</", "<\\/")
 
 
+def _theme_script() -> str:
+    return (Path(__file__).with_name("embedded") / "theme.js").read_text(
+        encoding="utf-8"
+    )
+
+
+def embedded_csp() -> str:
+    """Permit just the offline theme listener in readers with a script policy."""
+    from base64 import b64encode
+    from hashlib import sha256
+
+    digest = b64encode(sha256(_theme_script().encode("utf-8")).digest()).decode("ascii")
+    return f"; font-src data:; script-src 'sha256-{digest}'"
+
+
+def embedded_assets() -> str:
+    """Inline the font and theme listener so an opaque frame needs no network."""
+    from base64 import b64encode
+
+    assets = Path(__file__).with_name("embedded")
+    css = (assets / "artifact.css").read_text(encoding="utf-8")
+    font = b64encode((assets / "app.jakarta.ttf").read_bytes()).decode("ascii")
+    theme = _theme_script()
+    return f'<style>{css.replace("__JAKARTA_TTF__", font)}</style>\n<script>{theme}</script>'
+
+
+def preview_counts(*counts: tuple[int, str]) -> str:
+    """Describe the contents instead of displaying a temporary package path."""
+    return " · ".join(f"{n:,} {label}{'' if n == 1 else 's'}" for n, label in counts)
+
+
+_PACKAGE_DETAILS = """
+      <div class="package-list" id="package"></div>
+      <details>
+        <summary>Manifest JSON</summary>
+        <pre id="manifest-json"></pre>
+      </details>"""
+
+
+def package_tab(embedded: bool) -> str:
+    if embedded:
+        return ""
+    return '<button class="tab" data-view-tab="package">Package</button>'
+
+
+def package_view(embedded: bool) -> str:
+    if embedded:
+        return ""
+    return f"""<section class="view" id="view-package">
+    <div class="panel">
+      <div class="toolbar">
+        <strong>Package</strong>
+        <span class="muted">Git-backed object provenance</span>
+      </div>
+      {_PACKAGE_DETAILS}
+    </div>
+  </section>"""
+
+
+def artifact_header(
+    embedded: bool,
+    *,
+    package_details: bool = False,
+    actions: bool = True,
+    extra_actions: str = "",
+    subtitle: str = "",
+    extra_details: str = "",
+    navigation: str = "",
+) -> str:
+    """Render shared controls in the header or in a compact file disclosure."""
+    buttons = (
+        f"""
+      <div class="actions">
+        {extra_actions}
+        <button class="btn" id="copy-json">Copy JSON</button>
+        <button class="btn" id="download-json">Download JSON</button>
+      </div>"""
+        if actions
+        else ""
+    )
+    diagnostics = (
+        '<div class="notice" id="diagnostic-summary"></div>' if package_details else ""
+    )
+    facts = '<div class="facts" id="facts"></div>'
+    remote = '<div class="notice" id="remote-summary"></div>'
+    if embedded:
+        package = (
+            f'<div class="panel">{_PACKAGE_DETAILS}</div>' if package_details else ""
+        )
+        controls = f"""
+    <details class="file-details">
+      <summary>File details</summary>
+      {buttons}
+      {remote}
+      {facts}
+      {package}
+      {extra_details}
+    </details>
+    {diagnostics}"""
+    else:
+        controls = f"{facts}\n    {diagnostics}\n    {remote}"
+    return f"""<header>
+    {'' if embedded else EDSL_BRAND_HTML}
+    <div class="title-row">
+      <div>
+        <h1 id="title"></h1>
+        <div class="subtitle" id="subtitle">{escape(subtitle)}</div>
+      </div>
+      {'' if embedded else buttons}
+    </div>
+    {controls}
+    {navigation}
+  </header>"""
+
+
+_COPY_CSS = """
+.copy-dialog {
+  width: min(460px, 100% - 24px); max-height: calc(100% - 24px);
+  border: 1px solid var(--line); border-radius: 10px; padding: 16px;
+  background: var(--panel); color: var(--ink); font: inherit;
+}
+.copy-dialog::backdrop { background: rgb(0 0 0 / .35); }
+.copy-dialog h2 { font-size: 16px; margin: 0; }
+.copy-dialog p { font-size: 13px; margin: 6px 0 12px; color: var(--muted); }
+.copy-dialog textarea {
+  display: block; width: 100%; height: clamp(72px, 30vh, 200px); resize: vertical;
+  border: 1px solid var(--line); border-radius: 6px; padding: 8px;
+  background: var(--bg); color: var(--ink); font: 13px/1.5 var(--font-mono);
+}
+.copy-dialog footer { display: flex; flex-wrap: wrap; gap: 8px; justify-content: end; margin-top: 12px; }
+#copy-download { margin-right: auto; }
+@media (max-width: 370px) {
+  #copy-download { flex-basis: 100%; }
+}
+"""
+
+
+_COPY_DIALOG = """
+<dialog class="copy-dialog" id="copy-dialog" aria-labelledby="copy-title">
+  <h2 id="copy-title">Copy manually</h2>
+  <p id="copy-hint">Use your device’s Copy command on the selected text.</p>
+  <textarea readonly autofocus aria-label="Text to copy" aria-describedby="copy-hint"></textarea>
+  <footer>
+    <button class="btn" type="button" id="copy-download" hidden>Download CSV</button>
+    <button class="btn" type="button" id="copy-select">Select all</button>
+    <button class="btn" type="button" id="copy-done">Done</button>
+  </footer>
+</dialog>
+"""
+
+
+_COPY_SCRIPT = """
+const copyDialog = document.getElementById("copy-dialog");
+const copyField = copyDialog.querySelector("textarea");
+const copyDownload = document.getElementById("copy-download");
+
+function selectCopyText() {
+  copyField.focus();
+  copyField.select();
+}
+
+document.getElementById("copy-select").addEventListener("click", selectCopyText);
+document.getElementById("copy-done").addEventListener("click", () => copyDialog.close());
+copyDialog.addEventListener("close", () => {
+  if (copyDialog.open) return;
+  copyField.value = "";
+  copyField.oncopy = null;
+  copyDownload.onclick = null;
+  copyDownload.hidden = true;
+});
+
+// The preview host can also add metadata buttons after the document loads.
+document.addEventListener("click", event => {
+  const button = event.target.closest("button[data-copy]");
+  if (button) copyText(button.dataset.copy);
+});
+
+async function copyText(value, success = "Copied", onDownloadCsv = null) {
+  try {
+    if (navigator.clipboard?.writeText && document.featurePolicy?.allowsFeature("clipboard-write") !== false) {
+      await navigator.clipboard.writeText(value);
+      showToast(success);
+      return;
+    }
+  } catch {
+    // The browser can deny clipboard writes even when the API is present.
+  }
+
+  copyField.value = value;
+  copyDownload.hidden = !onDownloadCsv;
+  copyDownload.onclick = onDownloadCsv;
+
+  // Textareas normalize CRLF and CR to LF. Supply the original string for
+  // full copies, including manual retries, but respect a partial selection.
+  let exact = copyField.value === value;
+  copyField.oncopy = event => {
+    if (copyField.selectionStart !== 0 || copyField.selectionEnd !== copyField.value.length) return;
+    if (!event.clipboardData) return;
+    try {
+      event.clipboardData.setData("text/plain", value);
+    } catch {
+      // The browser may allow selection copies but block clipboard data writes.
+      return;
+    }
+    event.preventDefault();
+    exact = true;
+  };
+  copyDialog.showModal();
+  selectCopyText();
+  try {
+    if (document.execCommand?.("copy") && exact) {
+      copyDialog.close();
+      showToast(success);
+    }
+  } catch {
+    // The selection is ready for the browser's Copy command.
+  }
+}
+"""
+
+
 def render_standalone_html(
     *,
     title: str,
@@ -303,8 +524,12 @@ def render_standalone_html(
     body: str,
     script: str,
     extra_css: str = "",
+    embedded: bool = False,
+    base_css: str = EDSL_ARTIFACT_CSS,
 ) -> str:
-    """Assemble a standalone EDSL artifact document."""
+    """Assemble a self-contained artifact, with optional embedded presentation."""
+    if embedded:
+        data = {**data, "embedded": True}
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -312,15 +537,23 @@ def render_standalone_html(
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{escape(title)}</title>
 <style>
-{EDSL_ARTIFACT_CSS}
+{base_css}
 {extra_css}
+{_COPY_CSS}
 </style>
+{embedded_assets() if embedded else ""}
 </head>
 <body>
 {body}
+{_COPY_DIALOG}
 <script>
+function factLabel(value, label) {{
+  if (!{data_variable}.embedded || String(value) !== "1") return label;
+  return label.replace(/ies$/, "y").replace(/s$/, "");
+}}
+{_COPY_SCRIPT}
 const {data_variable} = {json_for_html(data)};
-{script}
+{script.lstrip()}
 </script>
 </body>
 </html>

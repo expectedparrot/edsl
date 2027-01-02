@@ -68,12 +68,13 @@ class ScenarioListGitPackage(gitpkg.GitPackage):
         filename: str | Path | None = None,
         *,
         ref: str = "HEAD",
+        embedded: bool = False,
     ) -> str:
         """Render this package as a standalone HTML document."""
         from .scenario_list_html_renderer import ScenarioListHTMLRenderer
 
         html = ScenarioListHTMLRenderer.from_package(self.path, ref=ref).render(
-            title="EDSL ScenarioList"
+            title="EDSL ScenarioList", embedded=embedded
         )
         if filename is not None:
             Path(filename).write_text(html, encoding="utf-8")

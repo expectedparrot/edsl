@@ -191,12 +191,14 @@ def test_tool_calls_round_trip(tmp_path):
     assert (data["tool_call_count"], data["tool_error_count"]) == (3, 1)
 
 
-def test_reader_shows_tool_calls_safely():
-    html = session_with_tools().to_html()
+@pytest.mark.parametrize("embedded", [False, True])
+def test_reader_shows_tool_calls_safely(embedded):
+    html = session_with_tools().to_html(embedded=embedded)
+    assert ("ep-preview-theme" in html) == embedded
     assert "3 tool calls, 1 failed" in html
     assert "ep check &lt;s&gt;" in html and "&lt;b&gt;missing&lt;/b&gt;" in html
     assert "<b>missing" not in html
-    assert "tool calls" not in ResearchAgentSession.example().to_html()
+    assert "tool calls" not in ResearchAgentSession.example().to_html(embedded=embedded)
 
 
 def test_copies_do_not_share_tool_calls():

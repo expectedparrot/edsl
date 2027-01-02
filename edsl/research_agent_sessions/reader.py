@@ -37,7 +37,15 @@ def _tool_call(call):
     )
 
 
-def render_session(session, filename=None):
+def render_session(session, filename=None, *, embedded=False):
+    from edsl.base.html_artifacts import embedded_assets, embedded_csp
+
+    brand = (
+        ""
+        if embedded
+        else '<div class="brand">Expected Parrot / Research Agent session</div>'
+    )
+    label = "Research session" if embedded else "Research Agent session"
     messages = []
     for turn in session.messages:
         role = escape(turn["role"].capitalize())
@@ -55,8 +63,8 @@ def render_session(session, filename=None):
     title = escape(session.title)
     html = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'">
-<title>{title} · Research Agent session</title><style>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'{embedded_csp() if embedded else ''}">
+<title>{title} · {label}</title><style>
 *{{box-sizing:border-box}}body{{margin:0;background:#f6f8f5;color:#20342a;font:16px/1.55 system-ui,sans-serif}}
 main{{max-width:900px;padding:32px clamp(18px,5vw,56px);margin:auto;background:white;min-height:100vh}}
 .brand{{color:#246348;font-weight:650}}h1{{font:clamp(29px,5vw,44px)/1.12 Georgia,serif;margin:16px 0}}
@@ -67,7 +75,7 @@ details{{margin:8px 0 0;font-size:.88rem;color:#53685a}}summary{{cursor:pointer;
 pre{{margin:8px 0 0;padding:10px 12px;background:#f1f4f0;color:#20342a;font:.82rem/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto}}
 ul{{padding-left:20px}}li{{padding:3px 0}}h2{{font:26px Georgia,serif}}#files{{display:none}}
 main:has(#files:target) #files{{display:block}}main:has(#files:target) #transcript{{display:none}}
-</style></head><body><main><div class="brand">Expected Parrot / Research Agent session</div>
+</style>{embedded_assets() if embedded else ''}</head><body><main>{brand}
 <h1>{title}</h1><p>{escape(session.description)}</p><p class="sub">Captured {escape(session.captured_at)} · {escape(session.session_id)}{summary}</p>
 <nav aria-label="Session sections"><a href="#transcript">Transcript ({len(messages)})</a><a href="#files">Files ({len(downloads)})</a>
 {_download("chat_history.md", session.transcript, "Download Markdown")}</nav>

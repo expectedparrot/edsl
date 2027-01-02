@@ -98,9 +98,10 @@ class ModelListGitPackage(gitpkg.GitPackage):
         filename: str | Path | None = None,
         *,
         ref: str = "HEAD",
+        embedded: bool = False,
     ) -> str:
         """Render this package as a standalone HTML document."""
-        html = _render_model_list_package_html(self.path, ref)
+        html = _render_model_list_package_html(self.path, ref, embedded=embedded)
         if filename is not None:
             Path(filename).write_text(html, encoding="utf-8")
         return html
@@ -157,9 +158,11 @@ def _load_manifest_at_ref(path: Path, ref: str) -> dict:
     return manifest
 
 
-def _render_model_list_package_html(path: Path, ref: str) -> str:
+def _render_model_list_package_html(
+    path: Path, ref: str, *, embedded: bool = False
+) -> str:
     from edsl.base.collection_html_renderer import render_collection_html
-    from edsl.base.html_artifacts import package_remote_context
+    from edsl.base.html_artifacts import package_remote_context, preview_counts
 
     manifest = _load_manifest_at_ref(path, ref)
     model_list_dict = _read_model_list_dict_at_ref(path, ref)
@@ -175,13 +178,17 @@ def _render_model_list_package_html(path: Path, ref: str) -> str:
             }
         )
 
+    models = len(rows)
+    providers = len({row.get("service") for row in rows if row.get("service")})
     return render_collection_html(
-        title="EDSL ModelList",
-        subtitle=f"{path.name} · {ref}",
-        facts=[
-            (manifest.get("n_models", len(rows)), "models"),
-            (len({row.get("service") for row in rows if row.get("service")}), "services"),
-        ],
+        embedded=embedded,
+        title="AI models" if embedded else "EDSL ModelList",
+        subtitle=(
+            preview_counts((models, "model"), (providers, "provider"))
+            if embedded
+            else f"{path.name} · {ref}"
+        ),
+        facts=[(models, "models"), (providers, "services")],
         columns=["#", "model", "service", "parameters"],
         rows=rows,
         raw={"manifest": manifest, "models": model_list_dict.get("models", [])},

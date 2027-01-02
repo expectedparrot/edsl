@@ -6,11 +6,17 @@ import json
 import tempfile
 from copy import deepcopy
 from datetime import datetime, timezone
-from html import escape
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
 
-from edsl.base.html_artifacts import package_remote_context
+from edsl.base.html_artifacts import (
+    artifact_header,
+    package_remote_context,
+    package_tab,
+    package_view,
+    preview_counts,
+    render_standalone_html,
+)
 
 if TYPE_CHECKING:
     from .agent_list import AgentList
@@ -27,6 +33,7 @@ class AgentListHTMLRenderer:
         *,
         title: str = "AgentList",
         include_prompts: bool = True,
+        embedded: bool = False,
     ) -> str:
         """Return a standalone HTML document for the AgentList.
 
@@ -34,15 +41,12 @@ class AgentListHTMLRenderer:
             title: Document and page title.
             include_prompts: Whether to render each agent prompt for the detail drawer.
         """
-        payload = self._payload(title=title, include_prompts=include_prompts)
-        data = json.dumps(payload, ensure_ascii=False, default=str).replace(
-            "</", "<\\/"
+        if embedded and title == "AgentList":
+            title = "Agent list"
+        payload = self._payload(
+            title=title, include_prompts=include_prompts, embedded=embedded
         )
-        escaped_title = escape(title)
-
-        return HTML_TEMPLATE.replace("__TITLE__", escaped_title).replace(
-            "__AGENTLIST_DATA__", data
-        )
+        return _render_payload(payload, embedded=embedded)
 
     def save(
         self,
@@ -63,7 +67,9 @@ class AgentListHTMLRenderer:
     def from_package(cls, path: str | Path, ref: str = "HEAD") -> "AgentListPackageHTMLRenderer":
         return AgentListPackageHTMLRenderer(Path(path), ref=ref)
 
-    def _payload(self, *, title: str, include_prompts: bool) -> dict[str, Any]:
+    def _payload(
+        self, *, title: str, include_prompts: bool, embedded: bool = False
+    ) -> dict[str, Any]:
         trait_keys = self._trait_keys_in_order()
         codebook, codebook_status, codebook_message = self._common_codebook()
         rows = []
@@ -93,7 +99,7 @@ class AgentListHTMLRenderer:
             )
 
         diagnostics = self._diagnostics(
-            trait_keys, codebook, codebook_status, codebook_message
+            trait_keys, codebook, codebook_status, codebook_message, embedded=embedded
         )
 
         named_count = sum(1 for agent in self.agent_list.data if agent.name is not None)
@@ -154,6 +160,8 @@ class AgentListHTMLRenderer:
         codebook: dict[str, str],
         codebook_status: str,
         codebook_message: str | None,
+        *,
+        embedded: bool = False,
     ) -> list[dict[str, str]]:
         diagnostics: list[dict[str, str]] = []
         trait_set = set(trait_keys)
@@ -163,7 +171,11 @@ class AgentListHTMLRenderer:
             diagnostics.append(
                 {
                     "level": "error",
-                    "title": "Inconsistent codebooks",
+                    "title": (
+                        "Descriptions differ across agents"
+                        if embedded
+                        else "Inconsistent codebooks"
+                    ),
                     "detail": codebook_message
                     or "Agents do not share the same codebook.",
                 }
@@ -174,7 +186,11 @@ class AgentListHTMLRenderer:
             diagnostics.append(
                 {
                     "level": "warning",
-                    "title": "Traits without codebook entries",
+                    "title": (
+                        "Some traits have no description."
+                        if embedded
+                        else "Traits without codebook entries"
+                    ),
                     "detail": ", ".join(missing),
                 }
             )
@@ -184,7 +200,11 @@ class AgentListHTMLRenderer:
             diagnostics.append(
                 {
                     "level": "info",
-                    "title": "Codebook entries not used by these agents",
+                    "title": (
+                        "Unused descriptions"
+                        if embedded
+                        else "Codebook entries not used by these agents"
+                    ),
                     "detail": ", ".join(unused),
                 }
             )
@@ -252,14 +272,14 @@ class AgentListPackageHTMLRenderer:
         *,
         title: str = "AgentList",
         include_prompts: bool = True,
+        embedded: bool = False,
     ) -> str:
-        payload = self._payload(title=title, include_prompts=include_prompts)
-        data = json.dumps(payload, ensure_ascii=False, default=str).replace(
-            "</", "<\\/"
+        if embedded and title == "AgentList":
+            title = "Agent list"
+        payload = self._payload(
+            title=title, include_prompts=include_prompts, embedded=embedded
         )
-        return HTML_TEMPLATE.replace("__TITLE__", escape(title)).replace(
-            "__AGENTLIST_DATA__", data
-        )
+        return _render_payload(payload, embedded=embedded)
 
     def save(
         self,
@@ -275,7 +295,9 @@ class AgentListPackageHTMLRenderer:
         )
         return path
 
-    def _payload(self, *, title: str, include_prompts: bool) -> dict[str, Any]:
+    def _payload(
+        self, *, title: str, include_prompts: bool, embedded: bool = False
+    ) -> dict[str, Any]:
         from edsl.base import git_package as gitpkg
         from .agent import Agent
         from .agent_list_git import AgentListGitError, _load_manifest_at_ref
@@ -324,7 +346,12 @@ class AgentListPackageHTMLRenderer:
             )
 
         diagnostics = self._diagnostics(
-            trait_keys, codebook, manifest, codebook_status, codebook_message
+            trait_keys,
+            codebook,
+            manifest,
+            codebook_status,
+            codebook_message,
+            embedded=embedded,
         )
         named_count = sum(1 for row in rows if row["name"] is not None)
         hidden_traits = [key for key in trait_keys if key.startswith("_")]
@@ -406,6 +433,8 @@ class AgentListPackageHTMLRenderer:
         manifest: dict[str, Any],
         codebook_status: str,
         codebook_message: str | None,
+        *,
+        embedded: bool = False,
     ) -> list[dict[str, str]]:
         diagnostics: list[dict[str, str]] = []
         trait_set = set(trait_keys)
@@ -415,7 +444,11 @@ class AgentListPackageHTMLRenderer:
             diagnostics.append(
                 {
                     "level": "error",
-                    "title": "Inconsistent codebooks",
+                    "title": (
+                        "Descriptions differ across agents"
+                        if embedded
+                        else "Inconsistent codebooks"
+                    ),
                     "detail": codebook_message
                     or "Agents do not share the same codebook.",
                 }
@@ -435,7 +468,11 @@ class AgentListPackageHTMLRenderer:
             diagnostics.append(
                 {
                     "level": "warning",
-                    "title": "Traits without codebook entries",
+                    "title": (
+                        "Some traits have no description."
+                        if embedded
+                        else "Traits without codebook entries"
+                    ),
                     "detail": ", ".join(missing),
                 }
             )
@@ -445,7 +482,11 @@ class AgentListPackageHTMLRenderer:
             diagnostics.append(
                 {
                     "level": "info",
-                    "title": "Codebook entries not used by these agents",
+                    "title": (
+                        "Unused descriptions"
+                        if embedded
+                        else "Codebook entries not used by these agents"
+                    ),
                     "detail": ", ".join(unused),
                 }
             )
@@ -1535,13 +1576,25 @@ init();
 """
 
 
-SIMPLE_HTML_TEMPLATE = """<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>__TITLE__</title>
-<style>
+def _render_payload(payload: dict[str, Any], *, embedded: bool) -> str:
+    if embedded:
+        summary = payload["summary"]
+        payload["subtitle"] = preview_counts(
+            (summary["agents"], "agent"),
+            (summary["traits"], "trait"),
+        )
+    return render_standalone_html(
+        title=payload["title"],
+        data_variable="DATA",
+        data=payload,
+        body=_body(embedded),
+        script=SCRIPT,
+        base_css=AGENT_CSS,
+        embedded=embedded,
+    )
+
+
+AGENT_CSS = """
 :root {
   color-scheme: light;
   --bg: #f7f8f7;
@@ -1813,31 +1866,19 @@ pre {
   .package-row { grid-template-columns: 1fr; gap: 4px; }
   .table-wrap { max-height: none; }
 }
-</style>
-</head>
-<body>
+"""
+
+
+def _body(embedded: bool) -> str:
+    descriptions = "Descriptions" if embedded else "Codebook"
+    return f"""
 <div class="shell">
-  <header>
-    <div class="brand"><span class="brand-mark">E[🦜]</span><span>Expected Parrot</span></div>
-    <div class="title-row">
-      <div>
-        <h1 id="title"></h1>
-        <div class="subtitle" id="subtitle"></div>
-      </div>
-      <div class="actions">
-        <button class="btn" id="copy-json">Copy JSON</button>
-        <button class="btn" id="download-json">Download JSON</button>
-      </div>
-    </div>
-    <div class="facts" id="facts"></div>
-    <div class="notice" id="diagnostic-summary"></div>
-    <div class="notice" id="remote-summary"></div>
-  </header>
+  {artifact_header(embedded, package_details=True)}
 
   <nav class="tabs" aria-label="AgentList views">
     <button class="tab active" data-view-tab="agents">Agents</button>
-    <button class="tab" data-view-tab="codebook">Codebook</button>
-    <button class="tab" data-view-tab="package">Package</button>
+    <button class="tab" data-view-tab="codebook">{descriptions}</button>
+    {package_tab(embedded)}
   </nav>
 
   <section class="view active" id="view-agents">
@@ -1855,7 +1896,7 @@ pre {
   <section class="view" id="view-codebook">
     <div class="panel">
       <div class="toolbar">
-        <strong>Codebook</strong>
+        <strong>{descriptions}</strong>
         <span class="muted" id="codebook-status"></span>
       </div>
       <div class="grid" id="codebook"></div>
@@ -1866,19 +1907,7 @@ pre {
     </div>
   </section>
 
-  <section class="view" id="view-package">
-    <div class="panel">
-      <div class="toolbar">
-        <strong>Package</strong>
-        <span class="muted">Git-backed object provenance</span>
-      </div>
-      <div class="package-list" id="package"></div>
-      <details>
-        <summary>Manifest JSON</summary>
-        <pre id="manifest-json"></pre>
-      </details>
-    </div>
-  </section>
+  {package_view(embedded)}
 </div>
 
 <div class="drawer-backdrop" id="drawer-backdrop"></div>
@@ -1901,8 +1930,10 @@ pre {
 </aside>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script>
-const DATA = __AGENTLIST_DATA__;
+"""
+
+
+SCRIPT = r"""
 const state = {
   view: "agents",
   drawerTab: "traits",
@@ -1933,7 +1964,7 @@ const cellText = value => {
 
 function init() {
   document.getElementById("title").textContent = DATA.title;
-  document.getElementById("subtitle").textContent = subtitleText();
+  document.getElementById("subtitle").textContent = DATA.subtitle || subtitleText();
   renderFacts();
   renderDiagnosticSummary();
   renderRemoteSummary();
@@ -1957,11 +1988,11 @@ function renderFacts() {
   const items = [
     [fmt.format(s.agents), "agents"],
     [fmt.format(s.traits), "traits"],
-    [`${fmt.format(s.codebook_entries)}`, "codebook entries"],
+    [`${fmt.format(s.codebook_entries)}`, DATA.embedded ? "descriptions" : "codebook entries"],
     [pct(s.codebook_coverage), "coverage"]
   ];
   document.getElementById("facts").innerHTML = items.map(([value, label]) => `
-    <span class="fact"><strong>${value}</strong>${label}</span>
+    <span class="fact"><strong>${value}</strong>${factLabel(value, label)}</span>
   `).join("");
 }
 
@@ -1973,8 +2004,9 @@ function renderDiagnosticSummary() {
   const notice = document.getElementById("diagnostic-summary");
   const diagnostics = meaningfulDiagnostics();
   if (!diagnostics.length) {
+    if (DATA.embedded) document.querySelector(".file-details").append(notice);
     notice.className = "notice show ok";
-    notice.textContent = "No package or codebook issues detected.";
+    notice.textContent = DATA.embedded ? "No issues detected." : "No package or codebook issues detected.";
     return;
   }
   const hasError = diagnostics.some(d => d.level === "error");
@@ -2088,7 +2120,7 @@ function renderCodebook() {
         <div class="desc">${escapeHtml(desc)}</div>
       </div>
     `).join("")
-    : "<div class='empty'>No codebook entries.</div>";
+    : `<div class='empty'>${DATA.embedded ? "No descriptions yet." : "No codebook entries."}</div>`;
   document.getElementById("diagnostics").innerHTML = DATA.diagnostics.map(d => `
     <div class="item diag" data-level="${escapeHtml(d.level)}">
       <div class="diag-title">${escapeHtml(d.title)}</div>
@@ -2146,14 +2178,6 @@ function bindEvents() {
   document.getElementById("drawer-backdrop").addEventListener("click", closeDrawer);
   document.getElementById("copy-json").addEventListener("click", copyJson);
   document.getElementById("download-json").addEventListener("click", downloadJson);
-  document.getElementById("remote-summary").addEventListener("click", event => {
-    const button = event.target.closest("[data-copy]");
-    if (!button) return;
-    navigator.clipboard?.writeText(button.dataset.copy).then(
-      () => showToast("Copied"),
-      () => showToast("Clipboard blocked by browser")
-    );
-  });
   document.addEventListener("keydown", event => {
     if (event.key === "Escape") closeDrawer();
   });
@@ -2210,11 +2234,7 @@ function renderDrawerContent() {
 }
 
 function copyJson() {
-  const json = JSON.stringify(DATA, null, 2);
-  navigator.clipboard?.writeText(json).then(
-    () => showToast("JSON copied"),
-    () => showToast("Clipboard blocked by browser")
-  );
+  copyText(JSON.stringify(DATA, null, 2), "JSON copied");
 }
 
 function downloadJson() {
@@ -2238,9 +2258,4 @@ function showToast(message) {
 }
 
 init();
-</script>
-</body>
-</html>
 """
-
-HTML_TEMPLATE = SIMPLE_HTML_TEMPLATE

@@ -774,7 +774,10 @@ Use `ep open` for local HTML inspection. It may open a browser depending on flag
 ep open survey.ep
 ep open jobs.ep
 ep open results.ep
+ep open survey.ep --embedded --no-browser --output preview.html
 ```
+
+Use `--embedded` for compact, self-contained previews of .ep packages in a side pane or iframe.
 
 In automation, prefer generated file paths or metadata from the JSON response over assuming a browser opened.
 

@@ -8,8 +8,11 @@ from pathlib import Path
 from typing import Any
 
 from edsl.base.html_artifacts import (
-    EDSL_BRAND_HTML,
+    artifact_header,
     package_remote_context,
+    package_tab,
+    package_view,
+    preview_counts,
     render_standalone_html,
 )
 
@@ -20,8 +23,14 @@ class ScenarioListHTMLRenderer:
     def __init__(self, scenario_list: "ScenarioList") -> None:
         self.scenario_list = scenario_list
 
-    def render(self, *, title: str = "ScenarioList") -> str:
-        return _render_payload(self._payload(title=title), title=title)
+    def render(self, *, title: str = "ScenarioList", embedded: bool = False) -> str:
+        if embedded and title in ("ScenarioList", "EDSL ScenarioList"):
+            title = "Scenario list"
+        return _render_payload(
+            self._payload(title=title, embedded=embedded),
+            title=title,
+            embedded=embedded,
+        )
 
     def save(self, filename: str | Path, *, title: str = "ScenarioList") -> Path:
         path = Path(filename)
@@ -34,7 +43,7 @@ class ScenarioListHTMLRenderer:
     ) -> "ScenarioListPackageHTMLRenderer":
         return ScenarioListPackageHTMLRenderer(Path(path), ref=ref)
 
-    def _payload(self, *, title: str) -> dict[str, Any]:
+    def _payload(self, *, title: str, embedded: bool = False) -> dict[str, Any]:
         fields = _fields_in_order([dict(scenario) for scenario in self.scenario_list])
         codebook = dict(getattr(self.scenario_list, "codebook", {}) or {})
         rows = [
@@ -49,7 +58,7 @@ class ScenarioListHTMLRenderer:
             }
             for index, scenario in enumerate(self.scenario_list)
         ]
-        diagnostics = _diagnostics(fields, codebook, len(rows), None)
+        diagnostics = _diagnostics(fields, codebook, len(rows), None, embedded=embedded)
         return {
             "title": title,
             "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -70,15 +79,21 @@ class ScenarioListPackageHTMLRenderer:
         self.path = Path(path)
         self.ref = ref
 
-    def render(self, *, title: str = "ScenarioList") -> str:
-        return _render_payload(self._payload(title=title), title=title)
+    def render(self, *, title: str = "ScenarioList", embedded: bool = False) -> str:
+        if embedded and title in ("ScenarioList", "EDSL ScenarioList"):
+            title = "Scenario list"
+        return _render_payload(
+            self._payload(title=title, embedded=embedded),
+            title=title,
+            embedded=embedded,
+        )
 
     def save(self, filename: str | Path, *, title: str = "ScenarioList") -> Path:
         path = Path(filename)
         path.write_text(self.render(title=title), encoding="utf-8")
         return path
 
-    def _payload(self, *, title: str) -> dict[str, Any]:
+    def _payload(self, *, title: str, embedded: bool = False) -> dict[str, Any]:
         from edsl.base import git_package as gitpkg
         from .scenario_list_git import ScenarioListGitError, _load_manifest_at_ref
         from .scenario_list_git import _read_scenario_list
@@ -127,17 +142,26 @@ class ScenarioListPackageHTMLRenderer:
             "summary": _summary(rows, fields, codebook),
             "fields": fields,
             "codebook": codebook,
-            "diagnostics": _diagnostics(fields, codebook, len(rows), manifest),
+            "diagnostics": _diagnostics(
+                fields, codebook, len(rows), manifest, embedded=embedded
+            ),
             "rows": rows,
         }
 
 
-def _render_payload(payload: dict[str, Any], *, title: str) -> str:
+def _render_payload(payload: dict[str, Any], *, title: str, embedded: bool) -> str:
+    if embedded:
+        summary = payload["summary"]
+        payload["subtitle"] = preview_counts(
+            (summary["scenarios"], "scenario"),
+            (summary["fields"], "field"),
+        )
     return render_standalone_html(
         title=title,
         data_variable="DATA",
         data=payload,
-        body=BODY_HTML,
+        body=_body(embedded),
+        embedded=embedded,
         script=SCRIPT,
     )
 
@@ -172,6 +196,8 @@ def _diagnostics(
     codebook: dict[str, str],
     row_count: int,
     manifest: dict[str, Any] | None,
+    *,
+    embedded: bool = False,
 ) -> list[dict[str, str]]:
     diagnostics: list[dict[str, str]] = []
     field_set = set(fields)
@@ -191,7 +217,11 @@ def _diagnostics(
         diagnostics.append(
             {
                 "level": "warning",
-                "title": "Fields without codebook entries",
+                "title": (
+                    "Some fields have no description."
+                    if embedded
+                    else "Fields without codebook entries"
+                ),
                 "detail": ", ".join(missing),
             }
         )
@@ -201,7 +231,11 @@ def _diagnostics(
         diagnostics.append(
             {
                 "level": "info",
-                "title": "Codebook entries not used by these scenarios",
+                "title": (
+                    "Unused descriptions"
+                    if embedded
+                    else "Codebook entries not used by these scenarios"
+                ),
                 "detail": ", ".join(unused),
             }
         )
@@ -244,29 +278,16 @@ def _jsonable(value: Any) -> Any:
         return repr(value)
 
 
-BODY_HTML = f"""
+def _body(embedded: bool) -> str:
+    descriptions = "Descriptions" if embedded else "Codebook"
+    return f"""
 <div class="shell">
-  <header>
-    {EDSL_BRAND_HTML}
-    <div class="title-row">
-      <div>
-        <h1 id="title"></h1>
-        <div class="subtitle" id="subtitle"></div>
-      </div>
-      <div class="actions">
-        <button class="btn" id="copy-json">Copy JSON</button>
-        <button class="btn" id="download-json">Download JSON</button>
-      </div>
-    </div>
-    <div class="facts" id="facts"></div>
-    <div class="notice" id="diagnostic-summary"></div>
-    <div class="notice" id="remote-summary"></div>
-  </header>
+  {artifact_header(embedded, package_details=True)}
 
   <nav class="tabs" aria-label="ScenarioList views">
     <button class="tab active" data-view-tab="scenarios">Scenarios</button>
-    <button class="tab" data-view-tab="codebook">Codebook</button>
-    <button class="tab" data-view-tab="package">Package</button>
+    <button class="tab" data-view-tab="codebook">{descriptions}</button>
+    {package_tab(embedded)}
   </nav>
 
   <section class="view active" id="view-scenarios">
@@ -284,7 +305,7 @@ BODY_HTML = f"""
   <section class="view" id="view-codebook">
     <div class="panel">
       <div class="toolbar">
-        <strong>Codebook</strong>
+        <strong>{descriptions}</strong>
         <span class="muted" id="codebook-status"></span>
       </div>
       <div class="grid" id="codebook"></div>
@@ -295,19 +316,7 @@ BODY_HTML = f"""
     </div>
   </section>
 
-  <section class="view" id="view-package">
-    <div class="panel">
-      <div class="toolbar">
-        <strong>Package</strong>
-        <span class="muted">Git-backed object provenance</span>
-      </div>
-      <div class="package-list" id="package"></div>
-      <details>
-        <summary>Manifest JSON</summary>
-        <pre id="manifest-json"></pre>
-      </details>
-    </div>
-  </section>
+  {package_view(embedded)}
 </div>
 
 <div class="drawer-backdrop" id="drawer-backdrop"></div>
@@ -362,7 +371,7 @@ const cellText = value => {
 
 function init() {
   document.getElementById("title").textContent = DATA.title;
-  document.getElementById("subtitle").textContent = subtitleText();
+  document.getElementById("subtitle").textContent = DATA.subtitle || subtitleText();
   renderFacts();
   renderDiagnosticSummary();
   renderRemoteSummary();
@@ -386,11 +395,11 @@ function renderFacts() {
   const items = [
     [fmt.format(s.scenarios), "scenarios"],
     [fmt.format(s.fields), "fields"],
-    [fmt.format(s.codebook_entries), "codebook entries"],
+    [fmt.format(s.codebook_entries), DATA.embedded ? "descriptions" : "codebook entries"],
     [pct(s.codebook_coverage), "coverage"]
   ];
   document.getElementById("facts").innerHTML = items.map(([value, label]) => `
-    <span class="fact"><strong>${value}</strong>${label}</span>
+    <span class="fact"><strong>${value}</strong>${factLabel(value, label)}</span>
   `).join("");
 }
 
@@ -402,8 +411,9 @@ function renderDiagnosticSummary() {
   const notice = document.getElementById("diagnostic-summary");
   const diagnostics = meaningfulDiagnostics();
   if (!diagnostics.length) {
+    if (DATA.embedded) document.querySelector(".file-details").append(notice);
     notice.className = "notice show ok";
-    notice.textContent = "No package or codebook issues detected.";
+    notice.textContent = DATA.embedded ? "No issues detected." : "No package or codebook issues detected.";
     return;
   }
   const hasError = diagnostics.some(d => d.level === "error");
@@ -515,7 +525,7 @@ function renderCodebook() {
         <div class="desc">${escapeHtml(desc)}</div>
       </div>
     `).join("")
-    : "<div class='empty'>No codebook entries.</div>";
+    : `<div class='empty'>${DATA.embedded ? "No descriptions yet." : "No codebook entries."}</div>`;
   document.getElementById("diagnostics").innerHTML = DATA.diagnostics.map(d => `
     <div class="item diag" data-level="${escapeHtml(d.level)}">
       <div class="diag-title">${escapeHtml(d.title)}</div>
@@ -573,14 +583,6 @@ function bindEvents() {
   document.getElementById("drawer-backdrop").addEventListener("click", closeDrawer);
   document.getElementById("copy-json").addEventListener("click", copyJson);
   document.getElementById("download-json").addEventListener("click", downloadJson);
-  document.getElementById("remote-summary").addEventListener("click", event => {
-    const button = event.target.closest("[data-copy]");
-    if (!button) return;
-    navigator.clipboard?.writeText(button.dataset.copy).then(
-      () => showToast("Copied"),
-      () => showToast("Clipboard blocked by browser")
-    );
-  });
   document.addEventListener("keydown", event => {
     if (event.key === "Escape") closeDrawer();
   });
@@ -626,11 +628,7 @@ function renderDrawerContent() {
 }
 
 function copyJson() {
-  const json = JSON.stringify(DATA, null, 2);
-  navigator.clipboard?.writeText(json).then(
-    () => showToast("JSON copied"),
-    () => showToast("Clipboard blocked by browser")
-  );
+  copyText(JSON.stringify(DATA, null, 2), "JSON copied");
 }
 
 function downloadJson() {

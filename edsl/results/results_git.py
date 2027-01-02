@@ -125,10 +125,11 @@ class ResultsGitPackage(gitpkg.GitPackage):
         filename: str | Path | None = None,
         *,
         ref: str = "HEAD",
+        embedded: bool = False,
     ) -> str:
         """Render this package as a standalone HTML document."""
         results = _read_results(self.path, ref)
-        html = _render_results_package_html(self.path, ref, results)
+        html = _render_results_package_html(self.path, ref, results, embedded=embedded)
         if filename is not None:
             Path(filename).write_text(html, encoding="utf-8")
         return html
@@ -221,9 +222,11 @@ def _content_sha256(jsonl: str) -> str:
     return hashlib.sha256(jsonl.encode("utf-8")).hexdigest()
 
 
-def _render_results_package_html(path: Path, ref: str, results: "Results") -> str:
+def _render_results_package_html(
+    path: Path, ref: str, results: "Results", *, embedded: bool = False
+) -> str:
     from edsl.base.collection_html_renderer import render_collection_html
-    from edsl.base.html_artifacts import package_remote_context
+    from edsl.base.html_artifacts import package_remote_context, preview_counts
 
     manifest = _load_manifest_at_ref(path, ref)
     raw = results.to_dict(add_edsl_version=False)
@@ -242,8 +245,13 @@ def _render_results_package_html(path: Path, ref: str, results: "Results") -> st
     ]
 
     return render_collection_html(
-        title="Results",
-        subtitle=f"{path.name} · {ref}",
+        embedded=embedded,
+        title="Survey results" if embedded else "Results",
+        subtitle=(
+            preview_counts((len(results), "result"), (len(question_names), "question"))
+            if embedded
+            else f"{path.name} · {ref}"
+        ),
         facts=[
             (len(results), "Results"),
             (len(question_names), "Questions"),
