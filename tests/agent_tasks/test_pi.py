@@ -105,3 +105,70 @@ def test_native_session_tools_and_no_host_execution():
     assert sent[0]["traceFiles"] == ("report.md",)
     assert observed[1][1]["action"]["content"] == "Total 60"
     assert observed[2][1]["output"] == "Saved"
+
+
+def test_pi_refreshes_budget_on_role_reentry_and_retry():
+    from edsl import FileTree, Model, QuestionAgentTask as Task, Survey
+    from edsl.agent_tasks import AgentRuntime
+
+    limits, budgets, executed = [], [], []
+
+    class Channel:
+        sandbox_id = "fixture"
+
+        async def send(self, obj):
+            if "limit" in obj:
+                limits.append(obj["limit"])
+                self.events = iter([dict(type="ready", pi="1", edsl="2")])
+                return
+            remaining = obj["remaining"]
+            budgets.append(remaining)
+            if not remaining:
+                self.events = iter(
+                    [dict(type="error", message="Interview tool limit reached")]
+                )
+                return
+            name = json.loads(obj["prompt"])["question"]["name"]
+            executed.append(name)
+            # Force a correction in the resumed conversation.
+            text = "invalid" if name == "revise" else json.dumps({name: "ok"})
+            self.events = iter(
+                [
+                    dict(type="tool", name="write", id=name),
+                    dict(type="answer", text=text),
+                ]
+            )
+
+        async def receive(self):
+            return next(self.events)
+
+    class Workspace:
+        async def put(self, files):
+            pass
+
+        async def get(self, paths):
+            return FileTree()
+
+        @asynccontextmanager
+        async def open_agent(self):
+            yield Channel()
+
+    @asynccontextmanager
+    async def sandbox(model):
+        yield Workspace()
+
+    survey = Survey(
+        [
+            Task("write", "write"),
+            Task("edit", "edit", role="editor"),
+            Task("revise", "revise"),
+        ]
+    )
+    with pytest.raises(RuntimeError, match="tool limit reached"):
+        survey.by(Model("test")).run(
+            agent_runtime=AgentRuntime(sandbox, max_tool_calls=3),
+            stop_on_exception=True,
+        )
+    assert limits == [3, 2]
+    assert budgets == [3, 2, 1, 0]
+    assert executed == ["write", "edit", "revise"]

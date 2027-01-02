@@ -34,7 +34,7 @@ if (!model) throw new Error("Unknown Pi model");
 const settingsManager = SettingsManager.inMemory({
   compaction: { enabled: false }, retry: { enabled: false },
 });
-let calls = 0;
+let remaining = limit;
 // Record only explicitly nominated demonstration files. Shell arguments,
 // environment variables, unrelated files and model reasoning stay out.
 const traced = new Set();
@@ -61,10 +61,11 @@ const resourceLoader = new DefaultResourceLoader({
   noSkills: true, noThemes: true, noPromptTemplates: true,
   extensionFactories: [pi => {
     pi.on("tool_call", event => {
-      if (++calls > limit) {
+      if (remaining <= 0) {
         send({ type: "error", message: "Interview tool limit reached" });
         return { block: true, reason: "Interview tool limit reached" };
       }
+      remaining -= 1;
       send({ type: "tool", name: event.toolName, id: event.toolCallId, action: actionFor(event) });
     });
   }],
@@ -118,6 +119,8 @@ try {
       }
       continue;
     }
+    // A resumed role can only lose allowance to other roles between turns.
+    if (Number.isSafeInteger(turn.remaining)) remaining = Math.min(remaining, turn.remaining);
     const active = turn.tools ? tools : [];
     session.setActiveToolsByName(active);
     if (session.getActiveToolNames().sort().join() !== [...active].sort().join())

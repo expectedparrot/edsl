@@ -51,7 +51,7 @@ def sales_job(model):
 
 
 def main(output):
-    output.mkdir(mode=0o700)
+    output.mkdir(mode=0o700, parents=True)
     job = sales_job(Model("claude-haiku-4-5", service_name="anthropic"))
     results = job.run(
         agent_runtime=AgentRuntime(

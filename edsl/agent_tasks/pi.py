@@ -67,6 +67,10 @@ class _NativeSession:
     def __init__(self, channel, record):
         self.channel = channel
         self.record = record
+        self.remaining = None
+
+    def set_tool_budget(self, remaining):
+        self.remaining = remaining
 
     async def checkpoint(self):
         # The opaque transcript is only passed to sibling Pi processes. Never
@@ -82,7 +86,9 @@ class _NativeSession:
     async def ask(self, prompt, *, tools):
         # The channel only carries questions and observations. It cannot
         # request command execution by the controller.
-        await self.channel.send(dict(prompt=prompt, tools=tools))
+        await self.channel.send(
+            dict(prompt=prompt, tools=tools, remaining=self.remaining)
+        )
         while True:
             message = await self.channel.receive()
             kind = message["type"]

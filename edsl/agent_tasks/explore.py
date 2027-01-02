@@ -40,6 +40,26 @@ def _interview(result, label):
     start, end = events[0], events[-1]
     ready = next((e for e in events if e["event"] == "ready"), {})
     answers, attributes = result.answer, result.data["question_to_attributes"]
+    # Setup can fail before a prompt exists. Give that failure its own
+    # stage, starting after the previous answer or branch boundary. This
+    # also works for recordings saved before setup failures were surfaced.
+    failed = end.get("question") if end["event"] == "failed" else None
+    if failed and not any(
+        e["event"] == "question" and e["question"] == failed for e in events
+    ):
+        boundary = next(
+            e for e in reversed(events) if e["event"] in ("start", "answered", "fork")
+        )
+        setup = dict(
+            event="question",
+            question=failed,
+            role=end.get("role", "main"),
+            elapsed=boundary["elapsed"],
+            sandbox_access=False,
+            setup_failed=True,
+            text="Setup failed before this question was presented.",
+        )
+        events = [*events[:-1], setup, end]
     stages = []
     previous = {"main": dict(start.get("inputs", {}))}
     ready_by_role = {}
@@ -67,9 +87,9 @@ def _interview(result, label):
             )
         group = []
         for row in events[i + 1 :]:
-            if row["event"] in ("question", "finished"):
+            if row["event"] in ("question", "finished", "fork"):
                 break
-            if row["event"] not in ("ready", "checkpoint", "fork"):
+            if row["event"] not in ("ready", "checkpoint"):
                 group.append(row)
         stop = group[-1]["elapsed"] if group else event["elapsed"]
         files = []
@@ -85,6 +105,7 @@ def _interview(result, label):
                 start=event["elapsed"],
                 end=stop,
                 access=event["sandbox_access"],
+                setup_failed=event.get("setup_failed", False),
                 prompt=event.get("text")
                 or attributes.get(name, {}).get("question_text"),
                 answer=answers.get(name),

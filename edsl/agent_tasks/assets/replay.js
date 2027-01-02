@@ -43,7 +43,7 @@ function roleMap(a, steps) {
   for (const stage of a.stages) {
     const button = make("button", "roleturn");
     const message = stage.deliveries.map(f=>title(f.role)+" → "+f.dest).join("  ·  ");
-    const label = !seen.has(stage.role) ? "New workspace" :
+    const label = stage.setup_failed ? "Setup failed" : !seen.has(stage.role) ? "New workspace" :
       stage.access ? "Resumed workspace" : "Same conversation · tools off";
     button.append(make("strong", "", title(stage.role)),
       make("span", "", title(stage.name)+"  ↗"),
@@ -113,7 +113,7 @@ function evidence(a,steps) {
     make("h2","",step.label));
   if(s) {
     const prompt=make("div","brief");
-    prompt.append(make("div","cap","EDSL question  ·  "+(s.access?"Tools enabled":"Tools off")),
+    prompt.append(make("div","cap",s.setup_failed ? "Setup failed" : "EDSL question  ·  "+(s.access?"Tools enabled":"Tools off")),
       paragraph(s.prompt || "Question wording was not captured."));
     pane.append(prompt);
   }
@@ -121,6 +121,7 @@ function evidence(a,steps) {
     for (const [name,text] of Object.entries(a.inputs)) pane.append(snippet(name,text));
     pane.append(paragraph("These files were supplied to "+title(a.name)+" at the start of the interview.","small"));
   } else if(step.kind==="question") {
+    if (s.setup_failed) return;
     transfers(s, pane);
     for (const file of s.deliveries) {
       const source = a.stages.find(x=>x.name===file.source);

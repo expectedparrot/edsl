@@ -174,6 +174,17 @@ def test_invalid_or_skipped_inputs():
     with pytest.raises(ValueError, match="skipped task"):
         survey.by(Model("test")).run(agent_runtime=fake.runtime, stop_on_exception=True)
     assert len(fake.started) == len(fake.closed) == 1
+    results = survey.by(Model("test")).run(
+        agent_runtime=fake.runtime, print_exceptions=False
+    )
+    choose, read = _interview(results[0], "test")["stages"]
+    assert choose["events"][-1]["event"] == "answered"
+    assert read["setup_failed"] and read["role"] == "editor"
+    assert [r["status"] for r in results.answer_health()] == [
+        "answered",
+        "skipped",
+        "failed",
+    ]
 
 
 def test_delivery_does_not_overwrite_or_follow_links(tmp_path):

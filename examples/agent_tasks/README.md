@@ -215,6 +215,10 @@ print(results[0].agent_files("check")["total.txt"])
   run in assignment order with up to four concurrent interviews by default.
   Each iteration gets fresh sandboxes. Within an interview one model handles
   all turns. The model ID and service select a Pi model. Pi controls sampling.
+- A Jobs treatment schedule selects the scenario for each agent, model and
+  iteration before provisioning. Inspect `row["randomization"]` for the
+  assigned condition and which exposure questions reached the harness.
+  Scale direction randomization is unsupported and raises before launch.
 - The local controller handles assignment, rendering, answer validation,
   routing and Results. Pi runs inside Modal and calls the model provider.
   Survey and Jobs packages carry no runtime configuration. Supply the runtime
@@ -259,7 +263,11 @@ It receives the assigned model and yields a workspace with `put` and `get`.
 Pi additionally needs `open_agent()`, a bidirectional JSON channel to the
 bundled `native.mjs` worker. A different harness can implement `connect` and
 yield a session with `ask(prompt, tools=...)`. The harness must enforce tool
-permissions and limits. See the [protocols](../../edsl/agent_tasks/runner.py)
+permissions and limits. For a tool-using session, implement
+`set_tool_budget(remaining)` to receive the interview's remaining allowance
+before each turn, including corrections and turns after another role acts.
+Block excess calls before execution and report each permitted call through
+`record("tool", ...)`. See the [protocols](../../edsl/agent_tasks/runner.py)
 and the [offline tests](../../tests/agent_tasks/test_runner.py).
 
 ## Research and rank animal facts

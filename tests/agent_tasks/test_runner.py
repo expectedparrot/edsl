@@ -86,6 +86,12 @@ def test_sales(tmp_path):
     assert results.compute_job_cost() == pytest.approx(0.012)
     results.git.save(tmp_path / "results.ep", sync_coop=False)
     loaded = Results.git.load(tmp_path / "results.ep", sync_coop=False)
+    summary = loaded.completion_summary()
+    assert summary["answers_validated"] == 10
+    assert summary["failed_interviews"] == 0
+    assert [
+        r["status"] for r in loaded.answer_health() if r["question_name"] == "revise"
+    ] == ["answered", "skipped"] * 2
     assert loaded[0].answer["review"] == "Yes"
     assert loaded[0].agent_files("revise")["report.md"].endswith("mean 20")
     assert "mean" not in loaded[0].agent_files("draft")["report.md"]
@@ -138,6 +144,12 @@ def test_partial_failures_and_fail_fast():
         job.run_async(agent_runtime=runtime, skip_retry=True, print_exceptions=False)
     )
     assert fake.open == 0
+    assert results.completion_summary()["failed_interviews"] == 1
+    assert [r["status"] for r in results.answer_health() if r["result_index"] == 0] == [
+        "failed",
+        "missing",
+        "missing",
+    ]
     assert results[0].answer["draft"] is None
     assert results[0].agent_session["status"] == "failed"
     assert results[0].agent_session["files"] == {}
@@ -217,3 +229,82 @@ def test_missing_output_can_be_corrected_in_same_session(monkeypatch):
     )[0]
     assert len(fake.sessions) == 1 and len(fake.sessions[0].turns) == 2
     assert result.agent_files("work")["answer.txt"] == "corrected"
+
+
+def test_scheduled_treatments_only_start_assigned_interviews():
+    from edsl import Agent, Scenario, ScenarioList
+    from edsl.jobs import TreatmentAssignment
+    from edsl.jobs.exceptions import JobsValueError
+
+    fake = Fake()
+    runtime = AgentRuntime(fake, fake)
+    survey = Survey(
+        [
+            QuestionAgentTask("intro", "Start"),
+            QuestionAgentTask("response", "Respond to {{ scenario.condition }}"),
+        ]
+    )
+    survey.add_skip_rule("response", "'{{ scenario.condition }}' == 'control'")
+    scenarios = ScenarioList(
+        [Scenario({"condition": c}) for c in ("control", "treatment")]
+    )
+    job = survey.by(Agent()).by(scenarios).by(Model("test"))
+    job.set_treatment_assignment(
+        TreatmentAssignment(
+            conditions={"control": 0, "treatment": 1},
+            schedule={
+                "agent:0|iteration:0": "treatment",
+                "agent:0|iteration:1": "control",
+            },
+            unit="agent_iteration",
+            exposure_questions=("response",),
+            planned_iterations=2,
+        )
+    )
+    with pytest.raises(JobsValueError, match="iterations"):
+        job.run(agent_runtime=runtime, n=1)
+    assert not fake.sessions
+    results = job.run(agent_runtime=runtime, n=2, stop_on_exception=True)
+    assert len(results) == len(fake.sessions) == 2
+    for row in results:
+        condition = ("treatment", "control")[row["iteration"]]
+        assert row.scenario["condition"] == condition
+        assert row["randomization"]["treatment_assignment"]["condition"] == condition
+        assert row["randomization"]["treatment_exposure"]["exposed"] is (
+            condition == "treatment"
+        )
+    assert {r["iteration"] for r in results} == {0, 1}
+
+
+def test_randomized_scale_rejected_before_sandbox():
+    from edsl import QuestionLinearScale
+
+    fake = Fake()
+    survey = Survey(
+        [
+            QuestionAgentTask("work", "Work"),
+            QuestionLinearScale("rating", "Rate it", [1, 2, 3]),
+        ]
+    ).randomize_scale_direction("rating")
+    with pytest.raises(ValueError, match="fixed scale directions"):
+        survey.by(Model("test")).run(agent_runtime=AgentRuntime(fake, fake))
+    assert not fake.sessions
+
+
+def test_sales_demo_creates_missing_parents(tmp_path, monkeypatch):
+    from examples.agent_tasks import sales
+
+    fake = Fake()
+    job = sales_job(Model("test"))
+    run = job.run
+    monkeypatch.setattr(sales, "Model", lambda *a, **kw: job.models[0])
+    monkeypatch.setattr(sales, "sales_job", lambda model: job)
+    monkeypatch.setattr(
+        job, "run", lambda **kw: run(agent_runtime=AgentRuntime(fake, fake))
+    )
+    output = tmp_path / "runs" / "demo"
+    sales.main(output)
+    assert (output / "replay.html").is_file()
+    assert (output / "interviews.ep").exists()
+    with pytest.raises(FileExistsError):
+        sales.main(output)

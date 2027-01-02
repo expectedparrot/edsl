@@ -109,7 +109,7 @@ function agentCard(a, prompt) {
   }
   const stats = make("div", "metrics");
   for (const value of [secs(s.end-s.start), count(calls(s).length,"model call"),
-      s.access ? count(tools(s).length,"tool call") : "Tools off"]) {
+      s.setup_failed ? "Setup failed" : s.access ? count(tools(s).length,"tool call") : "Tools off"]) {
     stats.append(make("span", "", value));
   }
   if (s.role !== "main") body.append(make("div", "label", title(s.role)));
@@ -130,7 +130,7 @@ function agentCard(a, prompt) {
   }
   const trace = make("details"), list = make("div","trace");
   trace.append(make("summary","", "Event log · " + (s.events.length + 1)),list);
-  list.append(make("time","",secs(s.start)),make("span","",s.access ? "Tools enabled" : "Tools disabled"));
+  list.append(make("time","",secs(s.start)),make("span","",s.setup_failed ? "Setup started" : s.access ? "Tools enabled" : "Tools disabled"));
   for(const e of s.events) list.append(make("time","",secs(e.elapsed)),make("span","",describe(e)));
   body.append(trace);
   const runtime = make("details");

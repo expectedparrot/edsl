@@ -142,9 +142,9 @@ class _Recording:
 
     def record(self, event, **fields):
         if event == "tool":
-            self.tools += 1
-            if self.tools > self.limit:
+            if self.tools >= self.limit:
                 raise RuntimeError("Interview tool limit reached")
+            self.tools += 1
         if event == "model_calls":
             key = f"{self.question}_cost"
             for call in fields["calls"]:
@@ -199,6 +199,10 @@ async def _turn(interview, q, session, workspace, files, log, runtime, retry):
         **({"inputs": q.inputs} if tools and q.inputs else {}),
     )
     for attempt in range(2):
+        # Roles run serially, but another role may have spent this session's
+        # allowance since its previous turn. Enforce it before tool execution.
+        if hasattr(session, "set_tool_budget"):
+            session.set_tool_budget(log.limit - log.tools)
         text = await session.ask(prompt, tools=tools)
         try:
             raw = _answer(text, name)[name]
@@ -309,7 +313,46 @@ async def _checkpoint(log, answers, attributes, sessions):
     return _Checkpoint(log, answers, attributes, roles)
 
 
-async def _one(interview, model, seeds, runtime, parameters, parent=None, label=None):
+def _result_fields(names, answers, log, treatment):
+    """Distinguish an attempted question from a skip or an unreached turn."""
+    presented = {e["question"] for e in log.events if e["event"] == "question"}
+    raw = dict(log.costs)
+    validated = {f"{name}_validated": True for name in answers}
+    last = log.events[-1]
+    reached = len(names) if last["event"] == "finished" else 0
+    if last["event"] == "failed" and log.question is not None:
+        reached = names.index(log.question)
+        raw[f"{log.question}_response_metadata"] = {"failure": last["error"]}
+    for name in names[:reached]:
+        if name not in presented:
+            raw[f"{name}_question_presented"] = False
+            raw[f"{name}_response_metadata"] = {
+                "task_status": "skipped",
+                "provider_calls_attempted": 0,
+            }
+    for name in presented:
+        raw[f"{name}_question_presented"] = True
+
+    randomization = {}
+    if treatment is not None:
+        questions = list(treatment.get("exposure_questions", []))
+        exposed = [name for name in questions if name in presented]
+        randomization = {
+            "treatment_assignment": deepcopy(treatment),
+            "treatment_exposure": {
+                "questions": questions,
+                "exposed_questions": exposed,
+                "exposed": bool(exposed) if questions else None,
+            },
+        }
+    return dict(
+        validated_dict=validated, raw_model_response=raw, randomization=randomization
+    )
+
+
+async def _one(
+    interview, model, seeds, runtime, parameters, treatment, parent=None, label=None
+):
     from edsl.scenarios import Scenario
 
     survey = interview.survey
@@ -352,7 +395,7 @@ async def _one(interview, model, seeds, runtime, parameters, parent=None, label=
                         else replace(interview, agent=Agent(name=role))
                     )
                     options = {}
-                    limit = runtime.max_tool_calls
+                    limit = log.limit - log.tools
                     if parent and role in parent.roles:
                         snapshot, state, files = parent.roles[role]
                         seed = _seed_with_inputs(deepcopy(snapshot), incoming)
@@ -361,8 +404,6 @@ async def _one(interview, model, seeds, runtime, parameters, parent=None, label=
                         files = seed = _seed_with_inputs(
                             seeds.get(role, FileTree()), incoming
                         )
-                    if parent:
-                        limit -= log.tools
                     workspace = await stack.enter_async_context(runtime.sandbox(model))
                     await workspace.put(seed)
                     session = await stack.enter_async_context(
@@ -430,8 +471,7 @@ async def _one(interview, model, seeds, runtime, parameters, parent=None, label=
         indices=interview.indices,
         question_to_attributes=attributes,
         answer={name: answers.get(name) for name in survey.question_names},
-        validated_dict={name: name in answers for name in survey.question_names},
-        raw_model_response=log.costs,
+        **_result_fields(survey.question_names, answers, log, treatment),
         metadata={"agent_session": log.data()},
     )
 
@@ -481,6 +521,8 @@ async def run_agents(job, config):
         raise ValueError(
             "Agent interviews support tasks and direct-response questions only"
         )
+    if survey.scale_direction_randomization:
+        raise ValueError("Agent interviews require fixed scale directions")
     if (
         survey.question_sampling
         or survey.question_order.get("block_order")
@@ -513,12 +555,22 @@ async def run_agents(job, config):
     if params.interview_schedule != "concurrent":
         limit = 1
 
-    count = len(job) * params.n
-    assignments = enumerate(
-        (i, iteration)
-        for iteration in range(params.n)
-        for i in job.generate_interviews()
-    )
+    if job.treatment_assignment is not None:
+        from edsl.jobs.async_interview_runner import AsyncInterviewRunner
+
+        # Apply the ordinary runner's schedule validation and scenario selection
+        # before any sandbox starts, including for repeated assignments.
+        job.replace_missing_objects()
+        count = len(job.agents) * len(job.models) * params.n
+        scheduled = AsyncInterviewRunner(job, config)._expand_interviews()
+        assignments = enumerate((i, i.iteration) for i in scheduled)
+    else:
+        count = len(job) * params.n
+        assignments = enumerate(
+            (i, iteration)
+            for iteration in range(params.n)
+            for i in job.generate_interviews()
+        )
     rows = {}
     slots = asyncio.Semaphore(limit)
 
@@ -539,7 +591,14 @@ async def run_agents(job, config):
                 True,
             )
             files = {role: item.scenario[key] for role, key in seeds.items()}
-            args = (interview, item.model, files, runtime, params)
+            args = (
+                interview,
+                item.model,
+                files,
+                runtime,
+                params,
+                getattr(item, "treatment_assignment", None),
+            )
             prefix = await execute(*args)
             if isinstance(prefix, _Checkpoint):
                 rows[index] = await _gather(

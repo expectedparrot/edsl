@@ -262,3 +262,20 @@ def test_pi_resumes_without_recording_history():
     asyncio.run(run())
     assert "resume" not in sent[0]
     assert sent[-1]["resume"] == "opaque" and "opaque" not in str(events)
+
+
+def test_replay_keeps_setup_failure_out_of_shared_prefix():
+    from edsl.agent_tasks.explore import _interview
+
+    fake = Runtime()
+    runtime = AgentRuntime(fake, fake).fork(
+        after="plan", branches={"good": {"bulletin": "ok"}, "bad": {}}
+    )
+    rows = job().run(agent_runtime=runtime, print_exceptions=False)
+    assert rows[0].answer["update"] == "ok"
+    shared, failed = _interview(rows[1], "bad")["stages"]
+    assert shared["shared"] and shared["events"][-1]["event"] == "answered"
+    assert not failed["shared"] and failed["name"] == "update"
+    assert failed["start"] >= shared["end"]
+    assert failed["events"][-1]["event"] == "failed"
+    assert rows.completion_summary()["failed_interviews"] == 1
