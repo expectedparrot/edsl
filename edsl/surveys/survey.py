@@ -3870,7 +3870,9 @@ class Survey(Base):
             >>> s(period="evening", cache=False, disable_remote_cache=True, disable_remote_inference=True).select("answer.q0").first()  # doctest: +SKIP
             'no'
         """
+        runtime = kwargs.pop("agent_runtime", None)
         return self.get_job(model, agent, **kwargs).run(
+            agent_runtime=runtime,
             cache=cache,
             verbose=verbose,
             disable_remote_cache=disable_remote_cache,
@@ -3932,6 +3934,8 @@ class Survey(Base):
         else:
             c = cache
 
+        # Keep live execution resources out of serializable scenario data.
+        runtime = kwargs.pop("agent_runtime", None)
         # Get scenario parameters, excluding any that will be passed to run_async
         scenario_kwargs = {
             k: v
@@ -3949,7 +3953,7 @@ class Survey(Base):
         jobs: "Jobs" = self.get_job(model=model, agent=agent, **scenario_kwargs).using(
             c
         )
-        return await jobs.run_async(**job_kwargs)
+        return await jobs.run_async(agent_runtime=runtime, **job_kwargs)
 
     def run(self, *args, **kwargs) -> "Results":
         """Convert the survey to a Job and execute it with the provided parameters.

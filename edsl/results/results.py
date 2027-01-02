@@ -382,6 +382,12 @@ class Results(MarkdownPreviewMixin, MutableSequence, ResultsOperationsMixin, Bas
 
         return reconcile_cost(self, remote_status, notify=notify)
 
+    def export_agent_replay(self, output):
+        """Write a private, standalone HTML replay of sandboxed interviews."""
+        from edsl.agent_tasks.explore import export_replay
+
+        return export_replay(self, output)
+
     def compute_job_cost(self, include_cached_responses_in_cost: bool = False) -> float:
         """Compute the cost of a completed job in USD.
 

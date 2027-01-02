@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import click
 
+from edsl.interviews.direct import decode_answer, question_contract
 from edsl.cli_shared import (
     EXIT_VALIDATION,
     EXIT_USAGE,
@@ -19,68 +20,9 @@ from edsl.cli_shared import (
 
 
 def _question(interview, q):
-    """Show the participant instructions and the raw JSON value expected by take."""
-    from edsl.prompts import Prompt
-
+    result = question_contract(interview, q)
     name = q.question_name
-    context = interview.replacements()
-    survey = interview.survey
-    instructions = [
-        Prompt(i.text).render(context).text
-        for i in survey._relevant_instructions(survey.get(name))
-    ]
-    # The direct-response API takes an answer only, never a second line of commentary.
-    prompt = (
-        q.get_instructions()
-        .render({**context, **q.data, "include_comment": False})
-        .text
-    )
-    instructions.append(
-        "\n".join(line.strip() for line in prompt.splitlines() if line.strip())
-    )
-    result = {
-        "name": name,
-        "question_text": q.question_text,
-        "question_type": q.question_type,
-        "question_options": getattr(q, "question_options", None),
-        "instructions": "\n\n".join(instructions),
-        "response_instructions": f'Submit a JSON object with key "{name}" and the raw answer as its value using --answers FILE or --answers -.',
-    }
-    if hasattr(q, "question_items"):
-        result["question_items"] = q.question_items
-    if interview.contextual and (
-        interview.agent.visible_traits
-        or interview.agent.instruction != interview.agent.default_instruction
-    ):
-        agent = interview.agent
-        result["respondent_instructions"] = "\n".join(
-            filter(None, [agent.instruction, agent.prompt().text])
-        )
-    # Some restrictions only run in EDSL validators and are absent from JSON Schema.
-    limits = {
-        k: v
-        for k, v in q.data.items()
-        if k
-        in {
-            "min_value",
-            "max_value",
-            "min_selections",
-            "max_selections",
-            "num_selections",
-            "budget_sum",
-            "min_list_items",
-            "max_list_items",
-            "permissive",
-        }
-        and v is not None
-    }
-    if limits:
-        result["constraints"] = limits
-    schema = q.response_model.model_json_schema(mode="validation")
-    if "answer" in schema.get("properties", {}):
-        result["answer_schema"] = {**schema["properties"]["answer"]}
-        if "$defs" in schema:
-            result["answer_schema"]["$defs"] = schema["$defs"]
+    result["response_instructions"] = f'Submit a JSON object with key "{name}" and the raw answer as its value using --answers FILE or --answers -.'
     return result
 
 
@@ -160,11 +102,7 @@ def _validate(interview, answers, partial, drafting):
                 )
             continue
         try:
-            validated = q.response_model.model_validate({"answer": answers[name]})
-            raw = validated.model_dump(mode="json")["answer"]
-            decoded[name] = q._translate_answer_code_to_answer(
-                raw, interview.replacements()
-            )
+            decoded[name] = decode_answer(interview, q, answers[name])
         except (ValueError, TypeError, QuestionErrors) as exc:
             _reject(interview, q, exc)
         entry["answer"] = decoded[name]

@@ -2225,6 +2225,16 @@ class Jobs(MarkdownPreviewMixin, Base):
             show_progress=self.run_config.parameters.progress_bar,
         )
 
+    def _uses_agent_runtime(self, config):
+        has_tasks = any(q.question_type == "agent_task" for q in self.survey.questions)
+        if has_tasks and config.environment.agent_runtime is None:
+            raise ValueError(
+                "QuestionAgentTask requires an explicit agent_runtime in run()"
+            )
+        if not has_tasks and config.environment.agent_runtime is not None:
+            raise ValueError("agent_runtime requires a survey with QuestionAgentTask")
+        return has_tasks
+
     @with_config
     def run(self, *, config: RunConfig) -> Optional["Results"]:
         """Run the job by conducting interviews and return their results.
@@ -2237,6 +2247,9 @@ class Jobs(MarkdownPreviewMixin, Base):
         ----------
         config : RunConfig
             Configuration object containing runtime parameters and environment settings
+        agent_runtime : AgentRuntime, optional
+            Required for surveys containing QuestionAgentTask. Orchestrate locally,
+            using one fresh sandbox per interview and no response cache.
         n : int, optional
             Number of iterations to run each interview (default: 1)
         progress_bar : bool, optional
@@ -2319,6 +2332,11 @@ class Jobs(MarkdownPreviewMixin, Base):
             ...
 
         """
+
+        if self._uses_agent_runtime(config):
+            from ..utilities.decorators import jupyter_nb_handler
+
+            return jupyter_nb_handler(self.run_async)(config=config)
 
         self._logger.info("Starting job execution")
         self._logger.info(
@@ -2645,6 +2663,9 @@ class Jobs(MarkdownPreviewMixin, Base):
         ----------
         config : RunConfig
             Configuration object containing runtime parameters and environment settings
+        agent_runtime : AgentRuntime, optional
+            Required for surveys containing QuestionAgentTask. Orchestrate locally,
+            using one fresh sandbox per interview and no response cache.
         n : int, optional
             Number of iterations to run each interview (default: 1)
         progress_bar : bool, optional
@@ -2718,6 +2739,11 @@ class Jobs(MarkdownPreviewMixin, Base):
             ...     return results
 
         """
+        if self._uses_agent_runtime(config):
+            from ..agent_tasks.runner import run_agents
+
+            return self._apply_post_run_methods(await run_agents(self, config))
+
         potentially_completed_results, reason = self._run(config)
 
         # If remote execution completed, return those results immediately

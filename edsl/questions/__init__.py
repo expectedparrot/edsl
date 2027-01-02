@@ -121,6 +121,7 @@ from .question_checkbox_matrix import QuestionCheckboxMatrix
 from .question_date import QuestionDate, QuestionDateTime
 from .question_extract import QuestionExtract
 from .question_email import QuestionEmail
+from .question_agent_task import QuestionAgentTask
 from .question_free_text import QuestionFreeText
 from .question_edit import QuestionEdit
 from .question_url import QuestionURL
@@ -187,6 +188,7 @@ __all__ = [
     "QuestionBase",
     "Question",
     # Core question types
+    "QuestionAgentTask",
     "QuestionFreeText",
     "QuestionEdit",
     "QuestionURL",
